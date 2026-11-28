@@ -45,7 +45,7 @@ nhiều coordination hơn, nên cluster size là số lẻ.
 
 Gotcha: yêu cầu đa số này cũng là chi phí của Raft. Mỗi write được commit
 chờ một round-trip tới đa số, nên consensus *chậm* so với một thao tác cục
-bộ — vài ngàn write/giây trên một cluster WAN, không phải hàng triệu.
+bộ — vài nghìn write/giây trên một cluster WAN, không phải hàng triệu.
 Không bao giờ đưa một hot path mỗi request qua Raft. Nó dành cho
 control-plane state ít thay đổi (config, membership, leadership), không
 phải cho data-plane traffic.

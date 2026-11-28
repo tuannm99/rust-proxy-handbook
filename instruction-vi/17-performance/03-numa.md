@@ -71,7 +71,7 @@ việc này đều lãng phí công sức.
 1. Kiểm tra xem điều này có áp dụng không: `numactl --hardware` và
    `lscpu` để xem số node. Trên một máy dev một socket, ghi nhận rằng thư
    mục này là no-op ở đó và tiếp tục.
-2. Trên một máy nhiều socket (hoặc một cloud instance phơi bày NUMA), tái
+2. Trên một máy nhiều socket (hoặc một cloud instance có lộ NUMA topology), tái
    tạo cái bẫy first-touch: khởi tạo một buffer lớn trong một thread, dùng
    nó từ các thread pin vào node khác, và đọc `numa_foreign` của
    `numastat`.

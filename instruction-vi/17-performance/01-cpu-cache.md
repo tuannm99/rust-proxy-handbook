@@ -20,7 +20,7 @@ nó stream tuần tự và mọi line đều được prefetch.
 - **Spatial** — dữ liệu dùng cùng nhau nên nằm cùng nhau, để một lần fetch
   line mang về nhiều giá trị hữu ích. Duyệt một `Vec<Struct>` có tính chất
   này; đuổi theo một linked list các node `Box` thì không, đây là lý do
-  cốt lõi vì sao [`13-algorithms/lru.md`](../13-algorithms/lru.md) và [`15-parser/03-ast.md`](../15-parser/03-ast.md) đẩy mạnh
+  cốt lõi vì sao [`13-algorithms/lru.md`](../13-algorithms/lru.md) và [`15-parser/03-ast.md`](../15-parser/03-ast.md) ưu tiên
   arena (`Vec` + index) thay vì cấu trúc con trỏ `Box`.
 - **Temporal** — dữ liệu dùng bây giờ sẽ sớm được dùng lại, nên giữ nó
   nóng.

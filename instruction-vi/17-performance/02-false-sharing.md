@@ -1,6 +1,6 @@
 # False Sharing
 
-Hai atomic không liên quan trên cùng một cache line âm thầm serialize hóa
+Hai atomic không liên quan trên cùng một cache line âm thầm serialize
 code mà bạn tin là lock-free. Đối tác đồng thời của
 [`17-performance/01-cpu-cache.md`](01-cpu-cache.md).
 
@@ -17,14 +17,14 @@ chúng như đang chia sẻ, do đó gọi là false sharing.
 
 ```rust
 struct Stats {
-    requests: AtomicU64,  // core 1 đập liên tục vào đây
-    errors:   AtomicU64,  // core 2 đập liên tục vào đây — cùng line 64 byte
+    requests: AtomicU64,  // core 1 ghi liên tục vào đây
+    errors:   AtomicU64,  // core 2 ghi liên tục vào đây — cùng line 64 byte
 }                         // mỗi lần ghi vào một cái đều invalidate cache của cái kia
 ```
 
 Hai thread tăng hai counter độc lập này có thể chạy *chậm hơn* một thread
 làm cả hai việc, vì chúng dành thời gian đẩy qua đẩy lại cái line đó. Đây
-là cái bẫy kinh điển: bạn shard hóa state để loại bỏ tranh chấp và vô tình
+là cái bẫy kinh điển: bạn shard state để loại bỏ tranh chấp và vô tình
 tái tạo lại nó ở tầng phần cứng.
 
 ### Chỗ một proxy gặp phải nó
@@ -32,7 +32,7 @@ Counter theo từng worker hoặc từng core là nghi phạm hàng đầu — c
 công việc metrics trong [`08-observability/02-metrics.md`](../08-observability/02-metrics.md). Bạn tách một
 counter toàn cục thành một `Vec<AtomicU64>`, một slot mỗi worker, để tránh
 tranh chấp... rồi đóng gói 8 cái vào một line, nên các worker liền kề vẫn
-đánh nhau vì line. LRU lock đã shard hóa ([`13-algorithms/lru.md`](../13-algorithms/lru.md)) và
+tranh nhau cùng một line. Các lock của LRU đã shard ([`13-algorithms/lru.md`](../13-algorithms/lru.md)) và
 per-connection atomic state có cùng rủi ro này.
 
 ### Cách sửa: pad tới một cache line
@@ -58,7 +58,7 @@ thể pad tới 128 trên một số target.
 
 ### Dữ liệu chủ yếu đọc không gặp vấn đề này
 False sharing là vấn đề của việc *ghi*. Nhiều core đọc cùng một line vui
-vẻ chia sẻ nó — coherence chỉ đánh nhau trên các lần ghi. Nên bảng config
+vẻ chia sẻ nó — coherence chỉ xung đột trên các lần ghi. Nên bảng config
 hay routing được đọc trên mỗi request nhưng chỉ ghi khi reload
 ([`09-architecture/03-config.md`](../09-architecture/03-config.md)) hoàn toàn ổn khi đóng gói chặt; đừng pad
 chúng. Chỉ dành padding cho state được *ghi* đồng thời.
