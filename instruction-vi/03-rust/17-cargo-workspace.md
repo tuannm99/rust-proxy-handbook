@@ -17,8 +17,8 @@ của workspace đã chốt.
 members = ["labs/*", "proxy"]
 resolver = "2"
 ```
-Gotcha: một *package* ở edition 2021 ngầm định `resolver = "2"` (edition
-2024 ngầm định `"3"`), nhưng một workspace *virtual* như gốc repo này
+Gotcha: một *package* ở edition 2021 ngầm `resolver = "2"` (edition
+2024 ngầm `"3"`), nhưng một workspace *virtual* như gốc repo này
 không có edition riêng và âm thầm rơi về resolver 1 nếu bạn không set rõ
 — đó là lý do dòng ở trên tồn tại. Nó quan trọng cho feature unification
 bên dưới: resolver v1 hợp nhất feature qua dev-dependency, build-dependency,

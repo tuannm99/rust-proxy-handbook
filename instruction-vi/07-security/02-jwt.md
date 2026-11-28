@@ -30,7 +30,7 @@ fn validate_claims(claims: &Claims, expected_aud: &str, now: u64) -> Result<(), 
 }
 ```
 Gotcha: xác minh signature và kiểm tra claim là hai bước tách biệt — một
-thư viện "parse" một JWT mà không yêu cầu bạn gọi verify tường minh có thể
+thư viện "parse" một JWT mà không yêu cầu bạn gọi verify rõ ràng có thể
 đưa cho bạn các claim từ một token mà signature chưa từng được kiểm tra.
 Trong Rust, ưu tiên một crate được maintain (`jsonwebtoken`) thay vì tự
 viết tay HMAC/RSA.
@@ -112,7 +112,7 @@ cả vẫn xác thực được cho tới khi expire.
 Các câu trả lời thực tế, theo chi phí tăng dần: giữ `exp` ngắn (vài phút,
 kèm luồng refresh token để renew), duy trì một denylist các giá trị `jti`
 đã bị thu hồi (điều này đưa shared state trở lại, nhưng chỉ cho một tập nhỏ
-các token bị thu hồi tường minh), hoặc chấp nhận cửa sổ rủi ro đó một cách
+các token bị thu hồi rõ ràng), hoặc chấp nhận cửa sổ rủi ro đó một cách
 có chủ đích và ghi lại nó. Chọn "expiry ngắn" không phải là trốn tránh vấn
 đề — đó là câu trả lời chuẩn — nhưng nó phải là một quyết định thực sự, vì
 mặc định `exp` 24 giờ nghĩa là một cửa sổ bị lộ 24 giờ.

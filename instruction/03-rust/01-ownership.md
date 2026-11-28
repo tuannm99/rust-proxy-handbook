@@ -48,6 +48,24 @@ fn parse_method(buf: &[u8]) -> &[u8] {
 }
 ```
 
+Why the rule exists: two pointers to the same memory, at least one of which
+can write, is the shape of every classic memory bug — use-after-free,
+iterator invalidation, data race. Many `&T` at once are safe because nobody
+can change what they all see. A single `&mut T` is safe because nobody else
+can look while it changes things. Mix them and you get this:
+
+```rust
+let first = &v[0];       // shared borrow into the heap buffer v owns
+v.push(4);               // needs &mut v; may reallocate and free that buffer
+println!("{first}");     // would read freed memory: compile error E0502
+```
+
+In C++ the same code compiles and sometimes works, until `push` happens to
+reallocate. Rust refuses it at compile time. Ownership (one owner decides
+when a value is dropped) and borrowing (who may look or change while the owner
+waits) are two separate rules; the error above is a borrowing error, not an
+ownership one.
+
 Gotcha: borrows cannot be held across an `.await` point if the future also
 needs to be `Send` and the borrowed data lives on a caller's stack frame that
 moves — this is the root cause of many "future cannot be sent between
@@ -88,6 +106,10 @@ skips `Drop` — relevant if you ever hand a raw fd to `libc` code (see
 5. Write a small type with a custom `Drop` impl that prints when it runs;
    confirm the order across nested structs and `Vec<T>` matches your
    prediction.
+6. Reproduce the `first`/`push` example above. Read the full E0502 message,
+   then write in one sentence what would happen in memory if the compiler
+   allowed it. Then change the program so it compiles *without* `.clone()`
+   (hint: shorten the borrow's life, or copy out only the element you need).
 
 ---
 

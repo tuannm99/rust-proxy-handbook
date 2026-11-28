@@ -56,7 +56,7 @@ nên tải không đều.
 ### Gotcha: scheduler của tokio là một tầng thứ hai, nằm trên tầng này
 Work-stealing scheduler của tokio quyết định *task* nào (một async green
 thread) chạy trên *tokio worker thread* nào mà nó quản lý — đó hoàn toàn
-là sổ sách kế toán ở tầng userspace. OS scheduler, tách biệt, quyết định
+là bookkeeping kế toán ở tầng userspace. OS scheduler, tách biệt, quyết định
 OS thread thực sự nào của process bạn được cấp một CPU core, và khi nào.
 Một task mà tokio coi là "sẵn sàng để poll" có thể ngồi không chạy một
 lúc, không phải vì tokio làm gì sai, mà vì OS thread đáng lẽ sẽ poll nó

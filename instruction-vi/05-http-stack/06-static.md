@@ -38,7 +38,7 @@ việc file bị thay thế (device + inode, không phải path) — một lần
 thay file để lại bạn serve nội dung của fd cũ mãi mãi.
 
 ### Range request
-Client (browser resume một download, video player tua) gửi `Range: bytes=1000-1999`. Một server tuân thủ trả về `206 Partial Content` kèm `Content-Range`, hoặc `416 Range Not Satisfiable` nếu range không hợp lệ — và phải xử lý request multi-range (`bytes=0-99,200-299`) hoặc từ chối tường minh qua `Accept-Ranges: none`.
+Client (browser resume một download, video player tua) gửi `Range: bytes=1000-1999`. Một server tuân thủ trả về `206 Partial Content` kèm `Content-Range`, hoặc `416 Range Not Satisfiable` nếu range không hợp lệ — và phải xử lý request multi-range (`bytes=0-99,200-299`) hoặc từ chối rõ ràng qua `Accept-Ranges: none`.
 
 Cú pháp chính xác (RFC 9110 §14), với một file 1000 byte. Vị trí đếm từ 0
 và **cả hai đầu đều bao gồm**:

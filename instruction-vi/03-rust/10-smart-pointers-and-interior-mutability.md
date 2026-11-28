@@ -28,7 +28,7 @@ nhất là thói quen an toàn hơn.
 ### `Cell<T>` và `RefCell<T>`: interior mutability, single-threaded
 Cả hai đều cho phép bạn mutate qua một shared reference (`&T`), điều mà
 borrow checker thường cấm. `Cell<T>` hoạt động với các type `Copy` qua
-`get`/`set` — không cần sổ sách gì tại runtime, chỉ là một phép hoán đổi
+`get`/`set` — không cần bookkeeping gì tại runtime, chỉ là một phép hoán đổi
 bộ nhớ thông thường. `RefCell<T>` hoạt động với mọi thứ qua
 `.borrow()`/`.borrow_mut()`, enforce quy tắc aliasing của Rust (một
 mutable *xor* nhiều immutable borrow) tại runtime thay vì compile time,

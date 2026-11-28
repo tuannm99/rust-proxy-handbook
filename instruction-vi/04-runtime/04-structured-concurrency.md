@@ -67,7 +67,7 @@ một OS thread (điều không có ý nghĩa ở đây, vì nhiều task chia s
 thread). Ứng dụng thực tế phổ biến là một trace/span context theo từng
 request ([`08-observability/03-tracing.md`](../08-observability/03-tracing.md)) hoặc request ID mà mọi dòng
 log ở bất cứ đâu trong call graph của task đó nên mang theo, mà không cần
-một tham số tường minh ở mọi nơi.
+một tham số rõ ràng ở mọi nơi.
 
 ```rust
 tokio::task_local! {

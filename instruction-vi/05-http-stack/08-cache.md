@@ -38,7 +38,7 @@ nào? RFC 9111 cho phép **heuristic freshness** — thường là 10% thời gi
 kể từ `Last-Modified` — và một proxy âm thầm áp dụng nó bắt đầu cache các
 response mà origin chưa bao giờ nói là cacheable. Điều đó tuân thủ chuẩn
 nhưng vẫn là một bất ngờ với người viết upstream. Với một proxy cache, mặc
-định "không có freshness tường minh nghĩa là đừng cache" là chính sách an
+định "không có freshness rõ ràng nghĩa là đừng cache" là chính sách an
 toàn hơn; biến heuristic caching thành opt-in theo từng route.
 
 ### Tính freshness và age chính xác
@@ -90,7 +90,7 @@ nếu `stale-if-error` cho phép, nếu không thì chuyển lỗi đi tiếp.
 Trước tất cả những điều trên: method phải là `GET` hoặc `HEAD` (không bao giờ cache một response `POST` chỉ dựa trên URL), và status code phải là một trong những cái spec cho phép cache theo mặc định — 200, 203, 204, 206, 300, 301, 404, 405, 410, 414, 501. Cache 404 và 301 là hợp pháp và có giá trị; cache một 500 thì không.
 
 Gotcha: một request mang `Authorization` không được lưu response của nó
-vào một *shared* cache trừ khi response cho phép tường minh
+vào một *shared* cache trừ khi response cho phép rõ ràng
 (`public`, `s-maxage`, hoặc `must-revalidate`). Bỏ qua kiểm tra này là con
 đường trực tiếp tới việc serve response của một user đã authenticate cho
 một user khác — bug nghiêm trọng nhất mà file này có thể ngăn.
@@ -118,7 +118,7 @@ cache thành hàng chục entry tương đương nhau.
 Gotcha: query string là một phần của key, và *thứ tự* của nó thường không
 nên là vậy. `?a=1&b=2` và `?b=2&a=1` là cùng một resource với hầu hết
 origin nhưng là hai entry với một cache ngây thơ. Sắp xếp parameter (và
-quyết định tường minh về những cái không ảnh hưởng response, như tracking
+quyết định rõ ràng về những cái không ảnh hưởng response, như tracking
 parameter) khi xây key.
 
 ### Cache poisoning: tấn công input chưa được keyed
@@ -141,7 +141,7 @@ Khi một entry phổ biến expire, mọi request đồng thời cho nó miss c
 Xem [`05-http-stack/09-cache-stampede.md`](09-cache-stampede.md).
 
 ### Invalidation
-Expire theo thời gian (`max-age`) là trường hợp dễ. Invalidation tường minh (origin đẩy một lần purge, hoặc một lần ghi làm invalidate một lần đọc liên quan) là trường hợp khó mà mọi cache thật cuối cùng đều cần — lên kế hoạch cho một cơ chế purge-theo-key hoặc purge-theo-prefix ngay từ đầu thay vì gắn thêm sau.
+Expire theo thời gian (`max-age`) là trường hợp dễ. Invalidation rõ ràng (origin đẩy một lần purge, hoặc một lần ghi làm invalidate một lần đọc liên quan) là trường hợp khó mà mọi cache thật cuối cùng đều cần — lên kế hoạch cho một cơ chế purge-theo-key hoặc purge-theo-prefix ngay từ đầu thay vì gắn thêm sau.
 
 Gotcha: với N instance proxy, mỗi cái giữ cache riêng, nên một lần purge
 phải tới được tất cả chúng — và một purge endpoint mà bất kỳ client nào

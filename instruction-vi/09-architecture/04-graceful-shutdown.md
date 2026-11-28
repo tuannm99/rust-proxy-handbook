@@ -11,7 +11,7 @@ kill cứng sau khi hết thời gian ân hạn, cùng một kết quả. Xem
 
 Gotcha: là PID 1 trong một container, các disposition tín hiệu mặc định
 không áp dụng — kernel không kill PID 1 với các tín hiệu nó chưa xử lý
-tường minh. Một proxy *không* cài một handler `SIGTERM` và chạy như PID 1
+rõ ràng. Một proxy *không* cài một handler `SIGTERM` và chạy như PID 1
 do đó bỏ qua `docker stop` hoàn toàn và chờ hết toàn bộ thời gian ân hạn
 trước khi bị kill. Mọi lần shutdown khi đó mất thời gian tối đa, thứ
 người ta thường chẩn đoán là "shutdown chậm" thay vì "shutdown chưa bao
@@ -109,7 +109,7 @@ server-streaming ([`05-http-stack/11-grpc.md`](../05-http-stack/11-grpc.md)), ho
 cách hoàn thành hàng phút hoặc hàng giờ, và chờ chúng nghĩa là không bao
 giờ shutdown.
 
-Chúng cần một chính sách tường minh, quyết định theo từng loại connection:
+Chúng cần một chính sách rõ ràng, quyết định theo từng loại connection:
 gửi một WebSocket close frame với mã "going away" (1001) để client
 reconnect sạch sẽ, hoặc kết thúc một stream với một gRPC status
 retry-được (`UNAVAILABLE`), thay vì để deadline ép một TCP reset trần
@@ -142,7 +142,7 @@ năng là dữ liệu chưa flush lúc thoát:
   động counter nào từ lần scrape trước sẽ mất. Đây là một khoảng trống đã
   biết, được chấp nhận với metrics kiểu pull; biết nó tồn tại trước khi
   kết luận một lần deploy gây ra một cú rớt về không.
-- **Connection upstream** — đóng các connection idle trong pool tường minh
+- **Connection upstream** — đóng các connection idle trong pool rõ ràng
   ([`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md)) thay vì để process thoát làm rớt chúng, để
   upstream thấy các lần đóng sạch thay vì reset.
 
@@ -175,7 +175,7 @@ Xây theo thứ tự.
    minh được là dưới grace period của orchestrator, và bạn đã test điều
    gì xảy ra khi *không phải vậy* (đặt grace period thấp và xem
    `SIGKILL` rơi vào giữa lúc drain) để bạn nhận ra failure đó.
-7. Thêm các chính sách close tường minh cho connection sống lâu. **Done when**
+7. Thêm các chính sách close rõ ràng cho connection sống lâu. **Done when**
    một WebSocket nhận một close frame 1001 và một lệnh gọi gRPC streaming
    nhận `UNAVAILABLE`, và cả hai client reconnect tới một instance khác
    mà không có lỗi hiển thị cho người dùng.

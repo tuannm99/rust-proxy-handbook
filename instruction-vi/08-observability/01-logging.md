@@ -56,7 +56,7 @@ vì secret xuất hiện ở những chỗ bạn không liệt kê hết: `Cooki
 `Proxy-Authorization`, một token trong query string (`?api_key=...`), một
 `X-Api-Key` tùy biến, một signed URL, một JWT nằm trong path segment.
 
-Hãy đảo ngược lại: log một *allowlist* tường minh gồm các header và query
+Hãy đảo ngược lại: log một *allowlist* rõ ràng gồm các header và query
 parameter, và bỏ qua tất cả những gì còn lại. Danh sách này ngắn
 (`content-type`, `user-agent`, `content-length`, request ID của riêng
 bạn), và failure mode trở thành "thiếu một field trong log" thay vì "một

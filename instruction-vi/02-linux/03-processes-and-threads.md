@@ -22,7 +22,7 @@ process đó: cùng heap, cùng biến global, cùng tập file descriptor đang
 register riêng. Nhờ vậy kernel chạy được các thread một cách độc lập, xen kẽ hoặc song song trên nhiều core.
 
 Vì thế:
-- Thread rẻ hơn process để tạo. Không cần thiết lập address space mới, chỉ cần một stack mới và một ít sổ sách của kernel.
+- Thread rẻ hơn process để tạo. Không cần thiết lập address space mới, chỉ cần một stack mới và một ít bookkeeping của kernel.
 - Chia sẻ dữ liệu giữa các thread thì dễ nhưng rủi ro: cùng một bộ nhớ, nên có thể xảy ra data race nếu hai thread chạm vào
   nó mà không phối hợp.
 - Chia sẻ dữ liệu giữa các process thì khó hơn nhưng an toàn theo mặc định: bộ nhớ riêng, bạn phải chủ động chia sẻ qua

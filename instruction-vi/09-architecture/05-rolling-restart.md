@@ -64,7 +64,7 @@ Gotcha: "thừa kế qua `exec`" đòi hỏi xóa `FD_CLOEXEC` trên descriptor 
 — Rust đặt close-on-exec trên các socket nó tạo theo mặc định, và quên
 xóa nó tạo ra một process mới khởi động, không thấy listener thừa kế nào,
 và hoặc thoát hoặc bind một socket mới với một khoảng trống. Truyền số fd
-cho process con một cách tường minh (một biến môi trường là kênh
+cho process con một cách rõ ràng (một biến môi trường là kênh
 thường dùng) thay vì giả định một quy ước.
 
 Gotcha: phiên bản đầy đủ của nginx cho điều này giữ master cũ sống vô thời

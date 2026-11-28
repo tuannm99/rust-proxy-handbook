@@ -14,7 +14,7 @@ evict cái nào?" TinyLFU đặt một câu hỏi khác trước tiên: **"item 
 có trong cache này, có nên được cho vào không?"** Một candidate chỉ được
 admit nếu tần suất truy cập ước tính của nó cao hơn tần suất của entry sẽ
 phải bị evict để nhường chỗ cho nó. Nếu không, candidate đơn giản bị bỏ
-qua — nội dung cache không đổi, và không có sổ sách eviction nào xảy ra
+qua — nội dung cache không đổi, và không có bookkeeping eviction nào xảy ra
 cả.
 
 Chính cách đổi khung này khiến TinyLFU chống scan *bằng cấu trúc*: các
@@ -79,12 +79,12 @@ này bằng cách trích ra một phần nhỏ của cache (thường ~1%) làm 
 Đây chính là thiết kế của `moka` và Caffeine: window LRU cho recency ở
 cold-start, admission được gác bởi count-min sketch cho khả năng chống
 scan, main cache SLRU cho phân tầng tần suất xấp xỉ với chi phí rẻ —
-không có sổ sách bốn-danh-sách kiểu ARC, không có chi phí bộ nhớ counter
+không có bookkeeping bốn-danh-sách kiểu ARC, không có chi phí bộ nhớ counter
 chính xác kiểu LFU thuần.
 
 ### Vì sao cách này thắng ARC và LFU thuần trong thực tế
 Bộ ước tính tần suất của TinyLFU có bộ nhớ cố định O(1) bất kể cardinality
-của key (ARC và LFU chính xác thì không — sổ sách của chúng scale theo số
+của key (ARC và LFU chính xác thì không — bookkeeping của chúng scale theo số
 key khác nhau đã chạm tới, kể cả các key ghost/đã evict). Thiết kế
 admission-trước của nó nghĩa là phần lớn quyết định "cái này có đáng cache
 không" chỉ là vài lần tra sketch, không phải một điệu nhảy thăng cấp qua

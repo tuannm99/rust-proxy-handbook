@@ -96,7 +96,7 @@ treo, hoặc không thể tới được backend metrics, các metric đó ngừ
 và một alert cần dữ liệu để bắn sẽ im lặng nói rằng không có gì sai. Đây
 là khoảng trống đáng xấu hổ nhất trong một hệ thống monitoring và nó dễ
 lấp:
-- **Alert khi dữ liệu thiếu** một cách tường minh (`absent()`, hoặc `up ==
+- **Alert khi dữ liệu thiếu** một cách rõ ràng (`absent()`, hoặc `up ==
   0` cho scrape target). Một proxy ngừng báo cáo là một sự cố cho tới khi
   chứng minh được điều ngược lại.
 - **Probe từ bên ngoài** bằng một kiểm tra black-box/synthetic thực sự gửi

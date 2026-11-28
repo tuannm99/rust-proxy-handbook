@@ -18,7 +18,7 @@ hay không. Từ đó, có hai cách dùng:
 
 - **Mới với async/unsafe/systems Rust:** đọc mọi file dưới đây theo thứ
   tự, từ [`01-ownership.md`](01-ownership.md) đến [`18-async-traits.md`](18-async-traits.md), làm `## Practice`
-  của mỗi file trước khi qua file kế tiếp. Coi nó như một tutorial liên
+  của mỗi file trước khi qua file kế tiếp, rồi dùng [`19-recall-and-review.md`](19-recall-and-review.md) để nhớ lâu. Coi nó như một tutorial liên
   tục — mỗi nhóm được xây trực tiếp trên nhóm trước (các nhóm dưới đây nói
   rõ điều đó), và [`04-runtime/`](../04-runtime) giả định bạn đã nắm hết.
 - **Đã thoải mái với `Arc<Mutex<_>>`, `async`/`.await`, và `unsafe` cơ
@@ -57,6 +57,9 @@ file này):
 - [`16-testing-idioms.md`](16-testing-idioms.md) — cấu trúc unit/integration/doctest, mock qua trait, table-driven test, `proptest`, `criterion`
 - [`17-cargo-workspace.md`](17-cargo-workspace.md) — `Cargo.toml` của workspace, `[workspace.dependencies]`, feature-flag unification, codegen bằng `build.rs`
 - [`18-async-traits.md`](18-async-traits.md) — vì sao `async fn` trong một trait không tự nhiên `dyn`-compatible, cách sửa boxed-future, `async-trait`, chi phí allocation mỗi lần gọi
+
+**Bộ ôn tập** (dùng theo lịch 1/3/7/21 ngày, đừng chỉ dùng một lần):
+- [`19-recall-and-review.md`](19-recall-and-review.md) — bộ khung mười hai điều cần nhớ, câu hỏi theo từng file, hình vẽ lại từ trí nhớ, các thí nghiệm đoán trước rồi compile
 
 ## Đi tiếp đến đâu
 

@@ -23,6 +23,7 @@ client closes the connection.
 - [`instruction/03-rust/01-ownership.md`](../../instruction/03-rust/01-ownership.md), [`instruction/03-rust/05-async.md`](../../instruction/03-rust/05-async.md) — one owned task per connection
 - [`instruction/04-runtime/01-tokio.md`](../../instruction/04-runtime/01-tokio.md) — multi-threaded scheduler, `tokio::spawn` per connection
 - [`instruction/02-linux/14-epoll.md`](../../instruction/02-linux/14-epoll.md) — what tokio's reactor is doing under the hood (read this alongside the lab, there's no separate raw-epoll lab in this workspace)
+- [`instruction/12-testing/06-lab-environment.md`](../../instruction/12-testing/06-lab-environment.md) — the `nc`/`python3`/`ulimit` recipes for every `Done when` item above ("Driving a TCP server by hand")
 - [`instruction/12-testing/05-debugging.md`](../../instruction/12-testing/05-debugging.md) — `nc`, `ss`, `strace`, `tcpdump`; its Practice section uses this lab
 
 ## After you finish

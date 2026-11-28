@@ -124,6 +124,69 @@ là `histogram_quantile(0.99, sum by (le) (rate(<name>_bucket[1m])))`, trong
 đó `<name>` là tên histogram của bạn ([`08-observability/02-metrics.md`](../08-observability/02-metrics.md) giải
 thích vì sao `sum by (le)` là bắt buộc).
 
+### Điều khiển một TCP server bằng tay ([`labs/00-tcp-server`](../../labs/00-tcp-server))
+Mọi mục `Done when` của lab 00 đều kiểm tra được bằng `nc` và vài dòng
+`python3`. Chạy `export PORT=<port server của bạn đang listen>`, và nâng giới
+hạn descriptor của shell chạy client trước (`ulimit -n 4096`) để *client* không
+phải là bên hết descriptor trước.
+
+**Echo đúng từng byte và half-close.** `nc -N` (netcat bản OpenBSD, bản đã cài
+ở trên) gọi `shutdown(Write)` khi input của nó hết (EOF), rồi tiếp tục đọc cho
+tới khi server đóng. Nhờ vậy bạn có luôn một bài test half-close: nếu server
+đóng ngay khi thấy EOF thay vì ghi nốt phần còn nợ client, output sẽ bị ngắn.
+
+```sh
+head -c 10M /dev/urandom > in.bin
+nc -N 127.0.0.1 $PORT < in.bin > out.bin
+sha256sum in.bin out.bin          # hai hash phải giống hệt nhau
+```
+
+Hash khác nhưng **độ dài đúng** thường nghĩa là một lần `write` ghi thiếu (short
+write) bị coi là đã ghi xong. **Độ dài bị ngắn** thường nghĩa là connection bị
+đóng trước khi các echo còn lại kịp được flush.
+
+**Nhiều connection idle, và số thread không tăng.** Giữ 1000 socket mở từ một
+process, rồi đọc `Threads:` trong `/proc/<pid>/status` của server khi chúng
+đang được giữ (lệnh nằm ở mục "Đo một process" phía trên):
+
+```sh
+python3 - <<'EOF'
+import os, socket, time
+port = int(os.environ["PORT"])
+conns = [socket.create_connection(("127.0.0.1", port)) for _ in range(1000)]
+print("holding", len(conns)); time.sleep(120)
+EOF
+```
+
+Shell chạy server cũng cần `ulimit -n 4096`, nếu không nó sẽ đụng đúng giới hạn
+mà bài cuối của mục này nói tới.
+
+**Một client chỉ gửi mà không đọc.** Các echo của server dồn lại trong send
+buffer của kernel cho tới khi `write` phải chờ. Chạy một client như vậy ở nền,
+rồi kiểm tra client thứ hai vẫn được phục vụ ngay:
+
+```sh
+python3 -c "import socket; s=socket.create_connection(('127.0.0.1',$PORT)); s.sendall(b'x'*200_000_000)" &
+echo hello | nc -N 127.0.0.1 $PORT       # phải in "hello" ngay lập tức
+ss -tnp | grep $PORT                     # cặp connection bị kẹt có Send-Q / Recv-Q lớn
+```
+
+**Hết file descriptor (`EMFILE`).** Build trước, rồi chạy chính binary đó dưới
+một giới hạn nhỏ, để thứ bị lỗi không phải là `cargo`:
+
+```sh
+cargo build -p tcp-server
+(ulimit -n 64; exec target/debug/tcp-server)       # shell 1
+top -p $(pgrep -n tcp-server)                      # shell 2: theo dõi %CPU
+```
+
+Mở 200 connection bằng đoạn Python ở trên (đổi `1000` thành `200`). Lúc này
+`accept` bắt đầu trả `EMFILE`; nếu accept loop chỉ biết thử lại ngay, listener
+(level-triggered) lần nào cũng báo "sẵn sàng" và một core bị kẹt ở 100%
+([`02-linux/20-limits-and-proc.md`](../02-linux/20-limits-and-proc.md),
+[`07-security/09-ddos.md`](../07-security/09-ddos.md)). Tắt process Python: server
+phải nhận lại connection mới mà không cần restart.
+
 ### Các setup được ghi ở nơi khác
 - Toolchain và lệnh fuzzing: [`12-testing/02-fuzzing.md`](02-fuzzing.md).
 - CA local và certificate, `openssl s_client`: [`01-network/19-tls.md`](../01-network/19-tls.md).
@@ -137,6 +200,7 @@ thích vì sao `sum by (le)` là bắt buộc).
 2. Chạy `oha -z 10s -c 20` nhắm vào [`labs/02-http-server`](../../labs/02-http-server), rồi `h2load -n 2000 -c 1 -m 50` nhắm vào cùng server, và dùng `ss -tn` trong lúc chạy mỗi cái để đếm connection. **Done when** bạn nói được mỗi bài test đã dùng bao nhiêu TCP connection và vì sao.
 3. Tạo `targets.txt` bằng script Zipf, và đếm số lần 10 key đầu xuất hiện (`sort | uniq -c | sort -rn | head`). **Done when** bạn nêu được bao nhiêu phần request rơi vào 1% key hàng đầu.
 4. Khởi động Prometheus với config ở trên nhắm vào một endpoint `/metrics` bất kỳ và đưa target lên `UP`. **Done when** một query cho một metric của bạn trả về dữ liệu.
+5. Trước khi viết [`labs/00-tcp-server`](../../labs/00-tcp-server), đọc từng công thức trong "Điều khiển một TCP server bằng tay" và ghi ra mỗi cái sẽ in gì với một server đúng, một server đóng ngay khi gặp EOF, một server bị kẹt vì client không đọc, và một server quay vòng vì `EMFILE`. **Done when** bạn chạy từng công thức với lab 00 đã xong và chỉ nhìn output là biết mình dính lỗi nào trong bốn lỗi đó.
 
 ---
 

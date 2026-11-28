@@ -34,7 +34,7 @@ route đầu tiên.
 Trie của một router thật cần ba loại con ở mỗi level: một segment
 exact-match (`/users`), một capture tham số (`:id`, khớp bất kỳ một
 segment nào và bind một giá trị), và một wildcard (`*rest`, khớp mọi thứ
-còn lại). Precedence phải tường minh và nhất quán — static thắng tham số
+còn lại). Precedence phải rõ ràng và nhất quán — static thắng tham số
 thắng wildcard ở cùng level — nếu không hai route đăng ký theo thứ tự
 khác nhau sẽ match khác nhau, một bug đúng nghĩa mà người dùng trải nghiệm
 như "route này hôm qua còn chạy".

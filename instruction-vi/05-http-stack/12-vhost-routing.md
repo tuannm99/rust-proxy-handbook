@@ -40,7 +40,7 @@ biến thể là một tenant khác — hoặc là một 404 cho một người 
 hoặc, nếu một biến thể rơi xuống một mặc định, một lỗ hổng bypass routing.
 
 Gotcha: cách tách port ở trên sai với IPv6 literal (`[::1]:8443`), thứ
-chứa dấu hai chấm. Xử lý tường minh dạng có ngoặc vuông thay vì tách theo
+chứa dấu hai chấm. Xử lý rõ ràng dạng có ngoặc vuông thay vì tách theo
 dấu hai chấm đầu tiên.
 
 ### Sự bất khớp Host và SNI (domain fronting)
@@ -55,7 +55,7 @@ access control dựa trên SNI thành đồ trang trí.
 
 Nếu proxy của bạn terminate TLS và route theo `Host`, validate rằng cả
 hai khớp nhau và reject khi chúng không khớp. Nếu một client hợp lệ thực
-sự cần chúng khác nhau, điều đó nên là một cấu hình tường minh, không
+sự cần chúng khác nhau, điều đó nên là một cấu hình rõ ràng, không
 phải một tai nạn.
 
 Gotcha: đây là cùng kiểm tra mà [`04-router.md`](04-router.md) mô tả cho tính nhất quán
@@ -124,7 +124,7 @@ Làm theo thứ tự này.
    thường, bỏ dấu chấm cuối, bỏ port với IPv6 được xử lý riêng), load từ
    config. **Done when** `EXAMPLE.com.`, `example.com:443`, và
    `example.com` đều resolve về cùng một tenant.
-2. Reject các host không khớp một cách tường minh. **Done when** một
+2. Reject các host không khớp một cách rõ ràng. **Done when** một
    request với `Host` không xác định nhận một response 404 hoặc
    catch-all và không bao giờ chạm tới backend của một tenant thật —
    xác minh bằng logging phía upstream, không chỉ góc nhìn của client.

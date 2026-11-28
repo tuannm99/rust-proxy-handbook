@@ -60,14 +60,14 @@ tĩnh nào đó, mới là đóng góp thật sự của ARC.
 ### Nơi nó được dùng, và cái giá phức tạp thành thật
 ARC là code production thật, không chỉ là một bài báo: cache ARC của ZFS
 được đặt tên theo và implement chính thuật toán này cho việc cache disk
-block. Nhưng nó đòi hỏi nhiều state và sổ sách hơn đáng kể so với LRU hay
+block. Nhưng nó đòi hỏi nhiều state và bookkeeping hơn đáng kể so với LRU hay
 LFU riêng lẻ — bốn danh sách phải giữ nhất quán, và một lần cập nhật `p`
 ở mỗi ghost hit không được race với eviction đang diễn ra đồng thời.
 (Thuật toán gốc có trước một bằng sáng chế của IBM nay đã expire; ngày
 nay implement nó là miễn phí, nhưng lịch sử đó là một phần lý do vì sao nó
 mất nhiều năm mới xuất hiện trong các cache mã nguồn mở phổ biến.)
 
-Gotcha: việc sổ sách bốn danh sách chính xác là kiểu thứ dễ sai một cách
+Gotcha: việc bookkeeping bốn danh sách chính xác là kiểu thứ dễ sai một cách
 tinh vi dưới điều kiện đồng thời — một key không bao giờ được nằm trong
 hơn một danh sách cùng lúc, và một lần promote từ T1 lên T2 (khi truy cập
 lần hai) phải remove-rồi-insert một cách nguyên tử so với một lần eviction

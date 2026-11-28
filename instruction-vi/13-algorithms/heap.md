@@ -49,7 +49,7 @@ thực tế:
 - **Indexed heap**: duy trì một bảng phụ ánh xạ key → chỉ số trong heap,
   và cập nhật bảng đó ở mỗi lần swap trong quá trình sift-up/down, để một
   decrease-key có thể tìm trực tiếp phần tử của nó và sift nó trong
-  O(log n) mà không cần quét. Nhiều sổ sách hơn, không tích lũy entry cũ.
+  O(log n) mà không cần quét. Nhiều bookkeeping hơn, không tích lũy entry cũ.
 
 ### d-ary heap: ít tầng hơn, hành vi cache tốt hơn
 Một heap với `d` con cho mỗi node (thay vì 2) có độ sâu `log_d(n)` — ít

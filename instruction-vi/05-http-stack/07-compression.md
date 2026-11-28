@@ -17,7 +17,7 @@ cho bất cứ gì động.
 Client liệt kê những gì nó có thể decode, tùy chọn kèm trọng số chất lượng: `Accept-Encoding: gzip, br;q=0.8`. Server (hoặc proxy) chọn một cái nó hỗ trợ, set `Content-Encoding` trên response, và phải thêm `Vary: Accept-Encoding` để bất kỳ cache nào phía trước nó (xem [`05-http-stack/08-cache.md`](08-cache.md)) không serve một response gzip cho một client chỉ yêu cầu brotli.
 
 Gotcha: xử lý các trường hợp biên của q-value, vì đó là chỗ negotiation
-tinh vi sai lệch. `q=0` nghĩa là *không* chấp nhận tường minh, không phải
+tinh vi sai lệch. `q=0` nghĩa là *không* chấp nhận rõ ràng, không phải
 "ưu tiên thấp nhất" — `gzip;q=0` là một sự từ chối. `identity;q=0` nghĩa
 là client từ chối không nén, và `*;q=0` từ chối mọi thứ chưa được liệt kê
 ở nơi khác; nếu bạn không thể đáp ứng request đó, bạn được kỳ vọng trả về

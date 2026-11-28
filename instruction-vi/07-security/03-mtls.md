@@ -64,7 +64,7 @@ bất kỳ phiên bản nào do client tự cung cấp. Xem phần identity-prop
 Gotcha: khi proxy terminate mTLS và mở connection *của chính nó* lên upstream,
 upstream thấy identity của proxy, không phải của client. Nếu upstream cần
 đưa ra quyết định authorization dựa trên client gốc, proxy phải chuyển tiếp
-identity đó một cách tường minh — và upstream chỉ nên tin duy nhất proxy để
+identity đó một cách rõ ràng — và upstream chỉ nên tin duy nhất proxy để
 set nó.
 
 ## Practice

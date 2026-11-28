@@ -45,7 +45,7 @@ cuối cùng cho phía client-facing.
 
 ### Gotcha: RST vs FIN, và những gì ứng dụng của bạn thực sự thấy
 Một `RST` đột ngột (connection reset, từ việc peer crash, firewall, hoặc
-một `close()` tường minh khi vẫn còn dữ liệu trong receive buffer) hiện ra
+một `close()` rõ ràng khi vẫn còn dữ liệu trong receive buffer) hiện ra
 với một read/write async trong Rust dưới dạng `io::Error` với
 `ErrorKind::ConnectionReset`, khác với một EOF sạch từ một lần đóng
 `FIN` thông thường. Code coi mọi lỗi kết thúc connection như nhau sẽ mất khả

@@ -69,7 +69,7 @@ offset**:
 Nếu bạn mở cùng một path hai lần, bạn có hai description độc lập, mỗi cái có offset riêng.
 
 `O_APPEND` làm mỗi lần `write` tự seek về cuối file một cách atomic. Nhờ vậy nhiều process có
-thể append nguyên vẹn từng dòng vào một file log. `pread`/`pwrite` nhận offset tường minh và
+thể append nguyên vẹn từng dòng vào một file log. `pread`/`pwrite` nhận offset rõ ràng và
 không đụng đến offset dùng chung. Thread pool và các helper file của tokio dùng chúng.
 
 ### Buffered, cached và durable là ba thứ khác nhau
@@ -150,7 +150,7 @@ giữ fd tới *inode cũ*, nên nó tiếp tục ghi vào `access.log.1`. Có b
    Sau đó kết thúc process và xem `df` giảm xuống.
 3. Cho hai process cùng ghi vào một log mở bằng `O_APPEND`
    (`for i in $(seq 1000); do echo a >> f; done & ...`) và cho thấy các dòng ra nguyên vẹn. Đối
-   chiếu với trường hợp hai process ghi ở các offset tường minh (`pwrite`) và ghi đè lên nhau.
+   chiếu với trường hợp hai process ghi ở các offset rõ ràng (`pwrite`) và ghi đè lên nhau.
 4. Trong một chương trình Rust scratch, ghi 1 GiB có và không có `fsync` (`File::sync_all`). Đo
    thời gian của cả hai và giải thích khoảng cách. Trong lúc ghi không sync, kiểm tra
    `grep -E 'Dirty|Writeback' /proc/meminfo`.

@@ -82,7 +82,7 @@ không resolve được là vấn đề của health check, không phải lý do
 một config nếu không thì hợp lệ.
 
 ### Không phải mọi thứ đều hot-reload được
-Hãy tường minh, ngay trong tài liệu của chính config, về field nào có
+Hãy rõ ràng, ngay trong tài liệu của chính config, về field nào có
 hiệu lực khi reload và field nào cần restart. Cách chia thường gặp:
 - **Reload được**: danh sách upstream, route, rate limit, rule WAF, log
   level, timeout cho request mới.

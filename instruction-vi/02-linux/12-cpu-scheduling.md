@@ -99,7 +99,7 @@ hai cái bẫy làm tình hình tệ hơn:
 
 - Runtime tính số worker thread từ số core của host (`nproc`, thường là 64), không phải từ quota của
   container. Sáu mươi bốn tokio worker chia nhau quota 2 core sẽ *tự throttle chính mình*. Hãy đặt số
-  worker thread tường minh cho khớp với limit
+  worker thread rõ ràng cho khớp với limit
   ([`04-runtime/03-runtime-config.md`](../04-runtime/03-runtime-config.md)).
 - Một `request` (trọng số tương đối) khác với một `limit` (trần cứng). Request quyết định ai thắng khi có
   tranh chấp. Limit thì throttle ngay cả khi máy đang rảnh. Nhiều team nhạy latency đặt request mà không
@@ -136,7 +136,7 @@ khỏi mất công đuổi theo một lỗi không có thật trong code.
    cùng nhau. Liên hệ từng con số với số lượng thread "runnable".
 4. Trong một container với `--cpus=2` trên một host nhiều core, chạy một chương trình tokio dùng số worker
    mặc định cùng một request handler CPU-bound. Xem `cat /sys/fs/cgroup/cpu.stat` (`nr_throttled`) và
-   histogram latency. Sau đó đặt `worker_threads(2)` tường minh và so sánh p99.
+   histogram latency. Sau đó đặt `worker_threads(2)` rõ ràng và so sánh p99.
 5. Chạy [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy) với `taskset -c 0-1`, lần lượt dùng 4 worker
    rồi 2 worker. Load test và giải thích sự khác biệt bằng thời gian chờ trong run queue.
 6. Chuyển một bước nặng CPU (ví dụ gzip một body lớn) từ chạy trực tiếp trong handler sang

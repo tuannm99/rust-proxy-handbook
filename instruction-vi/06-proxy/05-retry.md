@@ -10,7 +10,7 @@ Không bao giờ retry một request mà method/ngữ nghĩa của nó không an
 để lặp lại trừ khi bạn biết upstream idempotent với nó. GET/HEAD/PUT/DELETE
 nói chung an toàn để retry; một POST trần thường thì không (nó có thể tạo
 một resource hai lần). Một proxy production hoặc chỉ auto-retry các
-method idempotent, hoặc yêu cầu một idempotency key tường minh từ client
+method idempotent, hoặc yêu cầu một idempotency key rõ ràng từ client
 cho các retry POST.
 
 Gotcha: "idempotent theo RFC" và "idempotent ở upstream này" là hai khẳng

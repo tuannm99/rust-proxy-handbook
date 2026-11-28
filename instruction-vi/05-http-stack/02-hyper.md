@@ -63,7 +63,7 @@ của [`labs/02-http-server`](../../labs/02-http-server) kiểm tra.
 Một **panic** bên trong service còn tệ hơn. Nó unwind task connection đã
 spawn, nên connection biến mất không có response và, trừ khi bạn theo dõi
 `JoinHandle` của task, không có dòng log nào. Biến panic thành `500` cần một
-panic boundary tường minh, xem [`09-architecture/02-plugin.md`](../09-architecture/02-plugin.md).
+panic boundary rõ ràng, xem [`09-architecture/02-plugin.md`](../09-architecture/02-plugin.md).
 
 ### Body là stream các frame, được kéo theo nhu cầu
 Body không phải `Vec<u8>`. Nó implement `http_body::Body`, với một method

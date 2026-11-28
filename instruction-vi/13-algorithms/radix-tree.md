@@ -37,10 +37,10 @@ con — phần tiếp diễn cũ và phần mới). Làm đúng trường hợp 
 lý một handler đang gắn ở node bị split, là chỗ đa số bug của radix tree
 tự viết từ đầu nằm ở đó.
 
-### Segment tham số và wildcard vẫn cần precedence tường minh
+### Segment tham số và wildcard vẫn cần precedence rõ ràng
 Nén là một tối ưu bộ nhớ/lookup; nó không thay đổi ngữ nghĩa routing từ
 [`13-algorithms/trie.md`](trie.md) — các segment static, tham số (`:id`), và wildcard
-(`*rest`) vẫn cần đúng quy tắc precedence tường minh, không phụ thuộc thứ
+(`*rest`) vẫn cần đúng quy tắc precedence rõ ràng, không phụ thuộc thứ
 tự đăng ký. Một radix tree thường giữ nhánh tham số và wildcard ở dạng
 không nén (như các child riêng biệt tại điểm rẽ nhánh) chính vì chúng
 không thể gộp vào một prefix literal cùng với một sibling static.

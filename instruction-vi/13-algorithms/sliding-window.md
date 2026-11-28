@@ -75,13 +75,13 @@ throttle về tốc độ ổn định, mãi mãi, với state O(1) không bao g
 "window trước". Sliding window counter thực thi "không quá N trong bất kỳ
 window đang trôi nào", một cách đọc chặt chẽ và sát nghĩa đen hơn của "N
 req/giây" — hữu ích khi một SLA downstream được phát biểu theo kiểu đó —
-nhưng cần sổ sách của window trước và chỉ xấp xỉ count thật. Chọn dựa trên
+nhưng cần bookkeeping của window trước và chỉ xấp xỉ count thật. Chọn dựa trên
 việc giới hạn đó thực sự đang hứa hẹn điều gì với một client hoặc một
 downstream.
 
 ## Practice
 1. Trong [`labs/11-rate-limit`](../../labs/11-rate-limit), implement fixed window counter trước và viết
-   tường minh test burst-ở-biên: gửi `limit` request tại `window_end - 1ms`
+   rõ ràng test burst-ở-biên: gửi `limit` request tại `window_end - 1ms`
    và thêm `limit` nữa tại `window_end + 1ms`, và quan sát cả hai đều
    thành công dù đạt `2x` tốc độ dự định trong ~2ms.
 2. Implement sliding window log và chạy lại cùng test đó; xác nhận nó

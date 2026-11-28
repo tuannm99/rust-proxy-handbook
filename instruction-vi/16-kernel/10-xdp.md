@@ -76,7 +76,7 @@ Gotcha: VLAN tag, IPv6 extension header, và IP option đều làm dịch offset
 Một parser giả định một prefix cố định 14-byte Ethernet + 20-byte IPv4 sẽ
 đọc sai bất kỳ packet nào có tag hoặc option — và một kẻ tấn công nhận ra
 điều này có thể thêm một VLAN tag để bypass bộ lọc của bạn hoàn toàn. Hãy
-parse cả chuỗi, hoặc tường minh `XDP_PASS` bất cứ thứ gì không khớp đúng
+parse cả chuỗi, hoặc rõ ràng `XDP_PASS` bất cứ thứ gì không khớp đúng
 hình dạng bạn xử lý.
 
 ### XDP có thể và không thể làm gì cho một proxy
@@ -110,7 +110,7 @@ thay vì tồn tại cho tới khi ai đó nhận ra.
 2. Thêm việc parse Ethernet + IPv4 với bounds check đúng; drop packet từ
    một IP nguồn hardcode và xác minh bằng `ping` từ host đó.
 3. Gửi một packet có VLAN tag vào parser của bạn và xác nhận nó *không* bị
-   parse sai — sau đó xử lý hoặc tường minh pass nó.
+   parse sai — sau đó xử lý hoặc rõ ràng pass nó.
 4. Thay IP hardcode bằng một map `LPM_TRIE` được điền từ user space; thêm
    và xóa CIDR lúc runtime trong khi chương trình vẫn đang attach.
 5. Benchmark tỷ lệ drop cho cùng một blocklist được implement ba cách:

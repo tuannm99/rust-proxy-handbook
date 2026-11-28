@@ -3,7 +3,7 @@
 ## What to learn
 
 ### `repr(Rust)` vs. `repr(C)`: compiler có thể sắp xếp lại field của bạn
-Không có một `#[repr(...)]` tường minh, compiler được tự do sắp xếp lại
+Không có một `#[repr(...)]` rõ ràng, compiler được tự do sắp xếp lại
 field của struct để giảm padding — hai struct có cùng danh sách field có
 thể có layout khác nhau, và thứ tự field trong bộ nhớ không cần khớp thứ
 tự khai báo. Điều này phần lớn không quan trọng với code Rust thuần túy

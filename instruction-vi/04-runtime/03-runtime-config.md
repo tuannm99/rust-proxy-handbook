@@ -12,7 +12,7 @@ muốn `multi_thread` ở production (nó rải connection qua các core), nhưn
 single-threaded, có thể đoán trước đáng giá hơn throughput.
 
 ```rust
-#[tokio::main(worker_threads = 4)] // ghi đè tường minh; mặc định là num_cpus
+#[tokio::main(worker_threads = 4)] // ghi đè rõ ràng; mặc định là num_cpus
 async fn main() { /* ... */ }
 
 #[tokio::test] // mặc định current_thread — khởi động nhanh, dễ suy luận hơn

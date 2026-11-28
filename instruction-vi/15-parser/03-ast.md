@@ -70,7 +70,7 @@ nghĩa") khi đó có thể trỏ tới đúng dòng, giống như lỗi của l
 có thể nói "đâu đó trong config của bạn."
 
 ## Practice
-1. Với grammar config từ [`15-parser/02-parser.md`](02-parser.md), quyết định tường minh
+1. Với grammar config từ [`15-parser/02-parser.md`](02-parser.md), quyết định rõ ràng
    xem có parse thẳng vào struct `Config` của bạn hay qua một AST — ghi
    lại lý do. Nếu format không có include hay nội suy, câu trả lời thành
    thật thường là "không cần AST."

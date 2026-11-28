@@ -76,7 +76,7 @@ request đã được đọc đầy đủ).
 
 ## Practice
 1. Mô hình hóa các state parse-request của [`labs/01-http-parser`](../../labs/01-http-parser) thành
-   một enum tường minh *trước khi* viết logic parsing; dùng tính đầy đủ
+   một enum rõ ràng *trước khi* viết logic parsing; dùng tính đầy đủ
    của `match` để xác nhận mọi state đều có transition được định nghĩa
    cho mọi lớp byte nó có thể thấy.
 2. Viết lại vòng đời connection keep-alive từ

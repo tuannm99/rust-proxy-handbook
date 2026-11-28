@@ -71,7 +71,7 @@ như gọi một lần. `POST`/`PATCH` thường thì không.
 
 Đây là yếu tố quyết định logic retry của proxy
 ([`06-proxy/05-retry.md`](../06-proxy/05-retry.md)) có được tự động áp dụng an toàn hay
-không, hay phải yêu cầu opt-in tường minh/idempotency key.
+không, hay phải yêu cầu opt-in rõ ràng/idempotency key.
 
 `CONNECT` yêu cầu proxy mở một TCP tunnel thô tới `host:port`, rồi relay byte mà không
 đọc nội dung. Đó là cách HTTPS đi qua forward proxy: proxy chỉ thấy đích đến, không thấy

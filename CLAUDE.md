@@ -76,7 +76,7 @@ Numbered top-level directories form the learning path, in order:
 instruction/00-introduction/   overview, roadmap, prerequisites (phase 0), study loop + timeline
 instruction/01-network/        fundamentals (model, addressing, byte streams, latency, proxy taxonomy, crypto basics), below-the-socket layers (link layer/ARP, IP/ICMP/MTU, UDP, packet-capture tools), sockets, TCP (state machine + reliability/congestion), DNS, HTTP semantics, HTTP/1.1 wire format, HTTP/2, HTTP/3, TLS (+ local CA, rustls), PROXY protocol, a life-of-a-request capstone, and a recall-and-review kit
 instruction/02-linux/          fundamentals (hardware, processes/threads + lifecycle, kernel & syscalls, filesystem/VFS, users & capabilities, memory basics, blocking I/O & signals, IPC, time & timers, CPU scheduling, containers), epoll, io_uring, memory, signals, zero-copy, netfilter/Linux networking, limits & /proc, systemd, and a recall-and-review kit
-instruction/03-rust/           ownership, lifetimes, unsafe, sync, async, pin, traits/generics, errors, iterators, smart pointers, concurrency patterns, macros, API design, FFI, memory layout, testing, Cargo, async traits
+instruction/03-rust/           ownership, lifetimes, unsafe, sync, async, pin, traits/generics, errors, iterators, smart pointers, concurrency patterns, macros, API design, FFI, memory layout, testing, Cargo, async traits, and a recall-and-review kit
 instruction/04-runtime/        tokio internals, waker/poll, runtime config, structured concurrency, runtime comparisons
 instruction/05-http-stack/      parser, hyper 1.x architecture, hop-by-hop headers, router, cache (+ stampede), compression, static files, websocket, keep-alive, vhost/SNI routing, gRPC
 instruction/06-proxy/           upstream pool, load balancer, health check, outlier detection, retry, circuit breaker, service discovery
@@ -150,6 +150,22 @@ Rules when adding or editing content:
   explanation (the "why," the gotcha, the production consequence) into
   natural Vietnamese; don't translate the jargon noun just because a
   dictionary has a word for it.
+- Write natural Vietnamese, not word-for-word translation. Rewrite a sentence
+  rather than mirror English clause order. Rules of thumb:
+  - Use active voice and short sentences. Avoid stacks of "được ... bởi ...",
+    "việc ...", "một cách ...". Prefer "compiler từ chối" over "bị từ chối bởi
+    compiler".
+  - Say it as an engineer would say it aloud. "explicit" -> "rõ ràng" (not
+    "tường minh"); "shape of X" -> "dạng của X" / "cấu trúc của X" or
+    reword; "bookkeeping" stays English; "at runtime" -> "lúc chạy" (or keep
+    `runtime` when it names the phase), "at compile time" -> "lúc compile".
+  - Address the reader as "bạn"; avoid "chúng ta" lecturing and avoid filler
+    like "Điều này có nghĩa là".
+  - Keep `Gotcha:`, `Done when`, and `## What to learn` / `## Practice`
+    headings in English as the mirror requires; the sentence after
+    `Gotcha:` is natural Vietnamese.
+  - One idea per sentence: if a translated sentence needs two re-reads, split
+    it.
 - `00-README.md` index files get translated too (one-line descriptions,
   reading order prose) — the index is part of the handbook, not scaffolding.
 - `labs/*/README.md`, [`proxy/README.md`](proxy/README.md), the repo-root [`README.md`](README.md), and

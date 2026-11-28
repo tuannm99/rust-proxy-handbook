@@ -19,7 +19,7 @@ unsafe {
 ```
 
 ### Hợp đồng của unsafe
-Mỗi `unsafe fn` có các tiền điều kiện ngầm định ("safety invariant") mà
+Mỗi `unsafe fn` có các tiền điều kiện ngầm ("safety invariant") mà
 caller phải giữ đúng — những điều này thuộc về một comment `// SAFETY:`
 tại call site giải thích *vì sao* invariant đó đúng, không phải code làm
 gì. Một proxy được xây cho throughput sớm muộn cũng sẽ cần `unsafe`

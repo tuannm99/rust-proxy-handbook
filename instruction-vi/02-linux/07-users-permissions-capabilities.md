@@ -44,7 +44,7 @@ Với **directory**, các bit có ý nghĩa khác:
 Vì vậy xóa một file cần quyền write trên **directory chứa nó**, không cần quyền trên chính file.
 
 **`umask`** gỡ bớt bit khỏi file mới tạo (`022` biến `666` thành `644`). Một proxy ghi private key
-hoặc socket file nên đặt mode tường minh (`OpenOptions::mode(0o600)` từ
+hoặc socket file nên đặt mode rõ ràng (`OpenOptions::mode(0o600)` từ
 `std::os::unix::fs::OpenOptionsExt`), thay vì thừa kế umask.
 
 **root bỏ qua hoàn toàn các kiểm tra này.** Đó chính là vấn đề.

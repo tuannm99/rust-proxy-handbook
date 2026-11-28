@@ -29,7 +29,7 @@ bạn viết eBPF:
   lặp có giới hạn do helper điều khiển. Có một giới hạn cứng cho tổng số
   instruction đã verify (1M trên kernel hiện tại).
 - **Mọi truy cập bộ nhớ phải chứng minh được là nằm trong giới hạn.** Đọc
-  một packet đòi hỏi một kiểm tra tường minh
+  một packet đòi hỏi một kiểm tra rõ ràng
   `if (data + offset > data_end) return ...` *trước* khi truy cập — và
   kiểm tra đó phải verifier nhìn thấy được trên mọi đường đi, đó là lý do
   code eBPF đầy những bounds check trông như thừa với con người.

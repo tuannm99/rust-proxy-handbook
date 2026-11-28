@@ -12,7 +12,7 @@ negotiate qua `grpc-encoding`/`grpc-accept-encoding`. Nó *không phải*
 `Content-Encoding` của HTTP, và một proxy áp compression response của
 riêng nó ([`05-http-stack/07-compression.md`](07-compression.md)) lên một body gRPC sẽ làm
 hỏng nó — client sẽ cố parse một luồng gzip như các message
-prefix-độ-dài. Loại trừ tường minh content type `application/grpc` khỏi
+prefix-độ-dài. Loại trừ rõ ràng content type `application/grpc` khỏi
 response compression.
 
 ### Trailer mang kết quả RPC thật

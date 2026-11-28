@@ -85,7 +85,7 @@ không phạm phải.
 ### State theo-từng-request nằm ở đâu
 Các module cần truyền thông tin về phía trước — identity đã xác thực từ
 auth, route đã khớp, upstream đã chọn, các mốc thời gian. Hai lựa chọn là
-truyền một context type tùy chỉnh qua từng module (tường minh, type-safe,
+truyền một context type tùy chỉnh qua từng module (rõ ràng, type-safe,
 và một thay đổi chữ ký hàm mỗi khi thêm gì đó) hoặc dùng `http::Extensions`,
 một map được key theo type gắn vào request.
 
@@ -96,7 +96,7 @@ thể xung đột.
 
 Gotcha: một extension mà một module sau *yêu cầu* là một dependency vô
 hình — hệ thống type sẽ không nói cho bạn biết `UpstreamSelector` panic khi
-`AuthLayer` không có trong stack. Làm cho việc lấy giá trị fail tường minh
+`AuthLayer` không có trong stack. Làm cho việc lấy giá trị fail rõ ràng
 (một 5xx với một internal error rõ ràng) thay vì `unwrap()`, và ghi lại
 yêu cầu đó ở chỗ module được định nghĩa.
 

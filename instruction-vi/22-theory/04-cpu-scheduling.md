@@ -47,7 +47,7 @@ trước — nguyên lý thiết kế đằng sau nhiều scheduler OS đa dụn
 BSD/Solaris đời cũ). Linux đi đường khác: CFS (fair share theo virtual
 runtime) và, từ kernel 6.6, EEVDF (earliest eligible virtual deadline
 first) — cả hai ưu ái task ngắn, I/O-bound qua cơ chế accounting chứ không
-qua queue priority tường minh, nên *mục tiêu* giống MLFQ dù cơ chế thì
+qua queue priority rõ ràng, nên *mục tiêu* giống MLFQ dù cơ chế thì
 không.
 
 ### Nơi cái này nối với bài toán scheduling của chính proxy

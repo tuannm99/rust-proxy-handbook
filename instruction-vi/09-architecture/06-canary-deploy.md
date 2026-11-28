@@ -131,7 +131,7 @@ Xây theo thứ tự.
    đã cấu hình.
 3. Thêm sticky-by-hash selection với một hash fixed-seed. **Done when**
    cùng một client ID rơi vào cùng một pool qua một lần restart process
-   *và* qua ba instance proxy chạy đồng thời — test tường minh trường hợp
+   *và* qua ba instance proxy chạy đồng thời — test rõ ràng trường hợp
    nhiều instance, vì đó là chỗ bug seed ẩn náu.
 4. Thêm RED metrics theo từng pool với pool như một label. **Done when** tỷ
    lệ lỗi và latency của stable và canary có thể so sánh trực tiếp trên

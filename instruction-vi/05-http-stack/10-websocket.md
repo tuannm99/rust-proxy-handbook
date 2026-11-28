@@ -48,7 +48,7 @@ bạn ngăn nó.
 Handshake mang một header `Origin` (browser tự set và không cho script
 giả mạo). Validate nó với một allowlist và reject các trường hợp không
 khớp ngay tại lúc upgrade. Client không phải browser không gửi `Origin`
-chút nào, nên quyết định tường minh việc thiếu `Origin` nghĩa là gì cho
+chút nào, nên quyết định rõ ràng việc thiếu `Origin` nghĩa là gì cho
 service của bạn thay vì để nó mặc định là được phép.
 
 Gotcha: auth dựa trên token ngay trên chính WebSocket (một token trong

@@ -27,7 +27,7 @@ cho path thay vì framing.
 Các biến thể cần xử lý, tất cả đều đã từng gây ra bypass thật:
 - **Dot segment**: `/a/../b`, `/a/./b` — resolve chúng trước khi match.
 - **Ký tự phân tách đã encode**: `%2f` là `/` sau khi decode. Quyết định
-  tường minh xem một slash đã encode có được coi là path separator hay
+  rõ ràng xem một slash đã encode có được coi là path separator hay
   không (hầu hết upstream nói có, hầu hết router ngây thơ nói không) và
   reject thay vì đoán nếu không chắc.
 - **Double-encoding**: `%252e%252e%252f` — decode tới một độ sâu cố định,
@@ -61,7 +61,7 @@ Routing là hai chiều: path *và* method. Một bug phổ biến là match đ�
 Hai trường hợp mà mô hình hai chiều thường bỏ sót:
 - **`HEAD` phải hoạt động ở bất cứ đâu `GET` hoạt động.** RFC 9110 định
   nghĩa `HEAD` là `GET` không có body. Một router yêu cầu đăng ký `HEAD`
-  tường minh sẽ trả 405 cho một request hoàn toàn hợp lệ, và các công cụ
+  rõ ràng sẽ trả 405 cho một request hoàn toàn hợp lệ, và các công cụ
   monitoring dùng `HEAD` liên tục.
 - **`OPTIONS`** là một CORS preflight, và browser gửi nó *không kèm*
   credential trước request thật. Nếu proxy áp auth
@@ -119,8 +119,8 @@ và nó không bao giờ nên chờ một lần cập nhật config.
 Gotcha: quyết định router làm gì với prefix đã match khi forward. Strip nó
 đi (`/api/v1/users` → `/users` phía upstream) là phổ biến và là một chỗ
 thứ hai nơi path proxy match và path upstream thấy khác nhau — áp cùng kỷ
-luật như phần normalization, và làm việc rewrite tường minh theo từng
-route thay vì ngầm định.
+luật như phần normalization, và làm việc rewrite rõ ràng theo từng
+route thay vì ngầm.
 
 ## Practice
 Làm theo thứ tự này.
@@ -137,7 +137,7 @@ Làm theo thứ tự này.
    có ghi rõ, trailing slash canonical) áp trước khi match *và* dùng cho
    path được forward. **Done when** mọi test ở bước 2 đều bị block, và
    upstream nhận được path đã normalize.
-4. Thêm path parameter và wildcard với precedence tường minh, và phát
+4. Thêm path parameter và wildcard với precedence rõ ràng, và phát
    hiện xung đột lúc đăng ký. **Done when** `/users/me` thắng
    `/users/:id` bất kể thứ tự đăng ký, và đăng ký một cặp thật sự mơ hồ
    fail ngay lúc khởi động.
@@ -156,7 +156,7 @@ Làm theo thứ tự này.
    nguồn nào router của bạn coi là authoritative.
 9. Khi tới [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy), làm cho một route đã match resolve
    tới một tên upstream pool, với việc rewrite prefix theo từng route
-   tường minh, và swap bảng atomic khi reload. **Done when** một lần reload
+   rõ ràng, và swap bảng atomic khi reload. **Done when** một lần reload
    bảng route dưới tải đồng thời tạo ra zero request bị rớt hoặc route
    sai.
 

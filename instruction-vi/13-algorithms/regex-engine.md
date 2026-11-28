@@ -59,7 +59,7 @@ RE2 và crate `regex` giải quyết bằng **lazy DFA**: xây state theo nhu c�
 khi input được tiêu thụ, cache lại, và evict cache khi chạm giới hạn kích
 thước, fallback về mô phỏng NFA. Bạn có tốc độ DFA với pattern thực tế và
 bộ nhớ bounded với pattern bệnh hoạn. Chính vì fallback đó mà `regex`
-expose `size_limit` và `dfa_size_limit` — hãy set chúng tường minh khi bộ
+expose `size_limit` và `dfa_size_limit` — hãy set chúng rõ ràng khi bộ
 pattern được load từ config thay vì do chính bạn viết.
 
 ### Literal prefilter
@@ -107,7 +107,7 @@ compile, giới hạn độ dài pattern, và reject lỗi compile ngay tại th
    100 KB.
 4. Thêm một literal prefilter bằng Aho-Corasick trước `RegexSet` và đo tỷ
    lệ request lành tính không bao giờ chạm tới engine.
-5. Set `size_limit`/`dfa_size_limit` tường minh, rồi đưa vào một pattern
+5. Set `size_limit`/`dfa_size_limit` rõ ràng, rồi đưa vào một pattern
    được thiết kế để vượt giới hạn đó; xác nhận bạn nhận được lỗi sạch tại
    thời điểm load thay vì bộ nhớ tăng không kiểm soát.
 6. Load một rule cố tình sai qua config reload và xác nhận rule set trước
