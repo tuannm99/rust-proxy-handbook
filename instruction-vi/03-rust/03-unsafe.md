@@ -3,12 +3,12 @@
 ## What to learn
 
 ### `unsafe` thực sự mở ra những gì
-`unsafe` không tắt borrow checker hay type checker — nó chỉ mở thêm đúng năm
-khả năng: dereference raw pointer, gọi các `unsafe` fn (bao gồm
-FFI), implement các `unsafe` trait, mutate một `static`, và truy cập field
-của union. Mọi quy tắc khác của Rust vẫn áp dụng bên trong một block
-`unsafe`. Viết `unsafe` là một lời hứa với compiler rằng *chính bạn* đã tự
-tay kiểm chứng một invariant mà nó không thể check được.
+`unsafe` không tắt borrow checker hay type checker. Nó chỉ mở thêm đúng năm
+khả năng: dereference raw pointer, gọi `unsafe` fn (kể cả FFI), implement
+`unsafe` trait, sửa một biến `static` mutable, và truy cập field của union.
+Mọi quy tắc khác của Rust vẫn áp dụng bên trong block `unsafe`. Khi viết
+`unsafe`, bạn đang hứa với compiler rằng *chính bạn* đã tự kiểm tra một
+invariant mà nó không thể kiểm tra được.
 
 ```rust
 let x = 5;
@@ -19,13 +19,12 @@ unsafe {
 ```
 
 ### Hợp đồng của unsafe
-Mỗi `unsafe fn` có các tiền điều kiện ngầm ("safety invariant") mà
-caller phải giữ đúng — những điều này thuộc về một comment `// SAFETY:`
-tại call site giải thích *vì sao* invariant đó đúng, không phải code làm
-gì. Một proxy được xây cho throughput sớm muộn cũng sẽ cần `unsafe`
-(buffer pool tự viết, FFI vào `epoll`/`io_uring` qua `libc`) — kỷ luật
-viết ra lập luận về an toàn là thứ giữ cho nó sound khi code xung quanh
-thay đổi.
+Mỗi `unsafe fn` có những tiền điều kiện ngầm (gọi là safety invariant) mà
+caller phải giữ đúng. Chúng thuộc về một comment `// SAFETY:` ngay tại chỗ gọi,
+giải thích *vì sao* invariant đó đúng, chứ không phải code đang làm gì. Một
+proxy xây cho throughput sớm muộn cũng cần `unsafe` (buffer pool tự viết, FFI
+vào `epoll`/`io_uring` qua `libc`). Thói quen viết rõ lập luận về an toàn là thứ
+giữ cho code vẫn sound khi phần code xung quanh thay đổi.
 
 ```rust
 // SAFETY: `len` bytes were just initialized by the read_exact call above,
@@ -34,47 +33,46 @@ unsafe { buf.set_len(len); }
 ```
 
 ### Các pattern unsafe phổ biến trong code networking hiệu năng cao
-- Tính toán con trỏ thô vào một byte buffer để tránh chi phí bounds-check
-  trong một vòng lặp parsing nóng (thường không đáng làm trước khi
-  profiling chứng minh điều đó).
+- Tính toán con trỏ thô trên một byte buffer để bỏ chi phí bounds-check trong
+  vòng lặp parsing nóng. Thường chưa đáng làm trước khi profiling cho thấy nó
+  cần thiết.
 - FFI vào `libc` cho `epoll_ctl`/`epoll_wait`, các socket option thô
-  (`setsockopt` cho `SO_REUSEPORT`, `TCP_NODELAY`), hoặc `io_uring` — xem
-  [`02-linux/14-epoll.md`](../02-linux/14-epoll.md), [`02-linux/15-io_uring.md`](../02-linux/15-io_uring.md).
-- `Vec::set_len` sau khi ghi vào spare capacity lấy được qua
-  `spare_capacity_mut`, để tránh phải zero-initialize một read buffer
-  trước khi một syscall `read()` điền đầy nó.
-- Implement `unsafe impl Send`/`Sync` cho một wrapper type khi bạn đã tự
-  tay kiểm chứng tính thread-safety mà compiler không thể suy ra (ví dụ
-  một ring buffer lock-free tự viết).
+  (`setsockopt` cho `SO_REUSEPORT`, `TCP_NODELAY`), hoặc `io_uring`. Xem
+  [`02-linux/14-epoll.md`](../02-linux/14-epoll.md),
+  [`02-linux/15-io_uring.md`](../02-linux/15-io_uring.md).
+- `Vec::set_len` sau khi ghi vào spare capacity (lấy qua `spare_capacity_mut`),
+  để khỏi phải zero-initialize read buffer trước khi syscall `read()` điền vào
+  nó.
+- `unsafe impl Send`/`Sync` cho một wrapper type, khi bạn đã tự chứng minh được
+  tính thread-safety mà compiler không suy ra được (ví dụ một ring buffer
+  lock-free tự viết).
 
-Gotcha: một `unsafe impl Send` không sound trên một type thực ra không an
-toàn để di chuyển giữa các thread vẫn compile được bình thường và chỉ sinh
-ra data race hoặc UB dưới một timing cụ thể — đúng kiểu bug sẽ không xuất
-hiện trong một test single-threaded nhưng sẽ xuất hiện dưới tải trong production.
+Gotcha: một `unsafe impl Send` sai, trên một type thực ra không an toàn để
+chuyển giữa các thread, vẫn compile bình thường. Nó chỉ gây data race hoặc UB
+khi timing rơi vào đúng thế. Loại bug này không bao giờ hiện ra trong test
+single-thread, nhưng sẽ hiện ra dưới tải trên production.
 
 ### Giữ unsafe tối thiểu và sound
-Bọc mỗi thao tác `unsafe` trong một hàm safe nhỏ nhất có thể với một tên
-và signature khiến việc dùng sai trở nên khó, và giữ phần check invariant
-ngay cạnh code unsafe (một `assert!` ngay trước một block `unsafe` phụ
-thuộc vào nó là một khoản bảo hiểm rẻ). Chạy `cargo miri test` trên các
-module dùng nhiều unsafe — Miri bắt được một lớp lớn undefined behavior
-(truy cập out-of-bounds, pointer provenance không hợp lệ, data race) vốn
-vẫn compile và "chạy được" dưới `cargo test` bình thường.
+Bọc mỗi thao tác `unsafe` trong một hàm safe nhỏ nhất có thể, với tên và
+signature khiến việc dùng sai trở nên khó. Đặt phần kiểm tra invariant ngay cạnh
+code unsafe (một `assert!` ngay trước block `unsafe` phụ thuộc vào nó là loại
+bảo hiểm rẻ). Hãy chạy `cargo miri test` trên các module dùng nhiều unsafe: Miri
+bắt được cả một lớp lớn undefined behavior (truy cập ngoài giới hạn, pointer
+provenance không hợp lệ, data race) mà `cargo test` thường vẫn compile và cho
+chạy qua như không có gì.
 
 ## Practice
-1. Viết một hàm wrapper an toàn quanh `Vec::set_len` nhận vào một closure
-   ghi vào `spare_capacity_mut` và trả về `Vec` đã đúng độ dài — không bao
-   giờ để `set_len` là một API public.
-2. Cài và chạy `cargo miri test` trên một type buffer-pool unsafe nhỏ;
-   cố tình đưa vào một lỗi ghi out-of-bounds và xác nhận Miri bắt được
-   nó.
-3. Trong bài tập raw-epoll echo server từ [`02-linux/14-epoll.md`](../02-linux/14-epoll.md), xác định
-   mọi lời gọi `unsafe` bạn cần (tạo socket, `epoll_ctl`, `epoll_wait` qua
-   `libc`) và viết một comment `// SAFETY:` cho từng cái trước khi chạy
-   code.
-4. Tìm (qua docs.rs hoặc source) một `unsafe impl Send` thật trong một
-   crate bạn đang phụ thuộc (tokio hoặc hyper) và giải thích bằng lời của
-   bạn vì sao nó sound.
+1. Viết một hàm wrapper safe quanh `Vec::set_len`, nhận một closure ghi vào
+   `spare_capacity_mut` và trả về `Vec` có độ dài đúng. Đừng bao giờ để
+   `set_len` trở thành API public.
+2. Cài và chạy `cargo miri test` trên một type buffer-pool unsafe nhỏ. Cố tình
+   đưa vào một lỗi ghi ngoài giới hạn và kiểm tra Miri bắt được nó.
+3. Trong bài raw-epoll echo server ở [`02-linux/14-epoll.md`](../02-linux/14-epoll.md),
+   liệt kê mọi lời gọi `unsafe` bạn cần (tạo socket, `epoll_ctl`, `epoll_wait`
+   qua `libc`) và viết một comment `// SAFETY:` cho từng cái trước khi chạy code.
+4. Tìm (trên docs.rs hoặc trong source) một `unsafe impl Send` thật trong một
+   crate bạn đang dùng (tokio hoặc hyper), rồi giải thích bằng lời của bạn vì
+   sao nó sound.
 
 ---
 

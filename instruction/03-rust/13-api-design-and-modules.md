@@ -46,7 +46,7 @@ Adding a `pub` field, a new variant to a `pub` enum without `#[non_exhaustive]`,
 ## Practice
 1. Take a struct in [`labs/06-load-balancer`](../../labs/06-load-balancer) with several public fields and refactor it to keep fields private behind a builder with a validating `.build()`.
 2. Introduce a newtype wrapper around a raw `SocketAddr` or `u64` id somewhere it's currently a bare primitive, and find (via compiler errors) every place that was relying on it being interchangeable with the raw type.
-3. Mark an enum you own with `#[non_exhaustive]`, add a variant, and confirm existing exhaustive `match`es outside the defining module now fail to compile — then fix them with a wildcard arm.
+3. Mark an enum you own with `#[non_exhaustive]`, add a variant, and confirm existing exhaustive `match`es in *another crate* now fail to compile — then fix them with a wildcard arm. (`#[non_exhaustive]` has no effect inside the crate that defines the type, so put the enum in one workspace crate and the `match` in another, for example a scratch crate that depends on it by path.)
 4. Write a sealed trait for a small `Middleware`-style abstraction, and confirm from a separate module that outside code cannot implement it.
 5. Pick one `pub` item in a [`labs/`](../../labs) crate and write down what changing its shape would break for a hypothetical downstream user — decide whether it should really be `pub`.
 
