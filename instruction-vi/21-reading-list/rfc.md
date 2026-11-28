@@ -13,14 +13,14 @@
 - RFC 7541 — nén header HPACK, được tham chiếu bởi RFC 7540/9113.
 - RFC 8446 — TLS 1.3 (handshake, 0-RTT, session resumption). Đọc song
   song với [`01-network/19-tls.md`](../01-network/19-tls.md).
-- RFC 6455 — Protocol WebSocket. Đọc song song với
+- RFC 6455 — Giao thức WebSocket. Đọc song song với
   [`05-http-stack/10-websocket.md`](../05-http-stack/10-websocket.md).
-- RFC 9111 — HTTP Caching (thay thế phần caching của 7234). Đọc song song
+- RFC 9111 — HTTP Caching (thay thế RFC 7234). Đọc song song
   với [`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md).
 - RFC 1035 — định dạng message DNS, vẫn là nền tảng cho
   [`01-network/14-dns.md`](../01-network/14-dns.md).
-- RFC 6520 / RFC 5077 — các cơ chế session resumption của TLS được tham
-  chiếu từ [`01-network/19-tls.md`](../01-network/19-tls.md).
+- RFC 5077 — TLS session ticket (session resumption không cần lưu state phía
+  server), được tham chiếu từ [`01-network/19-tls.md`](../01-network/19-tls.md).
 
 Lưu ý: protocol PROXY dùng trong [`01-network/20-proxy-protocol.md`](../01-network/20-proxy-protocol.md)
 **không phải** một RFC — đó là một spec de facto do HAProxy công bố và

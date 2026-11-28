@@ -23,7 +23,7 @@ bạn đã tune bằng cảm tính.
 - [`08-amdahls-law.md`](08-amdahls-law.md) — trần speedup do phần tuần tự quyết định, cách đóng khung lại của Gustafson, vì sao tokio nhắm throughput thay vì parallelism mỗi request
 - [`09-cap-flp.md`](09-cap-flp.md) — CAP theorem chọn hai trong ba dưới partition, kết quả bất khả thi FLP, vì sao mọi hệ thống consensus thật dựa vào timeout
 
-## Nối lại với đâu
+## Liên kết tới các phần nào
 
 - [`01-deadlock.md`](01-deadlock.md) và [`02-sync-classics.md`](02-sync-classics.md) → [`03-rust/04-sync.md`](../03-rust/04-sync.md), [`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md)
 - [`03-page-replacement.md`](03-page-replacement.md) → [`02-linux/16-memory.md`](../02-linux/16-memory.md)

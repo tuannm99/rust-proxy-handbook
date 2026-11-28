@@ -23,8 +23,9 @@ RTT 2: cwnd = 20
 RTT 3: cwnd = 40
 ... tiếp tục gấp đôi tới khi loss hoặc ssthresh
 ```
-Cú tăng theo cấp số này là lý do cụ thể, định lượng được, vì sao một connection TCP hoàn toàn mới chậm hơn một connection được tái sử dụng dù mạng
-không hề congestion — luận điểm tái sử dụng connection của
+Cú tăng theo cấp số này là lý do cụ thể, định lượng được, khiến một
+connection TCP hoàn toàn mới chậm hơn một connection được tái sử dụng, dù
+mạng không hề congestion. Luận điểm tái sử dụng connection của
 [`01-network/12-tcp.md`](../01-network/12-tcp.md) có dạng chính xác ở đây.
 
 ### Congestion avoidance: AIMD (additive increase, multiplicative decrease)

@@ -5,8 +5,8 @@
 ### Bài toán: nhiều virtual page hơn physical frame
 Khi physical memory đầy và một process cần một page mới, OS phải evict
 cái gì đó — page replacement là chính sách chọn cái gì. Đây là bức tranh
-virtual memory của [`02-linux/16-memory.md`](../02-linux/16-memory.md) (xây trên primer của
-[`02-linux/08-memory-basics.md`](../02-linux/08-memory-basics.md)) với phần còn thiếu được lấp đầy: chuyện gì
+virtual memory của [`02-linux/16-memory.md`](../02-linux/16-memory.md) (dựa trên phần nhập môn
+của [`02-linux/08-memory-basics.md`](../02-linux/08-memory-basics.md)) với phần còn thiếu được lấp đầy: chuyện gì
 thực sự xảy ra khi page fault mà không còn frame rỗng nào.
 
 ### FIFO, và vì sao nó tệ hơn trực giác gợi ý
@@ -37,7 +37,7 @@ quét tới A: bit=1 -> clear về 0, bỏ qua
 quét tới B: bit=0 -> evict B
 ```
 
-### Optimal (giải thuật Bélády's) như một benchmark không thể chạm tới
+### Optimal (giải thuật của Bélády): benchmark không thể chạm tới
 Evict page sẽ không được dùng lâu nhất trong tương lai — chứng minh được
 là tối thiểu hóa page fault, và chứng minh được là không thể implement
 online, vì nó cần biết access pattern tương lai. Giá trị của nó là một

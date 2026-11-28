@@ -6,8 +6,8 @@
 `L = λW` — số lượng item trung bình trong một hệ thống (`L`) bằng tỷ lệ
 đến trung bình (`λ`) nhân thời gian trung bình một item ở trong hệ thống
 (`W`). Nó đúng cho *bất kỳ* hệ thống queue ổn định nào bất kể phân bố
-đến, phân bố service, hay số server, chính xác là lý do nó là công thức
-có ý nghĩa nhất trong capacity planning: biết tỷ lệ request và latency
+đến, phân bố service, hay số server, và đó chính là lý do nó là công thức
+hữu ích nhất trong capacity planning: biết tỷ lệ request và latency
 mục tiêu cho bạn biết chính xác proxy của bạn phải giữ được bao nhiêu
 request đang bay.
 
@@ -54,7 +54,7 @@ hình thức vì sao [`07-security/11-load-shedding.md`](../07-security/11-load-
 concurrency limit theo từng lớp công việc có chi phí tương tự thay vì
 toàn cục.
 
-### Nhiều server thay đổi dạng, không thay đổi vực
+### Nhiều server đổi dạng đường cong, nhưng không xóa được vách đá
 Một queue M/M/c (c server song song, ví dụ c worker thread) trì hoãn
 cùng sự bùng nổ đó tới utilization cao hơn và làm nó mượt hơn phần nào
 (nền tảng của công thức Erlang-C dùng trong staffing call-center), nhưng

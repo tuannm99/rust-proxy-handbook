@@ -1,7 +1,7 @@
 # Reading Source
 
 Nghiên cứu có cấu trúc các dự án Rust networking production và các proxy
-viết bằng C đã đặt nền móng cho các khái niệm mà handbook này dạy. Mỗi
+viết bằng C/C++ đã đặt nền móng cho các khái niệm mà handbook này dạy. Mỗi
 subfolder là một dự án; đọc source của nó với một lăng kính cụ thể thay vì
 lướt qua ngẫu nhiên.
 

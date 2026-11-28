@@ -1,6 +1,6 @@
 # Open Source
-- NGINX — C. Kiến trúc proxy L7 tham chiếu mà toàn bộ handbook này lấy
-  cảm hứng; đọc phần event loop và mô hình worker-process.
+- NGINX — C. Kiến trúc proxy L7 tham chiếu mà cả handbook này lấy làm
+  hình mẫu; đọc phần event loop và mô hình worker-process.
 - Envoy — C++. Đọc để hiểu mô hình config động xDS đứng sau
   [`06-proxy/07-service-discovery.md`](../06-proxy/07-service-discovery.md) và chuỗi filter L7 của nó (tương ứng
   với [`09-architecture/02-plugin.md`](../09-architecture/02-plugin.md)).

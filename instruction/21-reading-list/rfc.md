@@ -7,8 +7,8 @@
 - RFC 7541 — HPACK header compression, referenced by RFC 7540/9113.
 - RFC 8446 — TLS 1.3 (handshake, 0-RTT, session resumption). Read alongside [`01-network/19-tls.md`](../01-network/19-tls.md).
 - RFC 6455 — The WebSocket Protocol. Read alongside [`05-http-stack/10-websocket.md`](../05-http-stack/10-websocket.md).
-- RFC 9111 — HTTP Caching (obsoletes the caching parts of 7234). Read alongside [`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md).
+- RFC 9111 — HTTP Caching (obsoletes RFC 7234). Read alongside [`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md).
 - RFC 1035 — DNS message format, still the base for [`01-network/14-dns.md`](../01-network/14-dns.md).
-- RFC 6520 / RFC 5077 — TLS session resumption mechanisms referenced from [`01-network/19-tls.md`](../01-network/19-tls.md).
+- RFC 5077 — TLS session tickets (stateless session resumption), referenced from [`01-network/19-tls.md`](../01-network/19-tls.md).
 
 Note: the PROXY protocol used in [`01-network/20-proxy-protocol.md`](../01-network/20-proxy-protocol.md) is **not** an RFC — it's a de facto spec published and maintained by HAProxy (see their `proxy-protocol.txt`).

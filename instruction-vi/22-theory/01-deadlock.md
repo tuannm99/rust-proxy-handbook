@@ -41,11 +41,10 @@ fn eat(left: &Mutex<Fork>, right: &Mutex<Fork>, left_idx: usize, right_idx: usiz
     let _b = second.lock().unwrap();
 }
 ```
-Đây không phải một bài toán đồ chơi — nó chính xác là dạng của một
-bug thật: hai lock trong một connection pool (lock free-list và lock
-stats-counter của [`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md)) bị lấy theo thứ tự khác nhau
-bởi hai code path deadlock một proxy trong production, và nó trông chính
-xác như thế này.
+Đây không phải một bài toán đồ chơi — nó có đúng dạng của một bug thật:
+hai lock trong một connection pool (lock free-list và lock stats-counter
+của [`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md)) bị hai code path lấy theo thứ tự khác nhau
+sẽ làm deadlock một proxy trong production, và trông đúng như thế này.
 
 ### Prevention, avoidance, detection+recovery
 Ba chiến lược, theo thứ tự tốn kém. **Prevention** loại bỏ một điều kiện

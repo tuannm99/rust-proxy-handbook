@@ -2,7 +2,7 @@
 
 ## What to learn
 
-### Các metric scheduling thực sự được đánh giá bằng
+### Các metric thực sự dùng để đánh giá scheduling
 Turnaround time (hoàn thành − đến), waiting time (turnaround − service
 time), và response time (phản hồi đầu tiên − đến) đo những thứ khác
 nhau, và một scheduler tối ưu cái này có thể làm tệ cái khác. Phần thảo
