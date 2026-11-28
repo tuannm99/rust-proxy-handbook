@@ -33,7 +33,7 @@ phép một override vừa làm việc của nó *vừa* ủy quyền tiếp:
 `fn visit_block(&mut self, b) { /* việc của tôi */ walk_block(self, b); }`.
 
 ### Duyệt shared vs mutable
-Hai hình dạng, và chúng thực sự khác nhau trong Rust:
+Hai kiểu, và chúng thực sự khác nhau trong Rust:
 
 - **Duyệt `&self`** cho các pass chỉ đọc — validation, gom tên, tính một
   metric. Nhiều pass loại này thậm chí có thể chạy mà không xung đột.

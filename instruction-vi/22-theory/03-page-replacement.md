@@ -26,7 +26,7 @@ tới page-fault trong hardware hoặc OS — hệ thống thật xấp xỉ nó
 Các page nằm trong một danh sách vòng, mỗi page có một bit "referenced"
 duy nhất, được hardware set khi truy cập. Con trỏ eviction quét vòng
 tròn: nếu bit của một page đã set, clear nó về 0 và đi tiếp (cho nó một
-"cơ hội thứ hai"); nếu bit đã clear, evict nó. Cái này xấp xỉ thứ tự
+"cơ hội thứ hai"); nếu bit đã clear, evict nó. Cách này xấp xỉ thứ tự
 recency của LRU dùng một bit mỗi page thay vì một timestamp — cơ chế thật
 bên trong page reclaim của Linux, qua một biến thể active/inactive list
 tinh chỉnh hơn.

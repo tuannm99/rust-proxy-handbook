@@ -79,5 +79,5 @@ từ TinyLFU, không phải LFU thuần, chính vì lý do stale ở trên.
    hồi.
 4. So sánh độ phức tạp implementation và tính đúng đắn của eviction với
    LRU dựa trên arena từ [`13-algorithms/lru.md`](lru.md) trên cùng một bộ benchmark,
-   và viết ra, một cách cụ thể, hình dạng workload nào (tập hot ổn định so
+   và viết ra, một cách cụ thể, dạng workload nào (tập hot ổn định so
    với độ phổ biến thay đổi so với scan one-shot) thiên về chính sách nào.

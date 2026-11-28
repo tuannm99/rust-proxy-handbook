@@ -77,7 +77,7 @@ việc này đều lãng phí công sức.
    `numastat`.
 3. Sửa nó bằng cách để mỗi worker đã pin first-touch buffer của chính nó;
    đo lại `numa_miss`/`numa_foreign` và throughput.
-4. So sánh hai hình dạng deployment cho [`proxy`](../../proxy): một process nhận biết
+4. So sánh hai kiểu deployment cho [`proxy`](../../proxy): một process nhận biết
    NUMA so với hai instance pin bằng `numactl` phía sau một balancer, dưới
    tải của [`12-testing/01-load-testing.md`](../12-testing/01-load-testing.md).
 5. Căn chỉnh NIC IRQ affinity khớp với các socket của worker và đo xem chi

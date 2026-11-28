@@ -77,7 +77,7 @@ Một parser giả định một prefix cố định 14-byte Ethernet + 20-byte 
 đọc sai bất kỳ packet nào có tag hoặc option — và một kẻ tấn công nhận ra
 điều này có thể thêm một VLAN tag để bypass bộ lọc của bạn hoàn toàn. Hãy
 parse cả chuỗi, hoặc rõ ràng `XDP_PASS` bất cứ thứ gì không khớp đúng
-hình dạng bạn xử lý.
+dạng packet bạn xử lý.
 
 ### XDP có thể và không thể làm gì cho một proxy
 Nó **có thể**: drop theo IP nguồn dựa trên một `LPM_TRIE` các CIDR,

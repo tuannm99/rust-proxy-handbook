@@ -27,7 +27,7 @@ impl Arena {
 }
 ```
 Trong thực tế bạn nên dùng crate `bumpalo` hoặc `typed-arena` thay vì tự
-viết — điểm quan trọng là *hình dạng* của cách làm: allocation chỉ là một
+viết — điểm quan trọng là *cấu trúc* của cách làm: allocation chỉ là một
 phép bump con trỏ (rẻ nhất có thể), và N object mà đáng lẽ là N lần
 alloc-và-free riêng của `Box`/`Vec` trở thành một allocation và một lần
 giải phóng hàng loạt.

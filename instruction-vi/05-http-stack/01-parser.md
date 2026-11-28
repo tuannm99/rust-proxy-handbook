@@ -26,7 +26,7 @@ fn parse_header_line(line: &str) -> Option<(&str, &str)> {
 }
 ```
 
-Sketch này chỉ cho thấy hình dạng. Nó làm việc trên `&str` và kiểm tra dấu
+Sketch này chỉ cho thấy cấu trúc chung. Nó làm việc trên `&str` và kiểm tra dấu
 cách, trong khi luật thật là "tên là một hoặc nhiều byte `tchar`" và input
 là `&[u8]` (xem "Bytes, không phải `String`" bên dưới và bảng lớp ký tự
 trong [`01-network/16-http1-wire-format.md`](../01-network/16-http1-wire-format.md)).

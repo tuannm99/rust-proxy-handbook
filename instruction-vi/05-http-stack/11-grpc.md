@@ -33,7 +33,7 @@ ngay lập tức. Một proxy giả định "headers, rồi body, rồi trailer"
 một body sẽ không bao giờ tới sẽ bị treo hoặc làm hỏng nó. Xử lý tường
 minh trường hợp zero-DATA.
 
-### Response lỗi của chính bạn cũng phải mang hình dạng gRPC
+### Response lỗi của chính bạn cũng phải đúng dạng gRPC
 Khi chính proxy fail một request — không có upstream khỏe mạnh, circuit mở ([`06-proxy/05-retry.md`](../06-proxy/05-retry.md)), bị rate limit ([`07-security/07-ratelimit.md`](../07-security/07-ratelimit.md)) — phản xạ là trả về HTTP 503 hoặc 429 kèm một body ngắn. Với một client gRPC, đó là một response dị dạng: nó đang tìm `grpc-status` trong trailer, và một lỗi HTTP thuần biểu hiện như một lỗi transport khó hiểu thay vì status code sạch mà ứng dụng biết cách xử lý.
 
 Phát ra một response trailers-only thay vào đó, với `:status: 200` và một
@@ -48,7 +48,7 @@ sinh lỗi cho phù hợp. Một proxy với một đường lỗi dùng chung s
 này ngay từ cách xây dựng.
 
 ### Semantics streaming: đừng áp buffer request/response
-gRPC có bốn hình dạng cuộc gọi: unary, client-streaming, server-streaming, và bidirectional streaming — tất cả đều chỉ là một stream HTTP/2 mang bao nhiêu frame DATA tùy ý theo cả hai chiều trước khi trailer đóng nó. Một proxy buffer toàn bộ request body trước khi forward (hợp lý cho một POST HTTP/1.1 nhỏ) phá vỡ hoàn toàn cuộc gọi client-streaming và bidi, vì upstream có thể cần bắt đầu trả lời trước khi client gửi xong. Forward frame ngay khi chúng đến; đừng chờ stream kết thúc trừ khi có lý do cụ thể.
+gRPC có bốn kiểu cuộc gọi: unary, client-streaming, server-streaming, và bidirectional streaming — tất cả đều chỉ là một stream HTTP/2 mang bao nhiêu frame DATA tùy ý theo cả hai chiều trước khi trailer đóng nó. Một proxy buffer toàn bộ request body trước khi forward (hợp lý cho một POST HTTP/1.1 nhỏ) phá vỡ hoàn toàn cuộc gọi client-streaming và bidi, vì upstream có thể cần bắt đầu trả lời trước khi client gửi xong. Forward frame ngay khi chúng đến; đừng chờ stream kết thúc trừ khi có lý do cụ thể.
 
 Gotcha: điều tương tự áp dụng cho mọi timeout bạn thừa hưởng từ mô hình
 request/response, y hệt như với WebSocket
@@ -97,7 +97,7 @@ Làm theo thứ tự này.
    không phải một thành công giả.
 3. Thêm trường hợp trailers-only. **Done when** một RPC fail ngay lập tức
    (không có frame DATA nào) được proxy đúng thay vì bị treo.
-4. Làm cho lỗi của chính proxy có hình dạng gRPC. **Done when** giết mọi
+4. Làm cho lỗi của chính proxy có đúng dạng gRPC. **Done when** giết mọi
    upstream tạo ra `grpc-status: 14 UNAVAILABLE` ở client thay vì một
    body HTTP 503, và một cuộc gọi bị rate-limit tạo ra
    `8 RESOURCE_EXHAUSTED`.

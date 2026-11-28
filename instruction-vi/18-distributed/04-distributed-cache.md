@@ -75,7 +75,7 @@ khả thi.
 2. Thêm một node và đo tỷ lệ key bị di chuyển — xác nhận nó là ~1/N, không
    phải tất cả, và đối chiếu với việc đặt chỗ `hash % N` vốn xáo trộn hết
    tất cả.
-3. Xây hình dạng hai tầng: một LRU local nhỏ đứng trước lượt tra
+3. Xây mô hình hai tầng: một LRU local nhỏ đứng trước lượt tra
    distributed, và đo lượng traffic network mà tầng local hấp thụ được
    trên một workload object hot.
 4. Tái tạo một thundering herd toàn fleet khi expire, rồi sửa nó bằng

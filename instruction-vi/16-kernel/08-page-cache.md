@@ -45,7 +45,7 @@ một working set nóng và là quả mìn latency cho một working set lạnh.
 `tokio::fs` né được bằng cách đẩy sang một thread pool blocking, tốn một
 lần copy nhưng giữ reactor phản hồi được.
 
-Gotcha: `mmap` có cùng hình dạng và còn tệ hơn trong ngữ cảnh async — một
+Gotcha: `mmap` gặp cùng vấn đề và còn tệ hơn trong ngữ cảnh async — một
 page fault trên một mapping lạnh block mà không có ranh giới syscall nào
 để runtime quan sát, nên nó vô hình với mọi công cụ chẩn đoán của tokio.
 

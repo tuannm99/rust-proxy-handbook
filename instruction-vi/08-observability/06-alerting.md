@@ -5,7 +5,7 @@ Các SLI và error budget mà mọi thứ ở đây dựa vào nằm trong
 [`08-observability/05-slo.md`](05-slo.md).
 
 ## What to learn
-### Cái này được xây trên nền tảng nào
+### Nó được xây trên nền tảng nào
 Mọi alert dưới đây bắn dựa trên một **error budget burn rate**, thứ chỉ có
 ý nghĩa khi bạn đã có một SLI và một SLO để suy ra nó — bao gồm cả các
 quyết định về việc 4xx có tính không, một thành công chậm có phải là thành

@@ -118,7 +118,7 @@ Gotcha: `panic = "abort"` trong release profile của bạn biến mọi panic
 thành một crash toàn process, thay đổi hoàn toàn phép tính này. Biết bạn
 đã cấu hình cái nào.
 
-### Vì sao hình dạng này, không phải "một async fn khổng lồ"
+### Vì sao cấu trúc này, không phải "một async fn khổng lồ"
 Một hàm handler khổng lồ duy nhất hoạt động cho một đồ chơi nhưng trở nên
 không test được và không đọc được một khi bạn có 5+ mối quan tâm cắt
 ngang. Chia thành Listener/ConnMgr/Codec/Router/Modules nghĩa là mỗi mảnh

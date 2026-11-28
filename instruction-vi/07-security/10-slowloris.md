@@ -24,12 +24,12 @@ attacker gửi một byte mỗi phút, đổi lấy một connection của bạn
 - **Slow body (R-U-Dead-Yet).** Header hoàn thành bình thường và khai báo
   một `Content-Length` lớn; body sau đó đến từng byte một mỗi khoảng thời
   gian. Một deadline ở phase header không còn áp dụng nữa — header đã ổn.
-  Cái này còn giữ chặt bất kỳ body buffering nào bạn làm cho WAF inspection
+  Nó còn giữ chặt bất kỳ body buffering nào bạn làm cho WAF inspection
   ([`07-security/06-waf.md`](06-waf.md)) hoặc retry replay ([`06-proxy/05-retry.md`](../06-proxy/05-retry.md))
   trong suốt cả lần upload chậm.
 - **Slow read.** Attacker gửi một request hoàn toàn bình thường cho một
   response lớn, rồi đọc response ở tốc độ một byte mỗi khoảng thời gian,
-  giữ chặt send buffer của bạn và bất kỳ response bạn đã buffer. Cái này
+  giữ chặt send buffer của bạn và bất kỳ response bạn đã buffer. Nó
   vô hình với mọi timeout phía *request* bạn có, vì request hoàn hảo.
 
 Chỉ phòng thủ cái đầu tiên là tình trạng phổ biến, và đó là vì sao những
@@ -77,12 +77,12 @@ enforce.
 
 Gotcha: miễn trừ cho các connection upgraded và streaming
 ([`05-http-stack/10-websocket.md`](../05-http-stack/10-websocket.md), [`05-http-stack/11-grpc.md`](../05-http-stack/11-grpc.md)) khỏi các
-deadline theo hình dạng request nhưng *không* khỏi liveness checking — một
+deadline theo dạng request nhưng *không* khỏi liveness checking — một
 WebSocket idle là hợp lệ, một cái không phản hồi thì không, đó là mục đích
 của ping/pong deadline.
 
 ### HTTP/2 có phiên bản riêng của nó
-Multiplexing thay đổi hình dạng nhưng không thay đổi nguyên lý. Một
+Multiplexing thay đổi hình thức nhưng không thay đổi nguyên lý. Một
 attacker có thể mở nhiều stream trên một connection và bỏ chúng chưa hoàn
 thành, hoặc điều khiển flow-control window để buộc server giữ data mà nó
 không thể gửi. `SETTINGS_MAX_CONCURRENT_STREAMS` của HTTP/2 bound cái đầu;

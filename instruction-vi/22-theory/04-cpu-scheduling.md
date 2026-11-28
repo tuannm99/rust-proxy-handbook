@@ -15,7 +15,7 @@ workload hỗn hợp: một job dài đứng trước nhiều job ngắn làm m�
 phải chờ sau nó — convoy effect. Đây là mô hình trực tiếp cho một bug
 proxy rất thật: một request upstream chậm chiếm một worker thread trước
 nhiều request nhanh (nguy cơ blocking-thread của [`04-runtime/01-tokio.md`](../04-runtime/01-tokio.md)
-là cùng hình dạng, ở một tầng cao hơn trong stack).
+là cùng dạng, ở một tầng cao hơn trong stack).
 
 ### SJF/SRTF: chứng minh được tối ưu cho waiting time trung bình, và vì sao không ai chạy nó nguyên bản
 Shortest-Job-First (non-preemptive) hoặc Shortest-Remaining-Time-First
@@ -41,7 +41,7 @@ quantum quá nhỏ  -> hầu hết thời gian CPU tốn vào context-switch, kh
 MLFQ chạy nhiều queue ở các mức priority khác nhau với quantum khác
 nhau; một process dùng hết quantum của nó (hành xử như job dài) bị giảm
 xuống một queue priority thấp hơn, quantum dài hơn, còn một process
-yield sớm (hành xử như job ngắn I/O-bound) giữ priority cao. Cái này xấp
+yield sớm (hành xử như job ngắn I/O-bound) giữ priority cao. Cách này xấp
 xỉ lợi ích của SJF chỉ dùng hành vi *quan sát được* thay vì cần biết
 trước — nguyên lý thiết kế đằng sau nhiều scheduler OS đa dụng (Windows,
 BSD/Solaris đời cũ). Linux đi đường khác: CFS (fair share theo virtual

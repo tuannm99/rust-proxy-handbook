@@ -54,11 +54,11 @@ hình thức vì sao [`07-security/11-load-shedding.md`](../07-security/11-load-
 concurrency limit theo từng lớp công việc có chi phí tương tự thay vì
 toàn cục.
 
-### Nhiều server thay đổi hình dạng, không thay đổi vực
+### Nhiều server thay đổi dạng, không thay đổi vực
 Một queue M/M/c (c server song song, ví dụ c worker thread) trì hoãn
 cùng sự bùng nổ đó tới utilization cao hơn và làm nó mượt hơn phần nào
 (nền tảng của công thức Erlang-C dùng trong staffing call-center), nhưng
-hình dạng định tính — waiting time phân kỳ khi utilization tổng tiến tới
+dạng định tính — waiting time phân kỳ khi utilization tổng tiến tới
 1 — không biến mất. Thêm worker/thread mua headroom, không mua sự miễn
 nhiễm.
 
@@ -68,7 +68,7 @@ nhiễm.
    con số đó ra như một input capacity-planning thật.
 2. Implement một mô phỏng M/M/1 nhỏ (đến kiểu Poisson, service time mũ)
    và đo thực nghiệm waiting time trung bình ở `ρ = 0.5, 0.8, 0.9, 0.95, 0.99`
-   — vẽ nó và xác nhận hình dạng bùng nổ khớp công thức.
+   — vẽ nó và xác nhận dạng bùng nổ khớp công thức.
 3. Lặp lại mô phỏng với một service time cố định (không mũ) thay vào đó,
    giữ cùng trung bình, và so sánh waiting time với trường hợp M/M/1 ở
    cùng `ρ` — nối sự khác biệt với trực giác Pollaczek-Khinchine về

@@ -39,7 +39,7 @@ theo khung này, speedup scale gần tuyến tính với N, vì phần tuần t�
 lớn theo kích thước bài toán như phần song song. Không luật nào "đúng
 hơn" — chúng trả lời câu hỏi khác nhau. Amdahl's là lăng kính đúng cho
 "làm request này nhanh hơn"; Gustafson's là lăng kính đúng cho "phục vụ
-nhiều request đồng thời hơn với nhiều core hơn," chính là hình dạng thật
+nhiều request đồng thời hơn với nhiều core hơn," chính là dạng thật
 của bài toán scale của một proxy.
 
 ```text

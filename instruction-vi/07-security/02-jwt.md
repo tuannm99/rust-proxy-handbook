@@ -38,7 +38,7 @@ viết tay HMAC/RSA.
 ### Algorithm confusion, cụ thể là gì
 "Không bao giờ để `alg` header của chính token chọn thuật toán xác minh"
 xứng đáng được giải thích bằng chính cuộc tấn công thật, vì nó cho thấy vì
-sao cách sửa lại có hình dạng như vậy.
+sao cách sửa lại có dạng như vậy.
 
 Service của bạn xác minh RS256 bằng một key *public* — public theo định
 nghĩa, nên kẻ tấn công có nó. Kẻ tấn công viết lại header thành

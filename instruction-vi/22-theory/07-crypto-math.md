@@ -41,7 +41,7 @@ Bob tính:   A^b mod p = g^(ab) mod p   -- cùng giá trị, không bao giờ tr
 ```
 Đây chính xác là chuyện xảy ra bên trong mỗi handshake TLS 1.3
 ([`01-network/19-tls.md`](../01-network/19-tls.md)) qua elliptic-curve Diffie-Hellman (ECDHE) — cùng
-hình dạng toán học, trên điểm elliptic curve thay vì lũy thừa modular,
+dạng toán học, trên điểm elliptic curve thay vì lũy thừa modular,
 cho an toàn tương đương với key nhỏ hơn nhiều.
 
 ### RSA: hàm trapdoor từ độ khó của phân tích thừa số

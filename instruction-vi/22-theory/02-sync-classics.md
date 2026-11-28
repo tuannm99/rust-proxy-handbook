@@ -58,10 +58,10 @@ tất cả shard trước khi phục vụ traffic.
 
 ### Vì sao những cái này đáng biết dù đã có channel
 Mỗi bài toán kinh điển này đều "đã giải" theo nghĩa một primitive thư
-viện đã tồn tại cho nó, nhưng nhận ra một vấn đề thật có hình dạng kinh
+viện đã tồn tại cho nó, nhưng nhận ra một vấn đề thật có dạng kinh
 điển nào mới là thứ cho bạn biết primitive nào thực sự đúng. Dùng một
-`Mutex` khi hình dạng thật là readers-writers, hoặc một channel thường
-khi hình dạng thật cần đếm permit của semaphore, tạo ra code về kỹ thuật
+`Mutex` khi dạng thật là readers-writers, hoặc một channel thường
+khi dạng thật cần đếm permit của semaphore, tạo ra code về kỹ thuật
 hoạt động được nhưng có đặc tính performance hoặc fairness sai dưới load.
 
 ## Practice

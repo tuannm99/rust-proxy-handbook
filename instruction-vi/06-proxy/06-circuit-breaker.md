@@ -76,7 +76,7 @@ một phép đo.
 Một thời gian open cố định 30 giây nghĩa là một upstream down một giờ bị
 probe 120 lần, mỗi probe tốn latency của một request thật. Backoff thời
 lượng open ở mỗi lần thử thất bại (30s, 60s, 120s, có trần), và reset nó
-sau một lần đóng thành công — cùng hình dạng exponential-có-trần như
+sau một lần đóng thành công — cùng dạng exponential-có-trần như
 retry backoff ([`06-proxy/05-retry.md`](05-retry.md)).
 
 ### Scope: theo từng upstream, không theo từng pool

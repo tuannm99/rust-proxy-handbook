@@ -45,7 +45,7 @@ Failure mode là xây một AST theo phản xạ chỉ vì tutorial làm vậy. 
 có đúng một consumer và một pass, AST là một lớp gián tiếp không mang lại
 gì.
 
-### Cây dạng arena: hình dạng idiomatic trong Rust
+### Cây dạng arena: cách làm idiomatic trong Rust
 Một cây gồm các node `Box` với con trỏ tới cha đánh nhau với borrow
 checker ([`03-rust/01-ownership.md`](../03-rust/01-ownership.md)) và làm heap bị phân mảnh (fragmentation). Câu trả lời
 idiomatic, giống hệt mẹo trong [`13-algorithms/lru.md`](../13-algorithms/lru.md), là lưu mọi node

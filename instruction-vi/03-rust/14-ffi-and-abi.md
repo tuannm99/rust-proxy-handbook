@@ -56,7 +56,7 @@ impl Drop for CBuf {
 ### Sinh binding: `bindgen` và `cbindgen`
 `bindgen` sinh các khai báo `extern "C"` của Rust từ một header C (Rust gọi vào C).
 `cbindgen` làm ngược lại: sinh header C từ code Rust `#[repr(C)]`/`extern "C"` (C gọi
-vào Rust). Cái này liên quan nếu [`proxy`](../../proxy) có lúc mở ra một bề mặt plugin
+vào Rust). Điều này liên quan khi [`proxy`](../../proxy) có lúc mở ra một bề mặt plugin
 theo C-ABI thay vì bề mặt `dyn Trait` thuần Rust
 ([`09-architecture/02-plugin.md`](../09-architecture/02-plugin.md)). Cả hai công cụ tồn
 tại vì việc giữ binding luôn khớp với một header hay API đang đổi là việc tẻ nhạt, dễ sai,

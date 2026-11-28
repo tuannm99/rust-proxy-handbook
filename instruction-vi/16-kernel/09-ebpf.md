@@ -58,7 +58,7 @@ từng IP), `ARRAY` (keyed theo index, nhanh), `PERCPU_HASH`/`PERCPU_ARRAY`
 kernel-tới-userspace hiệu quả).
 
 ```
-// hình dạng: phía kernel tăng, user space đọc, không có syscall trong hot path
+// mô hình: phía kernel tăng, user space đọc, không có syscall trong hot path
 PERCPU_HASH<u32 /* src ip */, u64 /* packet count */>
 ```
 

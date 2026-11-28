@@ -21,7 +21,7 @@ expand-migrate-contract, định dạng message tương thích ngược), không
 thứ proxy có thể cung cấp.
 
 ### Cài đặt weighted traffic splitting ở lớp proxy
-Cái này xây trực tiếp trên [`06-proxy/02-load-balancer.md`](../06-proxy/02-load-balancer.md): thay vì một
+Cách này xây trực tiếp trên [`06-proxy/02-load-balancer.md`](../06-proxy/02-load-balancer.md): thay vì một
 upstream pool, router giữ hai pool (stable, canary) với một weight, và
 chọn theo từng request bằng weighted random selection hoặc một hash tất
 định (để cùng một client luôn rơi vào cùng một phiên bản — hữu ích cho

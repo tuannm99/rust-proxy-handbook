@@ -233,7 +233,7 @@ Xây dựng theo thứ tự sau.
    định propagate qua cả ba hop — xác nhận trace không bao giờ bị sample
    một phần — và một client không đáng tin không thể ép 100% sampling.
 7. Cố tình phá vỡ việc propagate ở một hop. **Done when** bạn đã thấy trace
-   bị vỡ vụn trong UI, vì đó chính là hình dạng của bug này trong
+   bị vỡ vụn trong UI, vì đó chính là dấu hiệu của bug này trong
    production.
 8. Kill collector giữa lúc load test. **Done when** proxy vẫn phục vụ với
    latency không đổi, bộ nhớ giữ nguyên, và một bộ đếm span-bị-drop tăng

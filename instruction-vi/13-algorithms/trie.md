@@ -25,7 +25,7 @@ bằng cách đi xuống từng segment cho tới khi hết handler hoặc hết
 
 ### Vì sao trie thắng việc quét một danh sách route
 Một lượt quét tuyến tính N route đã đăng ký là O(N) cho mỗi request bất kể
-hình dạng path. Một trie theo segment là O(depth) — tỷ lệ với độ dài của
+dạng path. Một trie theo segment là O(depth) — tỷ lệ với độ dài của
 chính path đó, không phải số route đã đăng ký — điều này quan trọng khi
 một service có hàng trăm route: route thứ 500 tốn thời gian lookup như
 route đầu tiên.
