@@ -3,7 +3,7 @@
 Các công cụ để trả lời "chương trình của mình thực sự đang làm gì?" mà
 không phải đoán. Phần lớn thời gian tự học bị mất khi làm proxy không nằm
 ở viết code — mà ở nhìn chằm chằm vào code trông đúng trong khi nó chạy
-sai. Mỗi công cụ ở đây thay việc nhìn chằm chằm bằng bằng chứng. Được tham
+sai. Mỗi công cụ ở đây đổi việc nhìn chằm chằm lấy bằng chứng cụ thể. Được tham
 chiếu từ quy trình "khi bị kẹt" của
 [`00-introduction/03-study-loop.md`](../00-introduction/03-study-loop.md).
 
