@@ -44,7 +44,7 @@ Two shapes, and they are genuinely different in Rust:
   index back into `&mut nodes[i]`, so the borrow is one node at a time, not
   the whole tree.
 
-### Passes over one giant match
+### When a plain `match` beats a visitor
 For a small AST you do not need the trait at all — a single recursive `fn
 lower(node) -> Runtime` with a `match` is clearer than the visitor
 machinery. The visitor earns its complexity when there are *many* node

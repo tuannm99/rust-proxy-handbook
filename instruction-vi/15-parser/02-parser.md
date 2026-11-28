@@ -62,7 +62,7 @@ recursive descent viết tay cho bất cứ chỗ nào chất lượng error qua
 với người chỉnh sửa input.
 
 ### Lỗi: phục hồi, đừng chỉ bail
-Một parser chết ngay ở lỗi đầu tiên buộc người dùng phải sửa config từng
+Một parser dừng ngay ở lỗi đầu tiên buộc người dùng phải sửa config từng
 dòng một mỗi lần chạy. Parser thật sự phục hồi: khi gặp lỗi, bỏ qua token
 tới một điểm đồng bộ đã biết (`;` hoặc `}` tiếp theo), ghi lại lỗi, và
 tiếp tục để một lượt chạy báo cáo được nhiều vấn đề. Với một config

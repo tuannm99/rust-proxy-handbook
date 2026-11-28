@@ -44,7 +44,7 @@ Hai kiểu, và chúng thực sự khác nhau trong Rust:
   theo index và index ngược lại vào `&mut nodes[i]`, để borrow chỉ diễn ra
   trên một node tại một thời điểm, không phải cả cây.
 
-### Pass qua một `match` khổng lồ
+### Khi một `match` thường thắng visitor
 Với một AST nhỏ, bạn không cần trait chút nào — một hàm đệ quy duy nhất
 `fn lower(node) -> Runtime` với một `match` rõ ràng hơn cả bộ máy visitor.
 Visitor xứng đáng với độ phức tạp của nó khi có *nhiều* loại node và

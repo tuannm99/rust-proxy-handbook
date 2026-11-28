@@ -46,7 +46,7 @@ có đúng một consumer và một pass, AST là một lớp gián tiếp khôn
 gì.
 
 ### Cây dạng arena: cách làm idiomatic trong Rust
-Một cây gồm các node `Box` với con trỏ tới cha đánh nhau với borrow
+Một cây gồm các node `Box` với con trỏ tới cha xung đột với borrow
 checker ([`03-rust/01-ownership.md`](../03-rust/01-ownership.md)) và làm heap bị phân mảnh (fragmentation). Câu trả lời
 idiomatic, giống hệt mẹo trong [`13-algorithms/lru.md`](../13-algorithms/lru.md), là lưu mọi node
 trong một `Vec` duy nhất và liên kết chúng bằng index `usize`:
@@ -57,7 +57,7 @@ struct Node { kind: NodeKind, children: Vec<u32> } // index, không phải Box
 ```
 
 Cách này biến toàn bộ cây thành một allocation duy nhất, thân thiện với
-cache khi duyệt, `Clone` được tầm thường, và không vướng vào các câu đố về
+cache khi duyệt, clone dễ dàng, và không vướng vào các câu đố về
 lifetime. Nhược điểm: index không được type-check theo cách reference
 được, nên một index cũ (stale) là một bug logic mà compiler sẽ không bắt
 được — hãy ràng buộc vòng đời của chúng theo vòng đời của arena.

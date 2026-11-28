@@ -35,7 +35,7 @@ ranh giới. Một connection struct 129 byte chiếm một slot 160 byte, lãng
 phí 24% ở quy mô 100 nghìn connection. Đây là lý do vì sao việc sắp xếp
 lại field của struct ([`17-performance/04-memory-layout.md`](../17-performance/04-memory-layout.md)) không phải
 micro-optimization ở quy mô lớn: thu nhỏ một struct xuống dưới ranh giới
-size-class là một chiến thắng dạng bậc thang, không phải tuyến tính.
+size-class là một lợi ích dạng bậc thang, không phải tuyến tính.
 
 ### Vì sao bộ nhớ không trả lại cho OS
 `free()` trả bộ nhớ về cho *allocator*, không phải kernel. Allocator chỉ
@@ -67,8 +67,8 @@ pattern chứ không phải allocator:
 - **Tách vòng đời vào các allocator riêng.** Giữ connection state sống
   lâu tách biệt khỏi dữ liệu request sống ngắn để cái trước không thể pin
   giữ các vùng thuộc về cái sau.
-- **Pre-size cho đỉnh.** Nếu một cấu trúc sẽ đạt tới 100 nghìn entry, allocate dung lượng đó một lần tốt hơn là tăng trưởng dần vào nó trong khi
-  fragment.
+- **Pre-size cho đỉnh.** Nếu một cấu trúc sẽ đạt tới 100 nghìn entry, allocate dung lượng đó một lần tốt hơn là để nó tăng dần tới mức đó trong
+  khi fragment.
 
 Gotcha: pooling có failure mode riêng của nó — một pool tăng để phục vụ
 một đợt traffic rồi không bao giờ co lại *chính là* mức đỉnh, chỉ là giờ

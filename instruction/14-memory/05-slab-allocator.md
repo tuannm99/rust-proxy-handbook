@@ -66,7 +66,7 @@ benefit for one line of code.
 
 What is worth hand-rolling is a **typed pool** for the few objects
 allocated once per connection or once per request — connection state and
-I/O buffers (dedicated buffer pooling is planned in [`14-memory/00-README.md`](00-README.md)).
+I/O buffers (dedicated buffer pooling is covered in [`14-memory/04-buffer-pool.md`](04-buffer-pool.md)).
 Those are known-size, high-churn, and long-lived enough that pooling them
 removes the allocator from the hot path entirely, which is a different and
 larger win than making allocation cheaper.

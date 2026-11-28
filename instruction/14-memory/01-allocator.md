@@ -50,8 +50,7 @@ notably conservative about returning memory to the OS and multiplies its
 per-thread arena count under contention ([`06-fragmentation.md`](06-fragmentation.md) covers the
 `MALLOC_ARENA_MAX` angle). mimalloc and jemalloc are both designed
 around exactly the workload a proxy has — many small, short-lived
-allocations across many threads — and consistently benchmark better on
-it; this is a decision worth making deliberately rather than inheriting
+allocations across many threads — and typically benchmark better on it; this is a decision worth making deliberately rather than inheriting
 by default.
 
 ### Gotcha: benchmark under the real shape of contention

@@ -6,8 +6,7 @@ about what your process does with the memory it's been given.
 
 ## Status: written; a reasonable order is allocator → arena → object-pool → buffer-pool → slab-allocator → fragmentation
 
-[`01-allocator.md`](01-allocator.md) first (the general case), then the two request-scoped
-strategies that trade off against it ([`02-arena.md`](02-arena.md), [`03-object-pool.md`](03-object-pool.md),
+[`01-allocator.md`](01-allocator.md) first (the general case), then the strategies that keep general-purpose allocation off the hot path ([`02-arena.md`](02-arena.md), [`03-object-pool.md`](03-object-pool.md),
 [`04-buffer-pool.md`](04-buffer-pool.md) — the last builds on [`03-object-pool.md`](03-object-pool.md)'s pattern),
 then [`05-slab-allocator.md`](05-slab-allocator.md) (which complements [`13-algorithms/slab.md`](../13-algorithms/slab.md)),
 and [`06-fragmentation.md`](06-fragmentation.md) last since it explains the failure mode all of
