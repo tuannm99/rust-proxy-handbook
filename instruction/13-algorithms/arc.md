@@ -60,8 +60,7 @@ ARC is real production code, not just a paper: ZFS's ARC cache is named
 after and implements this algorithm for disk block caching. But it is
 meaningfully more state and more bookkeeping than either LRU or LFU alone
 — four lists to maintain consistently, and a `p` update on every ghost hit
-that must not race with concurrent eviction. (The original algorithm
-predates a since-expired IBM patent; it's free to implement today, but
+that must not race with concurrent eviction. (The original algorithm was covered by an IBM patent that has since expired; it's free to implement today, but
 that history is part of why it took years to show up in mainstream
 open-source caches.)
 

@@ -2,8 +2,8 @@
 
 [`05-http-stack/04-router.md`](../05-http-stack/04-router.md) nói về việc match method+path ở tầng proxy.
 File này nói về cấu trúc mà matching của một router thật được xây trên đó:
-lookup theo prefix dùng chung, đúng là thứ mà một path (`/users/:id/posts`)
-được tạo thành từ đó.
+lookup theo prefix dùng chung, đúng cách một path như `/users/:id/posts`
+được ghép từ các segment.
 
 ## What to learn
 
@@ -21,7 +21,7 @@ struct TrieNode {
 
 Đăng ký `/users/:id` và `/users/:id/posts` dùng chung node `users` và
 `:id` — prefix dùng chung được lưu một lần, và một path request được match
-bằng cách đi xuống từng segment cho tới khi hết handler hoặc hết path.
+bằng cách đi xuống từng segment cho tới khi không còn child nào khớp hoặc hết path.
 
 ### Vì sao trie thắng việc quét một danh sách route
 Một lượt quét tuyến tính N route đã đăng ký là O(N) cho mỗi request bất kể

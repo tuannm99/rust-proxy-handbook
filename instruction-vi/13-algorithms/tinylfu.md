@@ -20,7 +20,7 @@ cả.
 Chính cách đổi khung này khiến TinyLFU chống scan *bằng cấu trúc*: các
 item của một lần scan one-shot có tần suất ~1, gần như luôn thấp hơn bất
 cứ thứ gì đang có sẵn và "ấm", nên chúng bị từ chối ngay ở cửa thay vì
-đẩy trôi working set theo cách một lần scan đẩy trôi LRU.
+đẩy working set ra khỏi cache như cách một lần scan làm với LRU.
 
 ### Bộ ước tính tần suất: count-min sketch, không phải counter mỗi key
 Lưu một counter chính xác cho mỗi key (như LFU thường làm) tốn bộ nhớ tỷ
@@ -55,8 +55,8 @@ count-min sketch lãng phí dung lượng sketch và thêm nhiễu làm giảm c
 lượng ước tính cho các key thực sự quan trọng. Cách sửa tiêu chuẩn là một
 **doorkeeper**: một Bloom filter mà một key phải đi qua hai lần trước khi
 được đếm vào sketch — lần truy cập đầu chỉ set bit Bloom; chỉ lần truy cập
-*thứ hai* (một lần lặp lại thật sự) mới tăng sketch. Điều này giữ số bit
-hạn chế của sketch dành cho các key đã xuất hiện nhiều hơn một lần.
+*thứ hai* (một lần lặp lại thật sự) mới tăng sketch. Điều này dành dung lượng
+hạn chế của sketch cho các key đã xuất hiện nhiều hơn một lần.
 
 ### W-TinyLFU: thêm lại một cửa sổ recency
 Admission thuần túy dựa trên tần suất có điểm mù riêng: một item *mới*
@@ -87,7 +87,7 @@ Bộ ước tính tần suất của TinyLFU có bộ nhớ cố định O(1) b�
 của key (ARC và LFU chính xác thì không — bookkeeping của chúng scale theo số
 key khác nhau đã chạm tới, kể cả các key ghost/đã evict). Thiết kế
 admission-trước của nó nghĩa là phần lớn quyết định "cái này có đáng cache
-không" chỉ là vài lần tra sketch, không phải một điệu nhảy thăng cấp qua
+không" chỉ là vài lần tra sketch, không phải việc chuyển entry qua lại giữa
 nhiều danh sách. Đánh đổi là tín hiệu tần suất chỉ là xấp xỉ (overestimation
 bounded, không bao giờ underestimate, từ count-min sketch) thay vì
 chính xác — một đánh đổi mà trên thực tế đo lường (các benchmark công bố

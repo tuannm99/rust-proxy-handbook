@@ -24,7 +24,7 @@ dài của chúng hội tụ về giá trị trung bình khi V tăng.
 
 Độ lệch chuẩn của tải giảm xấp xỉ theo `1/sqrt(V)`. Điều đó xác định phạm
 vi thực tế: V=1 không dùng được, V=10 vẫn cho thấy độ lệch ~30%, V=100-200
-rơi vào trong vài phần trăm, và V=1000 mang lại rất ít lợi ích cho gấp 10
+rơi vào khoảng 7-10%, và V=1000 (~3%) mang lại rất ít lợi ích cho gấp 10
 lần bộ nhớ.
 
 ```rust
@@ -55,8 +55,8 @@ về giá trị tuyệt đối (không chỉ tương đối) để phần của 
 Consistent hashing thuần không biết gì về tải thật: nếu một key cực kỳ
 hot, upstream sở hữu nó bị quá tải trong khi phần còn lại rảnh rỗi.
 Consistent hashing *với bounded loads* sửa điều này bằng cách giới hạn mỗi
-upstream ở `c × tải_trung_bình` (c hơi lớn hơn 1, ví dụ 1.25); khi việc đi
-tới rơi vào một upstream đã đạt giới hạn, nó tiếp tục theo chiều kim đồng
+upstream ở `c × tải_trung_bình` (c hơi lớn hơn 1, ví dụ 1.25); khi lookup
+rơi vào một upstream đã đạt giới hạn, nó tiếp tục theo chiều kim đồng
 hồ tới upstream tiếp theo còn dư capacity.
 
 Cách này giữ được affinity cho trường hợp phổ biến trong khi suy giảm một

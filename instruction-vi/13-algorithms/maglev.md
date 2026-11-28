@@ -38,8 +38,8 @@ permutation[j] = (offset + j * skip) % M
 Vì M là số nguyên tố và `skip` nằm trong `1..M`, việc bước theo `skip`
 thăm đúng mỗi slot một lần trước khi lặp lại — đó là điều khiến danh sách
 ưu tiên của mỗi upstream là một permutation thật sự, và đó chính xác là
-lý do M phải là số nguyên tố. Chọn M hợp số và `skip` chia hết chung với
-M, và upstream chỉ có thể chạm tới một phần của bảng.
+lý do M phải là số nguyên tố. Nếu chọn M hợp số và `skip` có ước chung với
+M, upstream chỉ có thể chạm tới một phần của bảng.
 
 ### Xây bảng: vòng lặp population
 Điền bảng theo round-robin qua các upstream: mỗi upstream, lần lượt, đề
@@ -47,14 +47,14 @@ xuất slot ưu tiên tiếp theo của nó; nếu slot đó trống nó nhận 
 lại nó đi tiếp qua danh sách ưu tiên của chính nó cho tới khi tìm được một
 slot trống. Lặp lại cho tới khi tất cả M slot được điền.
 
-Mỗi upstream cuối cùng sở hữu trong khoảng một slot so với M/N — đó là
+Mỗi upstream cuối cùng sở hữu số slot lệch không quá khoảng một so với M/N — đó là
 sự cân bằng gần hoàn hảo. Weight được áp dụng bằng cách để một upstream
 weight-w lấy w lượt mỗi vòng thay vì một.
 
 Gotcha: bước "đi tiếp cho tới khi trống" là nơi một implementation ngây
 thơ trở thành bậc hai. Mỗi upstream phải giữ con trỏ của riêng nó vào
 danh sách ưu tiên qua các vòng; khởi động lại việc tìm kiếm từ đầu mỗi lần
-biến một lần điền cỡ O(M log M) thành O(M²) và trở nên rõ ràng như một lần
+biến một lần điền cỡ O(M log M) thành O(M²) và lộ ra thành một lần
 đứng hình vài giây ở mỗi lần reload config.
 
 ### Gián đoạn khi membership thay đổi

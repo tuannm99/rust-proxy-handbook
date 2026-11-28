@@ -53,7 +53,7 @@ hit sets the bit — a single atomic store, no lock, no pointer surgery. On
 eviction, a hand sweeps the circle: if the bit is set, clear it and move
 on; if clear, evict. Entries touched since the last sweep survive one
 round, approximating recency closely enough for most workloads at a
-fraction of the coordination cost. This is what the Linux page cache uses
+fraction of the coordination cost. The Linux page cache uses a variant of this idea
 ([`16-kernel/08-page-cache.md`](../16-kernel/08-page-cache.md)).
 
 ### LRU's blind spot: scans

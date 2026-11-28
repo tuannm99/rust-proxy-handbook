@@ -3,9 +3,9 @@
 [`13-algorithms/dfa.md`](dfa.md) nói về lý thuyết automaton accept/reject. File này
 nói về finite state machine như một thứ bạn cố tình dùng đến khi *viết*
 Rust — protocol parser và vòng đời connection là state machine dù bạn có mô
-hình hóa chúng như vậy hay không, và việc mô hình hóa chúng một cách tường
-minh chính là thứ ngăn các bug trạng-thái-không-hợp-lệ xuất hiện khi bạn
-không làm vậy.
+hình hóa chúng như vậy hay không, và việc mô
+hình hóa chúng một cách rõ ràng chính là thứ ngăn các bug do trạng thái không
+hợp lệ xuất hiện khi bạn không làm vậy.
 
 ## What to learn
 

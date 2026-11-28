@@ -3,7 +3,7 @@
 [`13-algorithms/trie.md`](trie.md) covers the plain trie and its memory cost: long
 chains of single-child nodes. A radix tree (also called a Patricia trie)
 is the fix, and it's what production HTTP routers (`httprouter`, `gin`,
-`actix-web`'s router) actually implement rather than a plain trie.
+`matchit`, the router behind `axum`) actually implement rather than a plain trie.
 
 ## What to learn
 

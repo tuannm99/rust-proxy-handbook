@@ -30,11 +30,8 @@ When there's exactly one writer thread and one reader thread — the common
 shape for "request handlers produce log lines, one background task
 writes them to disk" — the ring buffer needs no lock at all: the producer
 only ever writes `head` and reads `tail`, the consumer only ever writes
-`tail` and reads `head`, and each side's own index only needs `Ordering::Release`
-on write / `Acquire` on read to be visible to the other side correctly.
-This is what `tracing_appender::non_blocking` (referenced in
-[`08-observability/01-logging.md`](../08-observability/01-logging.md)) and most SPSC channel crates (`crossbeam`,
-`ringbuf`) implement.
+`tail` and reads `head`, and each side publishes its own index with `Ordering::Release` and loads the other side's index with `Acquire`, so the other side sees the slot contents correctly.
+SPSC ring crates such as `ringbuf` implement exactly this. `tracing_appender::non_blocking` (referenced in [`08-observability/01-logging.md`](../08-observability/01-logging.md)) follows the same idea of handing lines to a dedicated writer without blocking the caller, though it uses a bounded channel rather than a hand-rolled ring.
 
 ### Full-buffer policy: never block the hot path
 A logging ring buffer must decide what happens when full, and "block the

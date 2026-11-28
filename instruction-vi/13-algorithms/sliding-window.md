@@ -20,8 +20,8 @@ struct FixedWindow {
 }
 ```
 
-Gotcha: cách này cho phép đúng `2 * limit` request trong bất kỳ khoảng
-một-window thực tế nào, không phải `limit`. Một client gửi `limit` request
+Gotcha: cách này cho phép tới `2 * limit` request trong một khoảng thực tế
+dài bằng một window, chứ không phải `limit`. Một client gửi `limit` request
 vào mili giây cuối cùng của window N và thêm `limit` nữa vào mili giây đầu
 tiên của window N+1 không bao giờ thực sự vượt counter của window nào cả,
 nhưng phía origin thấy `2 * limit` request trong ~2ms. Cú burst ở biên này
@@ -59,8 +59,8 @@ Gotcha: phiên bản hai counter cần cả hai counter được đọc và lăn
 (roll over) atomic với nhau, nếu không một request rơi đúng vào biên
 window có thể đọc phải một trạng thái lăn nửa chừng (count trước đã reset
 về 0, count hiện tại chưa thực sự là "hiện tại") và đếm thiếu. Hãy lăn
-window như một thao tác duy nhất — swap `curr` vào `prev` và zero hóa
-`curr` — dưới cùng một lock/CAS với thao tác tăng count, không phải hai
+window như một thao tác duy nhất — swap `curr` vào `prev` và xóa
+`curr` về 0 — dưới cùng một lock/CAS với thao tác tăng count, không phải hai
 bước riêng biệt.
 
 ### Chọn so với token bucket

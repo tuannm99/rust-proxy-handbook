@@ -35,7 +35,7 @@ struct HyperLogLog {
 //             nhân với một hằng số hiệu chỉnh sai lệch phụ thuộc vào m
 ```
 
-Với `m = 16384` register (2 KB, mỗi register một byte), sai số chuẩn khoảng `1.04 / sqrt(m) ≈ 0.8%`. Điều quan trọng là bound sai số đó đúng dù cardinality thật là một nghìn hay một tỷ, và bộ nhớ cố định bất kể có bao nhiêu key riêng biệt xuất hiện. Đây chính xác là tính chất bạn cần khi đối mặt với một attacker kiểm soát được cardinality của key.
+Với `m = 16384` register (16 KB nếu mỗi register một byte, khoảng 12 KB khi đóng gói 6 bit mỗi register), sai số chuẩn khoảng `1.04 / sqrt(m) ≈ 0.8%`. Điều quan trọng là bound sai số đó đúng dù cardinality thật là một nghìn hay một tỷ, và bộ nhớ cố định bất kể có bao nhiêu key riêng biệt xuất hiện. Đây chính xác là tính chất bạn cần khi đối mặt với một attacker kiểm soát được cardinality của key.
 
 ### Có thể merge giữa các shard
 Hai cấu trúc HyperLogLog trên hai luồng dữ liệu rời nhau có thể được kết

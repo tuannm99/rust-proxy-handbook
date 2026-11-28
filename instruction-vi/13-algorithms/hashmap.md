@@ -21,11 +21,12 @@ tombstone hoặc dịch chuyển ngược (backward-shifting) để xử lý vi�
 không phá vỡ chuỗi dò của các entry được insert sau một va chạm.
 
 ### `HashMap` chuẩn của Rust thực chất là gì
-Từ Rust 1.36, `std::collections::HashMap` được backing bởi `hashbrown`,
+Từ Rust 1.36, `std::collections::HashMap` dựa trên `hashbrown`,
 một bản port Rust của thiết kế SwissTable của Google: open addressing với
 việc dò được tăng tốc bằng SIMD (một control byte cho mỗi slot cho phép
-việc dò kiểm tra tới 16 slot mỗi lệnh SIMD) và dịch chuyển kiểu
-robin-hood để giữ chuỗi dò ngắn. Đây là lý do "cứ dùng `HashMap`" thực sự
+việc dò kiểm tra tới 16 slot mỗi lệnh SIMD) và dò theo từng nhóm slot
+với bước nhảy tam giác (triangular probing), giữ bảng đầy tối đa 7/8 để chuỗi dò
+ngắn. Đây là lý do "cứ dùng `HashMap`" thực sự
 là lời khuyên tốt trong Rust cụ thể — nó không phải map chaining ngây thơ
 mà một số ngôn ngữ khác dùng mặc định.
 
@@ -37,7 +38,7 @@ hash **không có key** (FxHash, một FNV thô, bất cứ thứ gì không có
 ngẫu nhiên theo từng process), một attacker biết thuật toán hash có thể
 chọn input khiến tất cả va chạm, làm suy giảm mọi thao tác về phía độ dài
 chuỗi va chạm — O(n) cho mỗi lookup thay vì O(1), biến một hash map thành
-chính một vector từ chối dịch vụ ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
+chính một vector tấn công từ chối dịch vụ ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
 
 Hasher mặc định của Rust (SipHash, có key với một seed ngẫu nhiên sinh ra
 mỗi process khi khởi động) được thiết kế riêng để chống DoS kiểu này: nếu

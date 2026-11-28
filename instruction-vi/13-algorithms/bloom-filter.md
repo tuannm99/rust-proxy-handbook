@@ -49,7 +49,7 @@ size `m` và `k` từ đó — đừng chọn số tròn rồi hy vọng.
 Một Bloom filter thuần không thể un-set một bit cho một key mà không có
 khả năng phá vỡ membership của mọi key khác cũng set bit đó — xóa cần một
 cấu trúc khác (**counting Bloom filter**, dùng bộ đếm nhỏ thay vì bit đơn,
-với bộ nhớ tăng theo tỉ lệ). Và một filter được size cho `n` phần tử mà
+tốn bộ nhớ hơn nhiều lần). Và một filter được size cho `n` phần tử mà
 nhận số insertion nhiều hơn đáng kể so với `n` sẽ thấy tỉ lệ false-positive
 tăng vọt qua khỏi con số bạn đã thiết kế — hãy size theo cardinality dự
 kiến thật sự của bạn, và giám sát số insertion thật so với con số đó nếu

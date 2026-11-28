@@ -3,7 +3,7 @@
 [`13-algorithms/trie.md`](trie.md) nói về trie thường và chi phí bộ nhớ của nó: các
 chuỗi node dài chỉ có một con. Radix tree (còn gọi là Patricia trie) là
 cách sửa vấn đề đó, và đây là thứ mà các HTTP router production thật sự
-implement (`httprouter`, `gin`, router của `actix-web`) chứ không phải một
+implement (`httprouter`, `gin`, `matchit`, router đứng sau `axum`) chứ không phải một
 trie thường.
 
 ## What to learn
@@ -34,8 +34,8 @@ tiếp theo: key mới khớp chính xác một edge (gắn handler ngay đó), 
 đi dài hơn một edge (đi xuống tiếp và lặp lại), hoặc key mới rẽ nhánh giữa
 chừng một edge (split edge đó thành một node prefix dùng chung với hai
 con — phần tiếp diễn cũ và phần mới). Làm đúng trường hợp split, kể cả xử
-lý một handler đang gắn ở node bị split, là chỗ đa số bug của radix tree
-tự viết từ đầu nằm ở đó.
+lý một handler đang gắn ở node bị split, là nơi phần lớn bug của radix tree
+tự viết từ đầu xuất hiện.
 
 ### Segment tham số và wildcard vẫn cần precedence rõ ràng
 Nén là một tối ưu bộ nhớ/lookup; nó không thay đổi ngữ nghĩa routing từ

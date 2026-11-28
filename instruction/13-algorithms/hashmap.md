@@ -25,8 +25,7 @@ sequences for entries inserted after a collision.
 Since Rust 1.36, `std::collections::HashMap` is backed by `hashbrown`, a
 Rust port of Google's SwissTable design: open addressing with SIMD-
 accelerated probing (a control byte per slot lets the probe check up to
-16 slots per SIMD instruction) and robin-hood-style displacement to keep
-probe sequences short. This is why "just use `HashMap`" is genuinely good
+16 slots per SIMD instruction) and group-wise triangular probing, with the table kept at most 7/8 full, to keep probe sequences short. This is why "just use `HashMap`" is genuinely good
 advice in Rust specifically — it isn't the naive chaining map some other
 languages default to.
 

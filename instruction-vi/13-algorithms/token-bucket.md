@@ -17,7 +17,7 @@ clamp về `capacity` khi refill, nếu không một client im lặng một gi�
 tích lũy cả giờ token và đổ toàn bộ backlog đó ra cùng lúc — đúng cú spike
 traffic mà limiter tồn tại để ngăn.
 
-**Đừng bao giờ để clamp chạy ngược.** Nếu `now` sớm hơn `last_refill`,
+**Đừng bao giờ để thời gian trôi qua mang giá trị âm.** Nếu `now` sớm hơn `last_refill`,
 `elapsed` âm và token bị *lấy đi*. Đây không phải chuyện giả định:
 `Instant` là monotonic và an toàn, nhưng ngay khi bạn lưu `SystemTime` (để
 share bucket giữa các process, hoặc để persist chúng), một bước lùi NTP sẽ
@@ -60,7 +60,7 @@ proxy trên một lock. Hai cách sửa, theo thứ tự:
 
 Gotcha: đọc-rồi-ghi dưới một read guard của `RwLock` là một race, không
 phải một tối ưu. Hai request cùng đọc 1 token, cùng quyết định "cho phép",
-cùng ghi 0 — limiter bị rò rỉ. Token bucket không có đường đi chỉ-đọc; việc
+cùng ghi 0 — limiter cho lọt quá nhiều request. Token bucket không có đường đi chỉ-đọc; việc
 kiểm tra và trừ token phải là một thao tác atomic duy nhất.
 
 ### Số lượng key không bounded

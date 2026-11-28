@@ -74,8 +74,8 @@ blocking biến một vấn đề rate-limit thành một vấn đề latency: �
 `capacity = 1000` và `drain_rate = 10/giây`, một request thấy queue
 đầy sẽ chờ tới 100 giây trước khi được phục vụ hoặc timeout. Điều này
 thường tệ hơn cho caller so với một 429 ngay lập tức, vì timeout của chính
-caller có thể nổ trước, và nó giờ giữ một connection/thread mở suốt thời gian
-chờ.
+caller có thể nổ trước, và suốt thời gian chờ nó vẫn giữ một connection/thread
+mở.
 
 Gotcha: một queue *không giới hạn* loại bỏ hoàn toàn trường hợp
 rejection và biến quá tải kéo dài thành tăng trưởng bộ nhớ vô hạn *và*

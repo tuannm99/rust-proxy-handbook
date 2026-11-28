@@ -50,12 +50,12 @@ Các cách giảm thiểu, theo mức độ tinh vi tăng dần:
 
 ### CLOCK: LRU xấp xỉ không cần danh sách
 CLOCK giữ các entry trong một mảng vòng, mỗi cái có một bit tham chiếu.
-Một hit set bit đó — một lần ghi atomic đơn, không lock, không phẫu thuật
+Một hit set bit đó — một lần ghi atomic đơn, không lock, không phải sửa
 con trỏ. Khi eviction, một "kim đồng hồ" quét qua vòng tròn: nếu bit được
 set, xóa nó và đi tiếp; nếu chưa set, evict. Các entry được chạm vào kể từ
 lượt quét trước sống sót một vòng, xấp xỉ recency đủ sát cho phần lớn
-workload với một phần nhỏ chi phí điều phối. Đây là thứ mà page cache của
-Linux dùng ([`16-kernel/08-page-cache.md`](../16-kernel/08-page-cache.md)).
+workload với một phần nhỏ chi phí điều phối. Page cache của Linux dùng một
+biến thể của ý tưởng này ([`16-kernel/08-page-cache.md`](../16-kernel/08-page-cache.md)).
 
 ### Điểm mù của LRU: scan
 Một lượt quét qua một tập lớn các item chỉ dùng một lần (một crawler đi
@@ -94,8 +94,8 @@ hot.
    phải con trỏ) giới hạn theo tổng byte response thay vì số lượng entry;
    thêm một giới hạn kích thước object tối đa có thể cache.
 2. Viết test eviction quan trọng: insert cho tới đầy, xác minh entry
-   *đọc* gần đây nhất ít nhất bị evict, không phải entry được *insert*
-   gần đây nhất ít nhất.
+   lâu nhất chưa được *đọc* mới bị evict, không phải entry lâu nhất chưa
+   được *insert*.
 3. Chứng minh nút thắt cổ chai của lock: chạy cache từ 8 task đồng thời
    với hit rate cao dùng một `Mutex<Lru>` duy nhất, ghi lại throughput,
    rồi shard nó 16 phần và đo lại.

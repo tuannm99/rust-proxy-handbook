@@ -22,18 +22,20 @@ struct RingBuffer<T> {
 ```
 
 Không allocate sau khi khởi tạo, không dịch chuyển phần tử — mỗi push và
-pop đều là O(1), đó chính là ý nghĩa của cấu trúc này khi nằm trên hot
+pop đều là O(1), đó là lý do cấu trúc này hợp với hot
 path.
 
 ### SPSC: lock-free giữa đúng một producer và một consumer
 Khi chỉ có đúng một thread ghi và một thread đọc — trường hợp phổ biến
 "request handler tạo ra dòng log, một task nền ghi chúng xuống đĩa" — ring
 buffer không cần lock nào cả: producer chỉ ghi `head` và đọc `tail`,
-consumer chỉ ghi `tail` và đọc `head`, và mỗi bên chỉ cần
-`Ordering::Release` khi ghi / `Acquire` khi đọc chỉ số của mình để phía
-kia thấy đúng. Đây chính là điều `tracing_appender::non_blocking` (được
-nhắc tới trong [`08-observability/01-logging.md`](../08-observability/01-logging.md)) và đa số crate SPSC
-channel (`crossbeam`, `ringbuf`) implement.
+consumer chỉ ghi `tail` và đọc `head`, và mỗi bên publish chỉ số
+của mình bằng `Ordering::Release` và đọc chỉ số của bên kia bằng `Acquire`,
+để bên kia thấy đúng nội dung slot. Các crate SPSC ring như `ringbuf`
+implement đúng điều này. `tracing_appender::non_blocking` (được nhắc tới
+trong [`08-observability/01-logging.md`](../08-observability/01-logging.md)) theo cùng ý tưởng giao dòng log cho một writer riêng
+mà không block caller, dù nó dùng một bounded channel thay vì một ring tự
+viết.
 
 ### Chính sách khi đầy: không bao giờ block hot path
 Một ring buffer dùng cho logging phải quyết định chuyện gì xảy ra khi đầy,

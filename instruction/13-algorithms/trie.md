@@ -21,8 +21,7 @@ struct TrieNode {
 
 Registering `/users/:id` and `/users/:id/posts` shares the `users` and
 `:id` nodes — the shared prefix is stored once, and a request path is
-matched by descending one segment at a time until handlers run out or the
-path is consumed.
+matched by descending one segment at a time until no child matches or the path is consumed.
 
 ### Why a trie beats scanning a route list
 A linear scan of N registered routes is O(N) per request regardless of

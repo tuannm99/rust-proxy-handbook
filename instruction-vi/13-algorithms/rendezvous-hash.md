@@ -25,13 +25,13 @@ không có cấu trúc dữ liệu nào cần xây, xây lại, hay lock.
 
 ### Vì sao nó remap tối thiểu
 Xóa một upstream: chỉ những key có *người thắng* là upstream đó mới di
-chuyển, và chúng chuyển sang bất kỳ upstream nào có điểm cao thứ nhì — mọi
+chuyển, và mỗi key chuyển sang upstream có điểm cao thứ nhì của chính nó — mọi
 key khác không bị ảnh hưởng, vì xóa một upstream không phải người thắng
 không thể thay đổi ai là max. Đó chính xác là tỷ lệ remap ~1/N mà
 consistent hashing đạt được, nhưng ở đây nó đến từ chính thuật toán chứ
 không phải từ việc tinh chỉnh số lượng virtual node.
 
-Thêm một upstream là hình ảnh đối xứng: một key chỉ di chuyển nếu upstream
+Thêm một upstream thì ngược lại: một key chỉ di chuyển nếu upstream
 mới vượt điểm của người thắng hiện tại, xảy ra với ~1/(N+1) số key.
 
 ### Chất lượng phân phối so với consistent hashing
