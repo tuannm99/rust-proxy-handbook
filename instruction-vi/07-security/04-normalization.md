@@ -9,7 +9,7 @@ pháp phòng thủ, và nó là một ranh giới bảo mật chứ không phả
 tiền xử lý.
 
 ## What to learn
-### Hình dạng của vấn đề
+### Dạng của vấn đề
 Bất cứ khi nào proxy của bạn diễn giải input để đưa ra quyết định, rồi sau
 đó chuyển tiếp *chính các byte gốc* để một thứ khác diễn giải lại lần nữa,
 bạn có hai parser phải đồng thuận với nhau. Chúng sẽ không đồng thuận, trừ

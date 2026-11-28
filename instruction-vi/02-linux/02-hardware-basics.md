@@ -131,7 +131,7 @@ do thật sự khiến thread-per-connection thua event loop
 ([`09-blocking-io-and-signals.md`](09-blocking-io-and-signals.md)) khi có hàng chục nghìn
 connection.
 
-### Gotcha: "CPU đang bận" có thể là bốn thứ khác nhau
+### Gotcha: "CPU đang bận" có thể là năm thứ khác nhau
 Dòng CPU của `top` chia thời gian thành:
 
 - `us`: code user.

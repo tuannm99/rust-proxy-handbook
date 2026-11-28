@@ -19,7 +19,7 @@ một **hard link** tới một inode. Một inode có thể có nhiều tên. I
 Những hệ quả bạn sẽ gặp:
 
 - `rm` một file mà một process vẫn đang mở chỉ gỡ cái tên. Dữ liệu vẫn sống và vẫn chiếm đĩa
-  cho đến khi fd cuối cùng được đóng. Khi đó `df` báo đĩa đầy còn `du` báo không. `lsof +L1`
+  cho đến khi fd cuối cùng được đóng. Khi đó `df` báo đĩa đầy, trong khi `du` không thấy file nào chiếm chỗ. `lsof +L1`
   tìm ra những file như vậy. Đây là tình huống kinh điển sau khi rotate log mà không báo cho
   process.
 - **Symlink** là thứ khác hẳn: một file nhỏ có nội dung là một path, và được resolve lúc dùng.

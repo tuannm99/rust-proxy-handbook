@@ -25,7 +25,7 @@ phối connection của kernel, [`16-kernel/05-rss.md`](../16-kernel/05-rss.md)/
 một scheduler tự động steal task.
 
 ```rust
-// Hình dạng khái niệm, không phải tokio: mỗi shard sở hữu độc quyền connection của nó.
+// Dạng khái niệm, không phải tokio: mỗi shard sở hữu độc quyền connection của nó.
 // glommio::LocalExecutorBuilder::new(Placement::Fixed(core_id)).spawn(|| async move {
 //     // event loop, instance io_uring, và trạng thái Rc<RefCell<_>> của shard này đều sống ở đây
 // });

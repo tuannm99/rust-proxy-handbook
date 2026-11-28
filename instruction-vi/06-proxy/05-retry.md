@@ -90,7 +90,7 @@ fn backoff(attempt: u32, base: std::time::Duration) -> std::time::Duration {
 Gotcha: giới hạn số mũ (như trên) — `2u32.pow(attempt)` tràn số rất nhanh
 nếu `attempt` không bị giới hạn.
 
-Hình dạng của jitter quan trọng hơn người ta nghĩ. Phiên bản ở trên
+Dạng của jitter quan trọng hơn người ta nghĩ. Phiên bản ở trên
 ("equal jitter") giữ một nửa delay là tất định; **full jitter** —
 `random(0, min(cap, base * 2^attempt))` — bỏ hoàn toàn nửa tất định và đo
 được là tốt hơn hẳn trong việc giảm tranh chấp, theo phân tích công bố

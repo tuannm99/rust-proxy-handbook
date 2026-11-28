@@ -94,7 +94,7 @@ switch** changes *which thread runs*. Direct cost is a few microseconds; the cac
 penalty is often larger. This is the real reason thread-per-connection loses to an
 event loop ([`09-blocking-io-and-signals.md`](09-blocking-io-and-signals.md)) at tens of thousands of connections.
 
-### Gotcha: "the CPU is busy" is four different things
+### Gotcha: "the CPU is busy" is five different things
 `top`'s CPU line splits time into `us` (user code), `sy` (kernel: syscalls, network
 stack), `si`/`hi` (soft/hard interrupts), `wa` (waiting on disk I/O), and `st`
 (stolen by the hypervisor in a VM). A proxy at 100% of one core with high `si` is

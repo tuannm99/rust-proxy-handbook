@@ -55,7 +55,7 @@ If reclaim fails, the kernel's **OOM killer** picks a victim by `oom_score` (rou
 process) and sends it `SIGKILL` — no handler runs, no graceful shutdown ([`17-signals.md`](17-signals.md)). There are two arenas: **global** OOM when the whole machine
 runs out, and **cgroup** OOM when a container exceeds its `memory.max` ([`13-containers.md`](13-containers.md)) — the common one under Kubernetes, shown as `OOMKilled`, exit code **137**
 ([`04-process-lifecycle.md`](04-process-lifecycle.md)). Evidence: `dmesg -T | grep -i 'out of memory'`, `memory.events` (`oom_kill` counter). The proxy-specific lesson is that
-memory use is *per-connection buffers times connection count*: 64 KiB read + 64 KiB write buffers per connection at 100,000 connections is 12.5 GB before a single request body is
+memory use is *per-connection buffers times connection count*: 64 KiB read + 64 KiB write buffers per connection at 100,000 connections is about 13 GB before a single request body is
 buffered. Cap buffer sizes, request-body sizes and concurrent connections deliberately ([`07-security/11-load-shedding.md`](../07-security/11-load-shedding.md), [`07-security/10-slowloris.md`](../07-security/10-slowloris.md)), and budget
 *limit = steady state + burst + allocator overhead* rather than hoping.
 

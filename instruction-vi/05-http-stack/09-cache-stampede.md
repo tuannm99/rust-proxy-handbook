@@ -6,7 +6,7 @@ này bao quát bài toán concurrency bên dưới bất kỳ cache nào, và v�
 single-flight là một yêu cầu chứ không phải một tối ưu.
 
 ## What to learn
-### Hình dạng của sự cố
+### Sự cố trông như thế nào
 Một entry phổ biến expire. Trong mili giây tiếp theo, 1.000 request đồng
 thời đều thấy một miss, và cả 1.000 cùng đi tới origin — chính điều mà
 cache tồn tại để ngăn, xảy ra vào thời điểm tệ nhất có thể.
