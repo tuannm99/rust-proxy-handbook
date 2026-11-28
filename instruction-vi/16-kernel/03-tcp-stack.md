@@ -40,8 +40,10 @@ ephemeral port hoặc connection-tracking table. Các cách giảm thiểu, theo
 thứ tự mức độ giải quyết tận gốc thay vì chỉ che đi triệu chứng: tái sử
 dụng connection upstream (pooling ở [`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md), tránh việc mở
 và đóng hoàn toàn), để *upstream* là bên đóng trước khi có lựa chọn, và
-chỉ dùng `SO_REUSEADDR`/tinh chỉnh `net.ipv4.tcp_tw_reuse` như phương án
-cuối cùng cho phía client-facing.
+chỉ dùng `net.ipv4.tcp_tw_reuse` như phương án cuối cùng. Nó áp dụng cho
+connection *đi ra*, nên phía upstream của proxy mới được lợi. `SO_REUSEADDR` là
+một công cụ khác: nó cho listener bind lại port khi các connection cũ còn nằm
+trong `TIME_WAIT`, chứ không giải quyết việc cạn ephemeral port.
 
 ### Gotcha: RST vs FIN, và những gì ứng dụng của bạn thực sự thấy
 Một `RST` đột ngột (connection reset, từ việc peer crash, firewall, hoặc

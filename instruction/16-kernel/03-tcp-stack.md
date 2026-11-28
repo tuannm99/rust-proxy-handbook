@@ -41,8 +41,7 @@ connection-tracking table. Mitigations, in order of how much they
 actually fix the root cause rather than paper over it: reuse upstream
 connections ([`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md)'s pooling, which avoids opening and
 closing at all), let the *upstream* be the one to close first when a
-choice exists, and only reach for `SO_REUSEADDR`/tuning
-`net.ipv4.tcp_tw_reuse` as a last resort for the client-facing side.
+choice exists, and only reach for `net.ipv4.tcp_tw_reuse` as a last resort. It applies to *outgoing* connections, so it is the proxy's upstream side that benefits. `SO_REUSEADDR` is a different tool: it lets a listener rebind its port while old connections linger in `TIME_WAIT`, and does not relieve ephemeral-port exhaustion.
 
 ### Gotcha: RST vs FIN, and what your application actually sees
 An abrupt `RST` (a connection reset, from a peer crash, a firewall, or an

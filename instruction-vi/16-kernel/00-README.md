@@ -1,11 +1,11 @@
 # Kernel
 
-Đi sâu hơn phần ứng dụng-facing của [`02-linux/14-epoll.md`](../02-linux/14-epoll.md)/[`02-linux/15-io_uring.md`](../02-linux/15-io_uring.md)
+Đi sâu hơn phần phía ứng dụng của [`02-linux/14-epoll.md`](../02-linux/14-epoll.md)/[`02-linux/15-io_uring.md`](../02-linux/15-io_uring.md)
 — chuyện gì thực sự xảy ra bên trong kernel, bên dưới syscall bạn gọi.
 
 ## Trạng thái: đã viết; đọc [`02-linux/14-epoll.md`](../02-linux/14-epoll.md)/[`02-linux/15-io_uring.md`](../02-linux/15-io_uring.md) trước
 
-Mọi thứ dưới đây giả định bạn đã va vào phiên bản ứng dụng-facing của cùng
+Mọi thứ dưới đây giả định bạn đã dùng qua phiên bản phía ứng dụng của cùng
 cơ chế (bug `EAGAIN` trong [`02-linux/14-epoll.md`](../02-linux/14-epoll.md), cách dùng
 submit/complete cơ bản trong [`02-linux/15-io_uring.md`](../02-linux/15-io_uring.md)) và muốn biết *vì
 sao* nó hoạt động như vậy. Nếu đọc thẳng từ đầu, một thứ tự hợp lý là:

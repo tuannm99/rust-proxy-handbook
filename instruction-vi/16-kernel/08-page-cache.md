@@ -20,8 +20,8 @@ tầng userspace cho nội dung file có thể đang **trùng lặp** với page
 
 ### Vì sao `free -h` trông đáng báo động mà thực ra không phải vậy
 Page cache hiện dưới dạng "buff/cache" và thường xuyên chiếm hết mọi RAM
-lẽ ra đang rảnh. Đây là hành vi đúng — các trang cache được backing bởi
-một file chưa sửa đổi có thể được thu hồi ngay lập tức, vì dữ liệu đã tồn
+lẽ ra đang rảnh. Đây là hành vi đúng — các trang cache có file chưa sửa đổi
+trên disk làm nền có thể được thu hồi ngay lập tức, vì dữ liệu đã tồn
 tại trên disk. Con số cần theo dõi là `available`, không phải `free`.
 
 Gotcha: bên trong một container, chuyện này không còn vô hại nữa. Page
@@ -52,8 +52,8 @@ page fault trên một mapping lạnh block mà không có ranh giới syscall n
 ### Readahead
 Kernel phát hiện truy cập tuần tự và prefetch trước người đọc, đó là lý do
 việc stream một file lớn tuần tự nhanh hơn nhiều so với đọc cùng số byte
-đó một cách ngẫu nhiên. `posix_fadvise` cho phép bạn khai báo ý định tường
-minh: `SEQUENTIAL` để tăng readahead, `RANDOM` để tắt nó, `WILLNEED` để
+đó một cách ngẫu nhiên. `posix_fadvise` cho phép bạn khai báo ý định rõ
+ràng: `SEQUENTIAL` để tăng readahead, `RANDOM` để tắt nó, `WILLNEED` để
 prefetch trước khi bạn cần, `DONTNEED` để evict.
 
 Với một proxy, `WILLNEED` trên một file sắp stream có thể biến latency
@@ -76,8 +76,8 @@ file đó khuyến nghị `tracing_appender::non_blocking`.
 
 Chính sách thu hồi là một biến thể LRU xấp xỉ: hai list (active và
 inactive) với reference bit, thuộc họ thuật toán CLOCK được mô tả ở
-[`13-algorithms/lru.md`](../13-algorithms/lru.md). Cùng lý do: việc "phẫu thuật" list per-access của
-LRU thật sự là không kham nổi ở quy mô page cache.
+[`13-algorithms/lru.md`](../13-algorithms/lru.md). Cùng lý do: việc LRU thật sự phải sắp xếp lại list ở
+mỗi lần truy cập là không kham nổi ở quy mô page cache.
 
 ### Đo lường
 `/proc/meminfo` cho biết `Cached`, `Dirty`, và `Writeback` trên toàn hệ

@@ -17,9 +17,9 @@ tốn việc allocate `sk_buff` cộng với việc đi qua netfilter; drop tron
 proxy của bạn tốn tất cả những thứ đó cộng thêm một wakeup, một syscall,
 và một TCP handshake. Khoảng cách đo được là gần một bậc độ lớn (order of
 magnitude) mỗi bước — XDP duy trì được hàng chục triệu packet mỗi giây
-trên mỗi core, trong khi iptables chạm trần ở mức thấp triệu.
+trên mỗi core, trong khi iptables chạm trần ở cỡ vài triệu packet mỗi giây.
 
-Đó là toàn bộ giá trị đề xuất cho [`07-security/09-ddos.md`](../07-security/09-ddos.md): dưới một đợt
+Đó là toàn bộ giá trị XDP mang lại cho [`07-security/09-ddos.md`](../07-security/09-ddos.md): dưới một đợt
 flood dạng volumetric, chi phí *từ chối* traffic là thứ quyết định bạn có
 sống sót hay không.
 
@@ -82,7 +82,7 @@ dạng packet bạn xử lý.
 ### XDP có thể và không thể làm gì cho một proxy
 Nó **có thể**: drop theo IP nguồn dựa trên một `LPM_TRIE` các CIDR,
 rate-limit theo từng nguồn bằng counter per-CPU, drop packet dị dạng hoặc
-protocol không mong đợi, và áp SYN rate — tất cả trước khi kernel tốn bất
+protocol không mong đợi, và giới hạn SYN rate — tất cả trước khi kernel tốn bất
 cứ thứ gì.
 
 Nó **không thể**: thấy TCP stream (nó thấy từng packet riêng lẻ, không
