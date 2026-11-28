@@ -182,8 +182,7 @@ Làm theo thứ tự này.
    serve nội dung đã cache thay vì 5xx.
 7. Dàn dựng một cuộc tấn công cache-poisoning: làm origin phản chiếu một
    header bạn forward nhưng không keying, đầu độc một entry, rồi lấy nó
-   như một client khác. **Done when** cuộc tấn công thành công, và rồi
-   và **Done when** lại đúng khi strip/keying header đó ngăn được nó.
+   như một client khác. **Done when** cuộc tấn công thành công. Sau đó strip hoặc keying header đó cho tới khi nó bị chặn.
 8. Thêm purge có authenticate, theo key và theo tag. **Done when** một lần
    purge theo tag evict mọi entry liên quan, một lần purge không
    authenticate bị reject, và chạy hai instance proxy cho thấy cả hai

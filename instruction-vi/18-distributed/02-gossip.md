@@ -70,8 +70,7 @@ polling tập trung — mà với một fleet proxy nhỏ, thường là không.
 
 ## Practice
 1. Mô phỏng lan truyền rumor: N node, mỗi round mỗi node "đã nhiễm" nói
-   cho `k` peer ngẫu nhiên; đo số round để phủ toàn bộ và xác nhận hình
-   dạng `O(log N)` khi bạn scale N.
+   cho `k` peer ngẫu nhiên; đo số round để phủ toàn bộ và xác nhận đường cong `O(log N)` khi bạn scale N.
 2. Thêm một đường link chập chờn giữa hai node và chỉ ra detection trực
    tiếp thuần túy tạo ra một verdict "chết" sai; rồi thêm probing gián
    tiếp kiểu SWIM và chỉ ra nó triệt tiêu false positive đó.

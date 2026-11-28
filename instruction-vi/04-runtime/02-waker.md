@@ -26,7 +26,7 @@ impl Future for MyTimer {
 ```
 
 ### `Waker`, `RawWaker`, và `std::task::Wake`
-Một `Waker` là một handle bị xóa kiểu (type-erased) trỏ ngược tới "schedule lại chính task này." Trước đây bạn xây một cái từ một `RawWaker` +
+Một `Waker` là một handle bị xóa kiểu (type-erased) trỏ ngược tới "schedule lại chính task này." Trước đây bạn phải xây một cái từ một `RawWaker` +
 một vtable tự viết tay (clone/wake/wake_by_ref/drop dưới dạng con trỏ
 hàm thô trên một con trỏ kiểu `Arc`) — unsafe, dễ làm sai. `std::task::Wake`
 (stable từ 1.68) bọc lại sự unsafe đó: implement `wake(self: Arc<Self>)`

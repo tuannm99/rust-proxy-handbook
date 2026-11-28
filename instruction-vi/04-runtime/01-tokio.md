@@ -17,8 +17,7 @@ Executor multi-threaded của tokio chạy N worker thread, mỗi thread có
 một run queue cục bộ, cộng một global injection queue. Worker rảnh sẽ steal task từ queue của worker bận thay vì block, giữ CPU bận rộn mà không
 cần một lock trung tâm cho mỗi lần schedule. `tokio::spawn` đặt một task
 vào local queue của worker hiện tại; rẻ, nhưng nghĩa là một đợt spawn dồn
-dập từ một connection có thể làm đói các worker khác cho tới lần steal kế tiếp
-theo.
+dập từ một connection có thể khiến các worker khác chờ không có việc cho tới lần steal kế tiếp.
 
 ```rust
 #[tokio::main] // runtime multi-threaded, mặc định một worker mỗi core

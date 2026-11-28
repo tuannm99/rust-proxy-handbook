@@ -19,8 +19,7 @@ core, cho nó event loop riêng và thường là một instance `io_uring` riê
 core nó bắt đầu. Cấu trúc dữ liệu có thể là `Rc<RefCell<_>>` thay vì
 `Arc<Mutex<_>>` bên trong một shard, vì không có gì khác từng đụng vào
 memory của shard đó — không atomic, không cache-line nảy qua lại giữa
-các core. Cái giá chuyển sang chỗ khác: mất load balancing giữa các shard
-phải được giải quyết ở tầng kiến trúc (`SO_REUSEPORT` cộng với việc phân
+các core. Cái giá chuyển sang chỗ khác: việc mất cân bằng tải tự động giữa các shard phải được giải quyết ở tầng kiến trúc (`SO_REUSEPORT` cộng với việc phân
 phối connection của kernel, [`16-kernel/05-rss.md`](../16-kernel/05-rss.md)/[`16-kernel/06-rps.md`](../16-kernel/06-rps.md)) thay vì để
 một scheduler tự động steal task.
 

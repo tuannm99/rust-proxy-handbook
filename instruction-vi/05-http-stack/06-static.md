@@ -150,8 +150,7 @@ Làm theo thứ tự này.
    được trả về với đúng `Content-Type` từ một bảng extension.
 2. Viết các test traversal trước khi hardening: `../../../etc/passwd`,
    các biến thể `%2e%2e%2f`, một biến thể double-encode, và một symlink
-   trỏ ra ngoài root. **Done when** ít nhất một cái thoát được — rồi thêm
-   containment và và **Done when** lại đúng khi không cái nào thoát được.
+   trỏ ra ngoài root. **Done when** ít nhất một cái thoát được. Sau đó thêm containment cho tới khi không cái nào còn thoát được.
 3. Thay canonicalize-rồi-open bằng `cap-std` (hoặc `openat2` với
    `RESOLVE_BENEATH`). **Done when** một test đổi symlink giữa lúc kiểm tra
    và lúc open không thể thoát khỏi root.

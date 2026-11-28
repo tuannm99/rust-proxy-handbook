@@ -18,7 +18,7 @@ path, nếu không attacker sống trong sự khác biệt đó.
 
 Hãy hình dung một proxy cấu hình để block `/admin` và cho phép
 `/public/*`. Một request tới `/public/../admin` match `/public/*` theo
-cách so khớp segment ngây thơ — và một upstream normalize [`..`](../..) trước khi
+cách so khớp segment ngây thơ — và một upstream normalize `..` trước khi
 serve sẽ trả về `/admin`. Quyết định routing của proxy và cách diễn giải
 của upstream không khớp nhau, và access control là nạn nhân. Đây là cùng
 họ parser-differential như [`07-security/05-request-smuggling.md`](../07-security/05-request-smuggling.md), áp dụng

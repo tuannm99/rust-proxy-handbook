@@ -7,7 +7,7 @@ không gây hại nhiều hơn chính bản thân failure.
 
 ## What to learn
 ### Passive health check
-Đi nhờ trên traffic thật: nếu N request thật liên tiếp tới một upstream
+Dựa vào traffic thật: nếu N request thật liên tiếp tới một upstream
 fail hoặc timeout, đánh dấu nó down mà không chờ active probe tiếp theo.
 Rẻ hơn (không traffic thêm) và phản ứng nhanh hơn nhiều — một active probe
 interval 5s nghĩa là tới 5s request bị gửi vào một cái hố, trong khi
@@ -58,8 +58,7 @@ nên một mutex ở đây thì ổn.
 ### Ejection cũng cần một sàn
 Passive detection ở quy mô lớn có thể loại bỏ nhanh hơn bạn định: một
 dependency dùng chung trục trặc thoáng qua, mọi upstream fail vài request
-cùng lúc, và các ngưỡng trip trên toàn bộ pool đồng thời. Đó cùng hình
-dạng correlated-failure như một deep health check
+cùng lúc, và các ngưỡng trip trên toàn bộ pool đồng thời. Đó là cùng kiểu correlated-failure như một deep health check
 ([`06-proxy/03-healthcheck.md`](03-healthcheck.md)), đến từ một con đường khác.
 
 Câu trả lời của Envoy là `max_ejection_percent` — không bao giờ eject
