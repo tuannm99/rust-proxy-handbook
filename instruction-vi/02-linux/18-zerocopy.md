@@ -18,7 +18,7 @@ syscall zero-copy để kernel chuyển dữ liệu thẳng từ page cache tớ
 // out_fd phải là một socket (hoặc tương tự); in_fd phải là một file thường.
 let sent = unsafe { libc::sendfile(sock_fd, file_fd, std::ptr::null_mut(), len) };
 ```
-Đây là primitive zero-copy kinh điển cho "phục vụ một static file", và đúng là thứ mà
+Đây là primitive zero-copy kinh điển cho "phục vụ một static file", và đúng là cách mà
 [`05-http-stack/06-static.md`](../05-http-stack/06-static.md) nên dùng ở happy path.
 
 Gotcha: `sendfile` yêu cầu nguồn phải là một *file*. Bạn không `sendfile` từ socket sang socket được. Điều này quan trọng với

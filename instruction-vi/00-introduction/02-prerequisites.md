@@ -10,7 +10,7 @@ bình thường.
 ## What to learn
 
 ### Tự kiểm tra: bạn đã sẵn sàng cho lab 00 chưa?
-Trả lời mà không tra cứu gì. Mỗi câu "chưa" trỏ tới phần bên dưới lấp nó.
+Trả lời mà không tra cứu gì. Mỗi câu trả lời "chưa" trỏ tới phần bên dưới giúp bạn lấp chỗ hổng đó.
 
 **Rust:**
 - Bạn có viết được một `struct` và một `enum` có dữ liệu, rồi `match` trên enum đó không?
@@ -70,9 +70,8 @@ Nếu muốn thêm một góc nhìn thứ hai, có hai tài liệu miễn phí �
 đi) và *Operating Systems: Three Easy Pieces* (phần virtualization và
 concurrency). Cả hai có trong [`21-reading-list/`](../21-reading-list).
 
-### Các cổng sẵn sàng
-Đừng vượt qua một cổng khi chưa pass nó. Đây là bài kiểm tra, không phải
-bài đọc.
+### Các mốc phải qua
+Chưa pass thì đừng đi tiếp. Đây là bài kiểm tra, không phải bài đọc.
 
 | Trước | Bạn làm được |
 | --- | --- |
@@ -81,7 +80,7 @@ bài đọc.
 | [`labs/02-http-server`](../../labs/02-http-server) | Giải thích được vì sao một lần đọc TCP có thể trả về nửa HTTP request, và parser của bạn xử lý chuyện đó thế nào |
 | [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy) | Giải thích được `Arc<Mutex<T>>` so với channel cho shared state, và vì sao một future phải `Send` mới spawn được |
 
-### Ngân sách thời gian
+### Thời gian cần dành
 Với khoảng mười giờ mỗi tuần: the Book cộng Rustlings mất hai tới ba
 tháng với người bắt đầu từ số 0; track người mới của [`01-network/`](../01-network) và
 [`02-linux/`](../02-linux) mất thêm khoảng một tháng và có thể chạy chồng lên nhau.

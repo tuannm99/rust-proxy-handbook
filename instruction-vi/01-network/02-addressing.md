@@ -64,7 +64,7 @@ hai dạng quan trọng ở đây:
   thành một IP công cộng khi traffic đi ra, và viết lại reply theo chiều ngược lại. Nó ghi nhớ client nội bộ nào sở hữu
   connection đi ra nào. Từ góc nhìn của server, hàng nghìn user gia đình đứng sau CGNAT của cùng một ISP có thể đều
   hiện ra với cùng *một* source IP.
-- **DNAT (destination NAT)**: thứ mà load balancer hoặc Kubernetes Service làm. Một packet gửi tới một IP công cộng
+- **DNAT (destination NAT)**: việc mà load balancer hoặc Kubernetes Service làm. Một packet gửi tới một IP công cộng
   hoặc IP ảo bị viết lại destination thành backend thật sẽ xử lý nó, trước khi proxy của bạn kịp thấy.
 
 Vì sao điều này quan trọng với proxy: khi một connection tới listening socket của bạn, `peer_addr()` có thể đã cách

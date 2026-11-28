@@ -86,7 +86,7 @@ vậy code `libc` thô phải gọi `htons`/`htonl`, còn `SocketAddr` của Rus
 ### Non-blocking connect và các buffer phía sau một socket
 `connect()` trên socket non-blocking trả về ngay `EINPROGRESS`. Handshake hoàn tất ở
 chế độ nền, và socket trở nên **writable** khi xong (kiểm tra `SO_ERROR` để biết có
-thất bại không). Đó chính là thứ `TcpStream::connect(..).await` của tokio bọc lại. Cũng
+thất bại không). Đó chính là việc mà `TcpStream::connect(..).await` của tokio bọc lại. Cũng
 vì vậy, connect *timeout* là thứ bạn phải tự thêm vào
 ([`02-linux/11-time-and-timers.md`](../02-linux/11-time-and-timers.md)).
 

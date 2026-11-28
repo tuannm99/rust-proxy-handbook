@@ -13,7 +13,7 @@ Mọi lab đi theo cùng sáu bước. Bỏ qua bất kỳ bước nào là các
 2. **Diễn đạt lại spec** bằng lời của bạn. Đọc lại checklist `## Done when` của lab và viết ra, trước khi code, bạn sẽ
    *chứng minh* từng mục bằng cách nào (một lệnh `curl`, một load test, một test case).
 3. **Tự build.** Không copy từ internet, từ pingora, hay từ AI. Tra API thì được. Tra thiết kế thì không.
-4. **Chứng minh**: chạy các bước chứng minh bạn đã viết ở bước 2. Một mục chưa xong chỉ vì code trông đúng. Nó chỉ xong
+4. **Chứng minh**: chạy các bước chứng minh bạn đã viết ở bước 2. Một mục không xong chỉ vì code trông đúng; nó chỉ xong
    khi bạn tận mắt thấy nó pass.
 5. **Được review.** Đưa code cho Claude trong repo này. [`CLAUDE.md`](../../CLAUDE.md) yêu cầu nó làm reviewer nghiêm
    khắc, không đưa sẵn lời giải. Sửa những gì nó tìm ra, rồi hỏi lại. Đây là thứ thay thế cho người kỹ sư senior mà
@@ -36,9 +36,9 @@ Bị kẹt là chuyện bình thường, và nó cho bạn thông tin. Hãy làm
 - **Kẹt ở cùng một khái niệm qua hai lab:** lùi lại một thư mục. Lỗ hổng nằm ở phần trước lab.
 
 ### Vì sao bạn quên, và cách sửa
-Đọc có cảm giác như đang học. Nhưng một sự thật chỉ đọc một lần phần lớn sẽ biến mất sau hai ngày. Thứ ở lại là thứ
+Đọc có cảm giác như đang học. Nhưng một điều chỉ đọc một lần thì phần lớn sẽ biến mất sau hai ngày. Thứ ở lại là thứ
 bạn *tự kéo ra từ đầu mình* sau đó. Vì vậy vòng lặp học cần thêm một lớp giữ kiến thức, đặc biệt cho networking và OS,
-nơi các sự thật rất nhiều và đan vào nhau:
+nơi có rất nhiều thông tin đan vào nhau:
 
 - **Retrieval, không phải đọc lại.** Sau mỗi file, gập nó lại và viết câu trả lời cho "cái này giải quyết vấn đề gì,
   và thiếu nó thì cái gì hỏng?" Rồi mới kiểm tra.
@@ -69,7 +69,7 @@ Với khoảng mười giờ mỗi tuần, bắt đầu từ những lỗ hổng
 Tổng cộng khoảng mười tám tháng đến hai năm. Nếu nền Rust của bạn đã vững, phase 0 biến mất và phase 1 rút còn một nửa.
 Ai hứa nhanh hơn nhiều khi bạn xuất phát từ số 0 là đang nói về một thứ khác, không phải việc bạn tự build được cái này.
 
-### "Ngon như nginx" có thể và không thể có nghĩa gì
+### "Tốt như nginx" có thể và không thể có nghĩa gì
 nginx có hai thập kỷ phát triển và triển khai thực tế đằng sau. pingora là nhiều năm chạy production ở Cloudflare. Không
 cá nhân nào làm lúc rảnh mà sánh được độ rộng tính năng hay mức độ được kiểm chứng của chúng, và đó cũng không phải mục
 tiêu. Mục tiêu khả thi hẹp hơn, và giá trị hơn với bạn: một proxy với tập tính năng tập trung (HTTP/1.1 và HTTP/2, TLS,

@@ -173,7 +173,7 @@ gọi một server virtual-host, bạn sẽ nhận sai certificate (bug SNI mism
    thường chạy local. Giải thích từng field, field nào bằng 0 trong trường hợp local, và
    vì sao.
 5. Dùng `dig +trace example.com` để đi theo chuỗi delegation. Sau đó so sánh
-   `dig example.com` với `getent hosts example.com` (thứ mà hầu hết chương trình dùng),
+   `dig example.com` với `getent hosts example.com` (cách mà hầu hết chương trình dùng),
    và giải thích mọi khác biệt về output hoặc latency.
 6. Chạy `openssl s_client -connect example.com:443 -servername example.com -alpn h2 </dev/null`.
    Rồi chạy lại không có `-servername` vào một host multi-tenant, và so sánh các

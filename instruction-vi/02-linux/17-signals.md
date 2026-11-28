@@ -7,7 +7,7 @@ HUP, TERM, QUIT.
 ### Ba signal mà proxy thực sự quan tâm
 - `SIGHUP`: theo quy ước nghĩa là "reload config mà không restart". Không có handler mặc định nào ép nghĩa này. Đó là quy ước
   mà nginx và hầu hết daemon tuân theo. Liên quan trực tiếp tới [`09-architecture/03-config.md`](../09-architecture/03-config.md).
-- `SIGTERM`: "tắt một cách graceful". Ngừng nhận connection mới, hoàn tất các request đang xử lý dở, rồi thoát. Đây là thứ mà
+- `SIGTERM`: "tắt một cách graceful". Ngừng nhận connection mới, hoàn tất các request đang xử lý dở, rồi thoát. Đây là signal mà
   orchestrator (systemd, Kubernetes) gửi trước khi leo thang lên `SIGKILL`. Liên quan trực tiếp tới
   [`09-architecture/04-graceful-shutdown.md`](../09-architecture/04-graceful-shutdown.md).
 - `SIGINT`/`SIGQUIT`: `SIGINT` là Ctrl-C, thường được xử lý giống `SIGTERM` khi dev. `SIGQUIT` theo truyền thống tạo ra core

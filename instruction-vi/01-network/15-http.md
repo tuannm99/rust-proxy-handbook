@@ -1,6 +1,6 @@
 # HTTP
 
-File này nói về ngữ nghĩa HTTP theo RFC 9110: hình dạng của một message, method,
+File này nói về ngữ nghĩa HTTP theo RFC 9110: cấu trúc của một message, method,
 status code, header, các loại state mà HTTP mang theo (cookie, validator), và những quy
 tắc mà proxy phải tuân thủ.
 
