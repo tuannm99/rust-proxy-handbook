@@ -17,7 +17,7 @@ decide whether it is correct:
 of tokens and lands the entire backlog at once — which is the exact
 traffic spike the limiter exists to prevent.
 
-**Never let the clamp run backwards.** If `now` is earlier than
+**Never let elapsed time go negative.** If `now` is earlier than
 `last_refill`, `elapsed` is negative and tokens are *removed*. This is not
 hypothetical: `Instant` is monotonic and safe, but the moment you store
 `SystemTime` (to share buckets across processes, or to persist them) an

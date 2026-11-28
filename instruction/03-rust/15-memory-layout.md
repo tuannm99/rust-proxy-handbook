@@ -41,7 +41,7 @@ enum Mixed { A, B([u8; 256]) }       // sized for the 256-byte variant even when
 [`14-memory/`](../14-memory)'s arena/slab/object-pool designs all assume you know the exact size and alignment of what you're storing — a slab allocator ([`14-memory/05-slab-allocator.md`](../14-memory/05-slab-allocator.md)) can't be designed without knowing precisely how big each slot needs to be, which is `size_of`/`align_of` applied to your actual connection-state struct.
 
 ## Practice
-1. Take a per-connection state struct from [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy), print `std::mem::size_of::<T>()`, reorder fields by descending size, and measure whether it shrinks.
+1. Take a per-connection state struct from [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy), print `std::mem::size_of::<T>()`, reorder fields by descending size, and measure whether it shrinks. Under `repr(Rust)` the compiler may already have reordered for you, so also add `#[repr(C)]` and compare, to see what a bad declared order would have cost.
 2. Confirm the niche-optimization claim yourself: compare `size_of::<Option<u32>>()` against `size_of::<Option<std::num::NonZeroU32>>()` and against `size_of::<Option<&u32>>()`.
 3. Build a `Result<T, E>` where `E` is a large struct, measure `size_of::<Result<T, E>>()`, then box `E` and measure again.
 4. Read [`14-memory/05-slab-allocator.md`](../14-memory/05-slab-allocator.md) and connect its slot-sizing logic back to this file's `size_of`/`align_of` discussion, in your own words.

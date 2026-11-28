@@ -34,7 +34,7 @@ mà [`17-performance/05-branch-prediction.md`](05-branch-prediction.md) lo ngạ
   tăng tốc bằng SIMD.
 
 Ngoài các điểm xử lý byte cụ thể này, một proxy bị chi phối bởi I/O và
-syscall, không phải tính toán, nên SIMD có diện tích áp dụng nhỏ. Đừng đi
+syscall, không phải tính toán, nên SIMD có phạm vi áp dụng hẹp. Đừng đi
 tìm chỗ để vector hóa; dùng nó ở nơi hot path thực sự là một vòng lặp chặt
 chẽ trên các byte.
 

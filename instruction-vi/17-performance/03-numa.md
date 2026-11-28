@@ -71,13 +71,13 @@ việc này đều lãng phí công sức.
 1. Kiểm tra xem điều này có áp dụng không: `numactl --hardware` và
    `lscpu` để xem số node. Trên một máy dev một socket, ghi nhận rằng thư
    mục này là no-op ở đó và tiếp tục.
-2. Trên một máy nhiều socket (hoặc một cloud instance phơi bày NUMA), tái
+2. Trên một máy nhiều socket (hoặc một cloud instance có lộ NUMA topology), tái
    tạo cái bẫy first-touch: khởi tạo một buffer lớn trong một thread, dùng
    nó từ các thread pin vào node khác, và đọc `numa_foreign` của
    `numastat`.
 3. Sửa nó bằng cách để mỗi worker đã pin first-touch buffer của chính nó;
    đo lại `numa_miss`/`numa_foreign` và throughput.
-4. So sánh hai hình dạng deployment cho [`proxy`](../../proxy): một process nhận biết
+4. So sánh hai kiểu deployment cho [`proxy`](../../proxy): một process nhận biết
    NUMA so với hai instance pin bằng `numactl` phía sau một balancer, dưới
    tải của [`12-testing/01-load-testing.md`](../12-testing/01-load-testing.md).
 5. Căn chỉnh NIC IRQ affinity khớp với các socket của worker và đo xem chi

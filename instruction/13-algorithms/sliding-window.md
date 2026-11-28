@@ -19,7 +19,7 @@ struct FixedWindow {
 }
 ```
 
-Gotcha: this allows exactly `2 * limit` requests in any real one-window
+Gotcha: this allows up to `2 * limit` requests in any real one-window
 span, not `limit`. A client that sends `limit` requests in the last
 millisecond of window N and another `limit` in the first millisecond of
 window N+1 never technically exceeds either window's counter, but the

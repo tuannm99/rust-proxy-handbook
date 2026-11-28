@@ -31,7 +31,7 @@ engine here and `fancy-regex` is not.
 
 ### Signature-based detection
 Match known attack patterns directly (e.g. `' OR '1'='1` for SQLi,
-`<script>` for XSS, [`../../`](../../..) for path traversal) — precise and fast, but
+`<script>` for XSS, `../../` for path traversal) — precise and fast, but
 only catches attacks matching a known signature; trivially bypassed by
 attackers who vary encoding/casing/whitespace, so signatures need
 normalization (URL-decode, lowercase, collapse whitespace) applied
@@ -132,7 +132,7 @@ The threat model people bring to a WAF is "attacker gets through." The
 outage they actually cause is "WAF blocks legitimate traffic" — a
 too-broad rule that matches a customer's ordinary data (a name with an
 apostrophe, a code snippet in a support ticket, a base64 blob that happens
-to contain [`../`](../..)) silently breaks a feature, and because the block happens
+to contain `../`) silently breaks a feature, and because the block happens
 at the edge, application logs show nothing at all.
 
 The standard mitigation is to run every new rule set in **detection-only

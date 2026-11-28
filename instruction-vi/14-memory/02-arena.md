@@ -27,7 +27,7 @@ impl Arena {
 }
 ```
 Trong thực tế bạn nên dùng crate `bumpalo` hoặc `typed-arena` thay vì tự
-viết — điểm quan trọng là *hình dạng* của cách làm: allocation chỉ là một
+viết — điểm quan trọng là *cấu trúc* của cách làm: allocation chỉ là một
 phép bump con trỏ (rẻ nhất có thể), và N object mà đáng lẽ là N lần
 alloc-và-free riêng của `Box`/`Vec` trở thành một allocation và một lần
 giải phóng hàng loạt.
@@ -68,7 +68,7 @@ request ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
 2. Đo số lượng allocation và tổng thời gian parse một request có 20
    header, có và không có arena, ở mức đồng thời cao.
 3. Cố tình thử trả về một reference mượn từ một arena local trong hàm, xem
-   lỗi compile, rồi viết lại để hàm gọi sở hữu arena hoặc copy dữ liệu cần
+   lỗi compile, rồi viết lại để caller sở hữu arena hoặc copy dữ liệu cần
    thiết ra ngoài.
 4. Thêm kích thước arena tối đa cho mỗi request và xác nhận một request có
    header vượt quá giới hạn bị từ chối gọn gàng thay vì làm arena tăng

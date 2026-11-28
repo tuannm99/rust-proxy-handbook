@@ -20,7 +20,7 @@ bottleneck. Điểm kích hoạt tự nhiên là [`proxy`](../../proxy) dưới 
 ## Files
 
 - [`01-cpu-cache.md`](01-cpu-cache.md) — cache line, L1/L2/L3, vì sao data layout ảnh hưởng tới latency của hot path
-- [`02-false-sharing.md`](02-false-sharing.md) — hai atomic không liên quan trên cùng một cache line âm thầm serialize hóa code "lock-free" của bạn
+- [`02-false-sharing.md`](02-false-sharing.md) — hai atomic không liên quan trên cùng một cache line âm thầm serialize code "lock-free" của bạn
 - [`03-numa.md`](03-numa.md) — non-uniform memory access, pin thread/bộ nhớ vào một node trên máy nhiều socket
 - [`04-memory-layout.md`](04-memory-layout.md) — thứ tự field của struct, padding, `#[repr(C)]` so với layout mặc định của Rust
 - [`05-branch-prediction.md`](05-branch-prediction.md) — vì sao branch khó đoán trên hot path tốn kém hơn vẻ ngoài của nó

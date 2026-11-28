@@ -5,7 +5,7 @@ Các SLI và error budget mà mọi thứ ở đây dựa vào nằm trong
 [`08-observability/05-slo.md`](05-slo.md).
 
 ## What to learn
-### Cái này được xây trên nền tảng nào
+### Nó được xây trên nền tảng nào
 Mọi alert dưới đây bắn dựa trên một **error budget burn rate**, thứ chỉ có
 ý nghĩa khi bạn đã có một SLI và một SLO để suy ra nó — bao gồm cả các
 quyết định về việc 4xx có tính không, một thành công chậm có phải là thành
@@ -96,7 +96,7 @@ treo, hoặc không thể tới được backend metrics, các metric đó ngừ
 và một alert cần dữ liệu để bắn sẽ im lặng nói rằng không có gì sai. Đây
 là khoảng trống đáng xấu hổ nhất trong một hệ thống monitoring và nó dễ
 lấp:
-- **Alert khi dữ liệu thiếu** một cách tường minh (`absent()`, hoặc `up ==
+- **Alert khi dữ liệu thiếu** một cách rõ ràng (`absent()`, hoặc `up ==
   0` cho scrape target). Một proxy ngừng báo cáo là một sự cố cho tới khi
   chứng minh được điều ngược lại.
 - **Probe từ bên ngoài** bằng một kiểm tra black-box/synthetic thực sự gửi

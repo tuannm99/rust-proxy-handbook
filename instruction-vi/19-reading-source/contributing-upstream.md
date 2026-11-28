@@ -34,7 +34,7 @@ Gotcha: một PR đầu tiên mà tiện tay "dọn dẹp" cả code không liê
 trong cùng file sẽ khó review hơn nhiều và dễ bị treo hơn nhiều. Giữ thay
 đổi đúng phạm vi issue; đề xuất các dọn dẹp khác riêng.
 
-### Một PR merge được trông thế nào ở các project này
+### Một PR có thể merge trông thế nào ở các project này
 - **Một test fail trước thay đổi và pass sau thay đổi.** Với một bug fix, đây là điều không thể thương lượng ở các project cỡ tokio/hyper.
 - **CI pass ở local trước:** `cargo fmt`, `cargo clippy --all-targets`, toàn bộ test suite, và — ở crate có `unsafe` — Miri. tokio còn test concurrency bằng `loom` (một model checker duyệt các cách đan xen thread); nếu bạn đụng vào code synchronization, hãy chuẩn bị cần một loom test.
 - **Mô tả giải thích vì sao**, link tới issue, và nêu bạn đã test những gì.

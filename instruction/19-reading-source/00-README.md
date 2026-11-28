@@ -1,7 +1,7 @@
 # Reading Source
 
 Structured study of production Rust networking projects and the
-C-based proxies that established the concepts this handbook teaches. Each
+C/C++ proxies that established the concepts this handbook teaches. Each
 subfolder is one project; read its source with a specific lens rather than
 browsing aimlessly.
 

@@ -72,7 +72,7 @@ kỹ chứ không nên mặc định là đủ.
 Một slab không bao giờ tự co lại: sau khi một đợt spike traffic tạo ra
 100 nghìn slot connection, `Vec` vẫn giữ nguyên độ rộng 100 nghìn slot ngay
 cả khi chỉ còn 100 connection active. Với một proxy chạy dài hạn, đó là một
-mức đỉnh bộ nhớ vĩnh viễn được set bởi đợt spike tệ nhất của bạn
+mức đỉnh bộ nhớ vĩnh viễn, do đợt spike tệ nhất của bạn quyết định
 (xem [`14-memory/06-fragmentation.md`](../14-memory/06-fragmentation.md)).
 
 Nén lại nghĩa là di chuyển các entry đang chiếm dụng vào các slot thấp,
@@ -85,8 +85,8 @@ khi proxy vốn đã đang chịu áp lực.
 
 ## Practice
 1. Implement `Slab<T>` với free list nội tại ở trên — `insert`, `remove`,
-   `get`, `get_mut` — và assert rằng remove một chỉ số thấp không làm ảnh
-   hưởng đến các chỉ số khác.
+   `get`, `get_mut` — và assert rằng remove một chỉ số thấp không làm đổi
+   các chỉ số khác.
 2. Tái hiện bug stale-handle: giữ một chỉ số qua một chu trình remove+insert
    và quan sát nó đọc phải người chiếm chỗ mới. Sau đó thêm generation
    counter và xác nhận cùng một truy cập giờ trả về `None`.

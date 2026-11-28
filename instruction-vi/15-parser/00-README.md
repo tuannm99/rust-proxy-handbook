@@ -12,7 +12,7 @@ phải dùng nó: [`05-http-stack/01-parser.md`](../05-http-stack/01-parser.md) 
 cho [`labs/01-http-parser`](../../labs/01-http-parser). Đọc thư mục này khi bạn tới [`labs/13-hot-reload`](../../labs/13-hot-reload)
 và quyết định tự viết một config format của riêng mình thay vì dựa vào
 `serde` + `toml` — đó là lúc lexer/AST/visitor không còn là lý thuyết nữa
-([`05-config-parser.md`](05-config-parser.md) đưa ra rõ ràng câu hỏi "bạn có thực sự cần một
+([`05-config-parser.md`](05-config-parser.md) đặt thẳng câu hỏi "bạn có thực sự cần một
 parser không?"). Ngoài ra, coi đây là kiến thức nền giúp đào sâu thêm HTTP
 parser.
 

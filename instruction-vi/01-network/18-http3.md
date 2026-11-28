@@ -43,8 +43,8 @@ Hệ quả xuất hiện ngay:
   lực connect mới.
 
 Gotcha: kích thước UDP buffer quan trọng hơn nhiều so với TCP. Giá trị mặc định `net.core.rmem_max` của kernel thường quá
-nhỏ cho QUIC throughput cao. Triệu chứng là packet bị drop âm thầm, được đếm trong `netstat -su`, và không phải là lỗi
-code mà bạn nhìn thấy.
+nhỏ cho QUIC throughput cao. Triệu chứng là packet bị drop âm thầm: bạn chỉ thấy nó trong bộ đếm của `netstat -su`,
+còn code của bạn không báo lỗi nào.
 
 ### Stream, và vì sao HTTP/3 cần QPACK
 QUIC cho HTTP/3 các stream hai chiều và một chiều. Mỗi stream đáng tin cậy và có thứ tự *trong chính nó*. HTTP/3 ánh xạ
@@ -83,7 +83,7 @@ viết, cả `hyper` lẫn `hyper-util` đều không nói HTTP/3 trực tiếp.
 coi HTTP/3 là mục tiêu mở rộng, không phải yêu cầu cơ bản.
 
 ### quinn trong thực tế
-Đây là những gì bạn cần để [`labs/09-http3`](../../labs/09-http3) nói chuyện được, theo thứ tự bạn sẽ gặp:
+Đây là những gì bạn cần để [`labs/09-http3`](../../labs/09-http3) chạy được, theo thứ tự bạn sẽ gặp:
 
 - **Certificate.** QUIC luôn chạy TLS 1.3, nên ngay cả một echo server trong lab cũng cần certificate. Hãy tạo một CA và
   một leaf đúng như phần "Một CA local để test" trong [`01-network/19-tls.md`](19-tls.md). Đừng phục vụ chính CA: client

@@ -63,7 +63,7 @@ sớm hơn lúc này", không bao giờ là "chính xác lúc này".
 ### tokio làm timer như thế nào
 Một runtime có thể có **hàng chục nghìn timeout đang chờ** (mỗi connection, mỗi request một cái). Nhờ
 kernel quản lý từng cái là lãng phí. Vì vậy tokio giữ một **timer wheel phân cấp** của riêng nó: một
-mảng các bucket đánh index theo thời điểm hết hạn, cho phép insert và cancel trong O(1). Nó chỉ nhờ
+mảng các bucket đánh index theo thời điểm hết hạn, cho phép insert và cancel trong O(1). Nó chỉ cần
 kernel hẹn **một** lần chờ cho deadline sớm nhất
 ([`04-runtime/01-tokio.md`](../04-runtime/01-tokio.md); wheel như một cấu trúc dữ liệu nằm ở
 [`13-algorithms/priority-queue.md`](../13-algorithms/priority-queue.md)).

@@ -48,7 +48,7 @@ bạn ngăn nó.
 Handshake mang một header `Origin` (browser tự set và không cho script
 giả mạo). Validate nó với một allowlist và reject các trường hợp không
 khớp ngay tại lúc upgrade. Client không phải browser không gửi `Origin`
-chút nào, nên quyết định tường minh việc thiếu `Origin` nghĩa là gì cho
+chút nào, nên quyết định rõ ràng việc thiếu `Origin` nghĩa là gì cho
 service của bạn thay vì để nó mặc định là được phép.
 
 Gotcha: auth dựa trên token ngay trên chính WebSocket (một token trong
@@ -105,7 +105,7 @@ rằng "có giới hạn" nghĩa là một client chậm cuối cùng sẽ block
 upstream, điều đó là đúng đắn.
 
 Gotcha: một connection WebSocket là một tài nguyên *sống lâu*, nên cách
-tính toán từ [`07-security/09-ddos.md`](../07-security/09-ddos.md) thay đổi hình dạng. Mười nghìn
+tính toán từ [`07-security/09-ddos.md`](../07-security/09-ddos.md) đổi khác hẳn. Mười nghìn
 WebSocket rảnh tốn mười nghìn fd, socket, và cặp buffer, vô thời hạn,
 trong khi không sinh request nào cả — nên rate limiting request không
 ràng buộc được chúng. Giới hạn số connection đã upgrade đồng thời tường

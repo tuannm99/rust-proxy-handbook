@@ -20,9 +20,12 @@ let n = socket.read(&mut buf).await?;
 ```
 
 ### What a syscall actually costs
-Each syscall costs a **context switch** — real, measurable CPU time
-spent switching modes (and often switching which thread is actually
-running), independent of whatever useful work the syscall does. The CPU
+Each syscall costs a **mode switch** — real, measurable CPU time
+spent moving from user mode into kernel mode and back, independent of
+whatever useful work the syscall does. (It is not yet a full *context
+switch*: the same thread keeps running. But a syscall that has to wait,
+such as a blocking `read`, makes the scheduler switch to another thread,
+and that is a context switch, see [`02-hardware-basics.md`](02-hardware-basics.md).) The CPU
 has to save your program's state, switch into a privileged mode with a
 different set of memory permissions, validate the request, do the work,
 and switch back. None of that is "free" the way a plain function call
@@ -31,7 +34,7 @@ any other function call.
 
 This is the concrete reason [`01-network/11-socket.md`](../01-network/11-socket.md), [`02-linux/18-zerocopy.md`](18-zerocopy.md),
 and the vectored-I/O discussion in that file care about syscall *count*,
-not just the bytes moved — `writev` with three buffers costs one context
+not just the bytes moved — `writev` with three buffers costs one mode
 switch; three separate `write` calls cost three. At high request rates,
 syscall overhead is a real, measurable fraction of total CPU time, which
 is exactly what [`08-observability/04-profiling.md`](../08-observability/04-profiling.md)'s flamegraphs show you

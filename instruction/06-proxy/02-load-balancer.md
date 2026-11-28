@@ -13,7 +13,7 @@ Simplest algorithm: cycle through upstreams in order via an atomic counter
 modulo pool size. Weighted round robin (WRR) biases the cycle so a
 weight-3 upstream is picked 3x as often as a weight-1 one — implemented via
 "smooth WRR" (nginx's algorithm) so picks are interleaved rather than
-bursty (3,3,3,1 instead of 1,1,1,3,3,3).
+bursty (for a weight-3 upstream A and a weight-1 upstream B: A,A,B,A instead of A,A,A,B).
 
 ```rust
 use std::sync::atomic::{AtomicUsize, Ordering};

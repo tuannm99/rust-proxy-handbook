@@ -59,7 +59,7 @@ nơi latency của một proxy thường nằm ở đó.
 Với riêng async, `tokio-console` là công cụ nhắm đúng: nó cho thấy số lần
 poll theo từng task, thời lượng poll, và — tín hiệu quan trọng — các task
 mà mỗi lần poll mất nhiều thời gian. Một lần poll chạy nhiều mili-giây là
-một task đang block executor thread ([`03-rust/05-async.md`](../03-rust/05-async.md)'s cooperative
+một task đang block executor thread (phần cooperative
 scheduling), làm stall mọi connection khác trên worker đó. Thủ phạm phổ
 biến trong một proxy: một lần đọc file đồng bộ
 ([`05-http-stack/06-static.md`](../05-http-stack/06-static.md)), một lần nén lớn

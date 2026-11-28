@@ -18,7 +18,7 @@ primer. What it teaches from scratch is the parts that decide whether
 
 - **New to async/unsafe/systems Rust:** read every file below in order,
   [`01-ownership.md`](01-ownership.md) through [`18-async-traits.md`](18-async-traits.md), doing each file's
-  `## Practice` before moving to the next. Treat it as one continuous
+  `## Practice` before moving to the next, then use [`19-recall-and-review.md`](19-recall-and-review.md) to make it stick. Treat it as one continuous
   tutorial — each group explicitly builds on the one before it (the
   groups below say so), and [`04-runtime/`](../04-runtime) assumes all of it.
 - **Already comfortable with `Arc<Mutex<_>>`, `async`/`.await`, and basic
@@ -57,6 +57,9 @@ everything else in this directory and in [`04-runtime/`](../04-runtime) assumes 
 - [`16-testing-idioms.md`](16-testing-idioms.md) — unit/integration/doctest structure, mocking via traits, table-driven tests, `proptest`, `criterion`
 - [`17-cargo-workspace.md`](17-cargo-workspace.md) — workspace `Cargo.toml`, `[workspace.dependencies]`, feature-flag unification, `build.rs` codegen
 - [`18-async-traits.md`](18-async-traits.md) — why `async fn` in a trait isn't `dyn`-compatible for free, the boxed-future fix, `async-trait`, the per-call allocation cost
+
+**Review kit** (use it on a 1/3/7/21-day schedule, not once):
+- [`19-recall-and-review.md`](19-recall-and-review.md) — the twelve-fact skeleton, per-file questions, drawings to redo from memory, predict-then-compile experiments
 
 ## Where it goes next
 

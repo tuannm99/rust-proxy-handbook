@@ -29,16 +29,16 @@ bạn viết eBPF:
   lặp có giới hạn do helper điều khiển. Có một giới hạn cứng cho tổng số
   instruction đã verify (1M trên kernel hiện tại).
 - **Mọi truy cập bộ nhớ phải chứng minh được là nằm trong giới hạn.** Đọc
-  một packet đòi hỏi một kiểm tra tường minh
+  một packet đòi hỏi một kiểm tra rõ ràng
   `if (data + offset > data_end) return ...` *trước* khi truy cập — và
-  kiểm tra đó phải verifier nhìn thấy được trên mọi đường đi, đó là lý do
+  kiểm tra đó phải là kiểm tra mà verifier nhìn thấy được trên mọi đường đi, đó là lý do
   code eBPF đầy những bounds check trông như thừa với con người.
 - **Không có bộ nhớ kernel tùy ý.** Truy cập đi qua các hàm helper
   (`bpf_probe_read_kernel`, thao tác map), không phải con trỏ thô.
 - **Không có stack không giới hạn.** Tổng cộng 512 byte, đó là lý do bất
   cứ thứ gì lớn hơn phải nằm trong một map.
 
-Gotcha: việc bị verifier từ chối là chi phí phát triển chiếm ưu thế, và
+Gotcha: việc bị verifier từ chối là chi phí phát triển lớn nhất, và
 thông báo lỗi mô tả trạng thái của *verifier*, không phải ý định của bạn.
 Nguyên nhân thường gặp là một bounds check mà verifier không thể liên kết
 với truy cập — tái cấu trúc code sao cho check đứng ngay trước truy cập,
@@ -58,7 +58,7 @@ từng IP), `ARRAY` (keyed theo index, nhanh), `PERCPU_HASH`/`PERCPU_ARRAY`
 kernel-tới-userspace hiệu quả).
 
 ```
-// hình dạng: phía kernel tăng, user space đọc, không có syscall trong hot path
+// mô hình: phía kernel tăng, user space đọc, không có syscall trong hot path
 PERCPU_HASH<u32 /* src ip */, u64 /* packet count */>
 ```
 

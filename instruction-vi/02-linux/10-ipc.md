@@ -53,7 +53,7 @@ do nó nằm trong file này) để truyền fd.
 
 ```rust
 let l = tokio::net::UnixListener::bind("/run/proxy/admin.sock")?;
-let (stream, _addr) = l.accept().await?;   // cùng hình dạng với TcpListener
+let (stream, _addr) = l.accept().await?;   // cùng dạng với TcpListener
 ```
 **Gotcha:** `bind` fail với `EADDRINUSE` nếu socket file còn sót lại từ lần chạy bị crash. Hãy xóa
 file cũ lúc khởi động (hoặc dùng abstract socket). Đồng thời hãy đặt permission cho directory chứa

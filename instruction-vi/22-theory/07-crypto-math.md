@@ -41,7 +41,7 @@ Bob tính:   A^b mod p = g^(ab) mod p   -- cùng giá trị, không bao giờ tr
 ```
 Đây chính xác là chuyện xảy ra bên trong mỗi handshake TLS 1.3
 ([`01-network/19-tls.md`](../01-network/19-tls.md)) qua elliptic-curve Diffie-Hellman (ECDHE) — cùng
-hình dạng toán học, trên điểm elliptic curve thay vì lũy thừa modular,
+dạng toán học, trên điểm elliptic curve thay vì lũy thừa modular,
 cho an toàn tương đương với key nhỏ hơn nhiều.
 
 ### RSA: hàm trapdoor từ độ khó của phân tích thừa số
@@ -72,7 +72,7 @@ message-authentication code, và một hash thường không dùng được như
 [`proxy`](../../proxy) không nên tự implement bất kỳ primitive cryptographic nào bằng
 tay — [`01-network/06-crypto-basics.md`](../01-network/06-crypto-basics.md) và [`01-network/19-tls.md`](../01-network/19-tls.md) đều nói
 rõ đây là việc của `rustls`, và crypto viết tay là một nguồn lỗ hổng thảm
-khốc, âm thầm đã biết rõ. Giá trị của file này thuần túy là khả năng đọc
+khốc và âm thầm, vốn đã nổi tiếng. Giá trị của file này thuần túy là khả năng đọc
 một trace handshake TLS hoặc một security advisory và hiểu *vì sao* một
 primitive hoặc mode cụ thể an toàn hay không an toàn — không bao giờ để
 tự viết một cái.

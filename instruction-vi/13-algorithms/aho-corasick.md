@@ -66,7 +66,7 @@ chỉnh rồi mới swap `Arc` — không bao giờ mutate một automaton đang
 
 ### Normalization phải xảy ra trước khi matching
 Aho-Corasick match byte theo nghĩa đen. `<ScRiPt>` không match `<script`,
-và `%2e%2e%2f` không match [`../`](../..). Pipeline normalization từ
+và `%2e%2e%2f` không match `../`. Pipeline normalization từ
 [`07-security/06-waf.md`](../07-security/06-waf.md) — URL-decode, lowercase, gộp khoảng trắng — chính
 là thứ khiến literal matching khả thi, và nó phải được áp dụng giống hệt
 nhau lên pattern lúc build và lên input lúc match.
@@ -74,7 +74,7 @@ nhau lên pattern lúc build và lên input lúc match.
 Gotcha: normalize một lần vào một buffer, rồi mới match. Normalize lười
 theo từng pattern lại đưa trở lại đúng cái chi phí O(P × n) mà bạn dùng
 thuật toán này để tránh. Cũng để ý double-decoding: decode `%252e` hai lần
-ra [`.`](..), và việc attacker có khai thác được điều đó hay không phụ thuộc vào
+ra `.`, và việc attacker có khai thác được điều đó hay không phụ thuộc vào
 việc *upstream* làm gì, cùng một lớp bug parser-mismatch như
 [`07-security/05-request-smuggling.md`](../07-security/05-request-smuggling.md).
 

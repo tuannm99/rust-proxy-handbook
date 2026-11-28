@@ -7,7 +7,7 @@ project liệt kê trong [`00-README.md`](00-README.md) là để bạn tự vi�
 [`labs/01-http-parser`](../../../labs/01-http-parser) chính là bài tập.
 
 Repository: `github.com/hyperium/hyper` (1.x), thư mục `src/`. hyper giao
-việc tách token header thô cho crate riêng `httparse`
+việc tách token header thô cho crate `httparse` riêng
 (`github.com/seanmonstar/httparse`), bạn cũng sẽ ghé qua. Path khớp
 với version tại thời điểm viết; nếu một path đã chuyển chỗ, hãy
 search tên type được nêu.

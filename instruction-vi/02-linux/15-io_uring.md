@@ -34,7 +34,7 @@ trên đĩa.
   work-stealing của tokio.
 
 ```rust
-// Hình dạng thô khi dùng io-uring trực tiếp (crate `io-uring`):
+// Dạng thô khi dùng io-uring trực tiếp (crate `io-uring`):
 // let mut ring = IoUring::new(256)?;
 // let sqe = opcode::Read::new(fd, buf.as_mut_ptr(), buf.len() as _).build();
 // unsafe { ring.submission().push(&sqe)?; }

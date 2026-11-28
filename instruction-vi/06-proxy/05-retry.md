@@ -10,7 +10,7 @@ Không bao giờ retry một request mà method/ngữ nghĩa của nó không an
 để lặp lại trừ khi bạn biết upstream idempotent với nó. GET/HEAD/PUT/DELETE
 nói chung an toàn để retry; một POST trần thường thì không (nó có thể tạo
 một resource hai lần). Một proxy production hoặc chỉ auto-retry các
-method idempotent, hoặc yêu cầu một idempotency key tường minh từ client
+method idempotent, hoặc yêu cầu một idempotency key rõ ràng từ client
 cho các retry POST.
 
 Gotcha: "idempotent theo RFC" và "idempotent ở upstream này" là hai khẳng
@@ -90,7 +90,7 @@ fn backoff(attempt: u32, base: std::time::Duration) -> std::time::Duration {
 Gotcha: giới hạn số mũ (như trên) — `2u32.pow(attempt)` tràn số rất nhanh
 nếu `attempt` không bị giới hạn.
 
-Hình dạng của jitter quan trọng hơn người ta nghĩ. Phiên bản ở trên
+Dạng của jitter quan trọng hơn người ta nghĩ. Phiên bản ở trên
 ("equal jitter") giữ một nửa delay là tất định; **full jitter** —
 `random(0, min(cap, base * 2^attempt))` — bỏ hoàn toàn nửa tất định và đo
 được là tốt hơn hẳn trong việc giảm tranh chấp, theo phân tích công bố

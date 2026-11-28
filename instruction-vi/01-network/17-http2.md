@@ -14,7 +14,7 @@ protocol thật sự khác.
 
 ### Stream và multiplexing
 Nhiều cuộc trao đổi request/response logic (stream) chạy đồng thời trên một TCP connection, mỗi cái có flow control độc
-lập. Cách này sửa nhu cầu mở 6 TCP connection song song cho mỗi origin của HTTP/1.1.
+lập. Nhờ vậy không còn phải mở 6 TCP connection song song cho mỗi origin như HTTP/1.1.
 
 Gotcha: multiplexing giải quyết head-of-line blocking ở *mức connection*, nhưng không giải quyết HOL blocking ở *mức TCP*.
 Một TCP segment bị mất vẫn làm mọi stream trên connection đó đứng lại cho đến khi nó được retransmit. Đây chính xác là

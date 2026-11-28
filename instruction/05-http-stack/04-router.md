@@ -18,7 +18,7 @@ resolves must be the same path, or an attacker lives in the difference.
 
 Consider a proxy configured to block `/admin` and allow `/public/*`. A
 request for `/public/../admin` matches `/public/*` by naive segment
-matching — and an upstream that normalizes [`..`](../..) before serving hands back
+matching — and an upstream that normalizes `..` before serving hands back
 `/admin`. The proxy's routing decision and the upstream's interpretation
 disagreed, and the access control was the casualty. This is the same
 parser-differential family as [`07-security/05-request-smuggling.md`](../07-security/05-request-smuggling.md), applied

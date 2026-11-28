@@ -13,7 +13,7 @@ Thuật toán đơn giản nhất: xoay vòng qua các upstream theo thứ tự 
 atomic counter modulo kích thước pool. Weighted round robin (WRR) làm lệch
 vòng xoay sao cho một upstream weight-3 được chọn nhiều gấp 3 lần một
 upstream weight-1 — cài đặt qua "smooth WRR" (thuật toán của nginx) để các
-lượt chọn được xen kẽ thay vì dồn cục (3,3,3,1 thay vì 1,1,1,3,3,3).
+lượt chọn được xen kẽ thay vì dồn cục (với upstream A weight 3 và upstream B weight 1: A,A,B,A thay vì A,A,A,B).
 
 ```rust
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -43,13 +43,13 @@ Vì mô hình bất đồng bộ, hoàn toàn đối kháng của FLP không th�
 nói chung, mọi hệ thống thật thêm một giả định mà FLP không cho phép:
 Raft và Paxos dùng *timeout* (election timeout ngẫu nhiên trong
 [`18-distributed/03-leader-election.md`](../18-distributed/03-leader-election.md) — một giả định partial-synchrony
-rõ ràng rằng "im lặng đủ lâu có lẽ nghĩa là chết, không chỉ chậm"), đánh
-đổi tính đúng hoàn hảo ở trường hợp xấu nhất để lấy sự kết thúc ở trường
-hợp thường gặp. Đây chính xác là lý do phần thảo luận lease-TTL của
+rõ ràng rằng "im lặng đủ lâu có lẽ nghĩa là chết, không chỉ chậm"), giữ
+safety (các node không bao giờ bất đồng) nhưng bỏ đảm bảo kết thúc ở trường
+hợp xấu nhất, để đổi lấy việc kết thúc ở trường hợp thường gặp. Đây chính xác là lý do phần thảo luận lease-TTL của
 [`18-distributed/03-leader-election.md`](../18-distributed/03-leader-election.md) gọi lựa chọn TTL là "một trade-off
 thật": quá ngắn tuyên bố sai một node còn sống là đã chết (một false
 positive kiểu FLP), quá dài trì hoãn phục hồi. Không có TTL nào loại bỏ
-được trade-off này; FLP nói không thể có TTL đó.
+được trade-off này; FLP nói rằng không tồn tại một TTL hoàn hảo như vậy.
 
 ### Vì sao điều này quan trọng cho một proxy hầu như tránh distributed state
 [`proxy`](../../proxy) là một instance đơn theo thiết kế ([`18-distributed/00-README.md`](../18-distributed/00-README.md)

@@ -85,7 +85,7 @@ không phạm phải.
 ### State theo-từng-request nằm ở đâu
 Các module cần truyền thông tin về phía trước — identity đã xác thực từ
 auth, route đã khớp, upstream đã chọn, các mốc thời gian. Hai lựa chọn là
-truyền một context type tùy chỉnh qua từng module (tường minh, type-safe,
+truyền một context type tùy chỉnh qua từng module (rõ ràng, type-safe,
 và một thay đổi chữ ký hàm mỗi khi thêm gì đó) hoặc dùng `http::Extensions`,
 một map được key theo type gắn vào request.
 
@@ -96,7 +96,7 @@ thể xung đột.
 
 Gotcha: một extension mà một module sau *yêu cầu* là một dependency vô
 hình — hệ thống type sẽ không nói cho bạn biết `UpstreamSelector` panic khi
-`AuthLayer` không có trong stack. Làm cho việc lấy giá trị fail tường minh
+`AuthLayer` không có trong stack. Làm cho việc lấy giá trị fail rõ ràng
 (một 5xx với một internal error rõ ràng) thay vì `unwrap()`, và ghi lại
 yêu cầu đó ở chỗ module được định nghĩa.
 
@@ -118,7 +118,7 @@ Gotcha: `panic = "abort"` trong release profile của bạn biến mọi panic
 thành một crash toàn process, thay đổi hoàn toàn phép tính này. Biết bạn
 đã cấu hình cái nào.
 
-### Vì sao hình dạng này, không phải "một async fn khổng lồ"
+### Vì sao cấu trúc này, không phải "một async fn khổng lồ"
 Một hàm handler khổng lồ duy nhất hoạt động cho một đồ chơi nhưng trở nên
 không test được và không đọc được một khi bạn có 5+ mối quan tâm cắt
 ngang. Chia thành Listener/ConnMgr/Codec/Router/Modules nghĩa là mỗi mảnh
@@ -133,13 +133,7 @@ forward. Response chảy ngược lại qua cùng stack Module theo chiều ngư
 (để một module logging thấy cả request gốc lẫn response/status cuối
 cùng).
 
-Gotcha: "theo chiều ngược" nghĩa là công việc phía-response của một module
-chạy theo thứ tự ngược với công việc phía-request của nó, thường đó là
-điều bạn muốn (module logging ngoài cùng thấy status cuối cùng) và thỉnh
-thoảng không phải (compression phải chạy *bên trong* caching, để cache lưu
-một biểu diễn mà nó có thể re-serve cho một client khác thay vì một cái đã
-nén không thể — [`05-http-stack/07-compression.md`](../05-http-stack/07-compression.md),
-[`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md)). Ghi rõ thứ tự đường đi response; đừng giả
+Gotcha: "theo chiều ngược" nghĩa là công việc phía response của một module chạy theo thứ tự ngược với công việc phía request của nó. Thường đó là điều bạn muốn (module logging ngoài cùng thấy status cuối cùng), nhưng thỉnh thoảng không phải. Ví dụ, compression phải chạy *bên trong* caching, để cache lưu bản chưa nén mà nó có thể phục vụ lại cho client khác, thay vì một bản đã nén không thể dùng lại ([`05-http-stack/07-compression.md`](../05-http-stack/07-compression.md), [`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md)). Ghi rõ thứ tự đường đi response; đừng giả
 định nó tự nhiên đúng.
 
 Gotcha: một response dạng streaming nghĩa là response "đi qua" các module

@@ -38,7 +38,7 @@ cái nào thực sự có gì sẵn sàng", thay vì tự poll từng cái. Cơ 
 500+ thread. Nó buộc bạn tự cảm nhận sự khác biệt mà phần này mô tả, thay vì chỉ đọc về nó.
 
 ### Mẫu event loop, cao hơn epoll một tầng
-Dù bạn tự viết tay (bài tập trong [`02-linux/14-epoll.md`](14-epoll.md)) hay để tokio làm hộ, hình dạng luôn giống nhau:
+Dù bạn tự viết tay (bài tập trong [`02-linux/14-epoll.md`](14-epoll.md)) hay để tokio làm hộ, cấu trúc luôn giống nhau:
 
 1. Đăng ký quan tâm tới một tập fd.
 2. Block *một lần*, chờ "báo cho tôi khi bất kỳ fd nào trong số này sẵn sàng", thay vì block riêng từng fd.

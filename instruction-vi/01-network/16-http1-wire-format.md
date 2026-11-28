@@ -9,7 +9,7 @@ nghĩa gì*; file này nói nó *trông thế nào trên dây*, và đây là sp
 
 ## What to learn
 
-### Hình dạng của một message
+### Cấu trúc của một message
 Mọi message HTTP/1.1 đều gồm đúng bốn phần (RFC 9112 §2.1):
 
 ```text

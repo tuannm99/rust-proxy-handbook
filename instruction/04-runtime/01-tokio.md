@@ -20,6 +20,26 @@ async fn main() {
 ### Blocking work vs `spawn_blocking`
 A `.await` point is a promise that the current poll won't block the OS thread. Anything that can block for real (sync file I/O, CPU-heavy compression, a blocking mutex, a call into a sync C library) must go through `tokio::task::spawn_blocking`, which runs it on a separate blocking-thread pool. Forgetting this is the single most common way to accidentally stall an entire worker thread — and every task scheduled on that worker — under load.
 
+### Why `tokio::spawn` needs `move` (`'static` + `Send`)
+`tokio::spawn` hands the future to some worker thread and returns at once, so
+the task may still be running after the function that spawned it has
+returned. That is why the future must be `'static`: it cannot borrow anything
+from the spawner's stack frame. It must also be `Send`, because a worker
+other than the current one may pick it up (and, after any `.await`, resume it
+on yet another).
+
+```rust
+let n = 5;
+tokio::spawn(async move { println!("{n}"); }); // `move` copies/moves n into the task
+// without `move`: error — the async block may outlive `n`
+```
+
+Same rule for `std::thread::spawn(|| ...)`. Shared data goes in by moving an
+owned handle (an `Arc` clone, a channel sender), not by borrowing. See
+[`03-rust/09-iterators-and-closures.md`](../03-rust/09-iterators-and-closures.md) for the `Fn`/`FnMut`/`FnOnce` side of
+closures: `move` is about *where the captured value lives*, not about which
+`Fn*` trait the closure implements.
+
 ### Cooperative scheduling & starvation
 Tokio budgets a number of polls per task before forcing a yield back to the scheduler (`tokio::task::coop`), so one task that's always immediately ready (e.g. a tight loop over an in-memory channel) can't monopolize a worker thread forever. This matters for a proxy: a hot upstream connection pumping data should not starve health-check tasks on the same worker.
 

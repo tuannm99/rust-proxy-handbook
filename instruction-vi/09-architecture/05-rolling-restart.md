@@ -45,8 +45,7 @@ nó rơi vào accept queue của *listener đó*. Khi process cũ đóng socket
 listening của nó, các connection đang nằm trong accept queue của nó — các
 handshake đã hoàn thành mà client tin là đã thiết lập — bị reset, không
 được phân phối lại. Vậy nên process đang drain phải tiếp tục gọi
-`accept()` và phục vụ những gì đã queue sẵn trong một lúc sau khi nó
-ngừng là mục tiêu ưu tiên, thay vì đóng listener ngay khi nó quyết định
+`accept()` và phục vụ những gì đã queue sẵn thêm một lúc sau khi bắt đầu drain, thay vì đóng listener ngay khi nó quyết định
 drain. Đây là cùng bài học "ngừng-accept-không-miễn-phí" như pre-stop
 delay trong [`09-architecture/04-graceful-shutdown.md`](04-graceful-shutdown.md), ở một tầng thấp
 hơn.
@@ -64,7 +63,7 @@ Gotcha: "thừa kế qua `exec`" đòi hỏi xóa `FD_CLOEXEC` trên descriptor 
 — Rust đặt close-on-exec trên các socket nó tạo theo mặc định, và quên
 xóa nó tạo ra một process mới khởi động, không thấy listener thừa kế nào,
 và hoặc thoát hoặc bind một socket mới với một khoảng trống. Truyền số fd
-cho process con một cách tường minh (một biến môi trường là kênh
+cho process con một cách rõ ràng (một biến môi trường là kênh
 thường dùng) thay vì giả định một quy ước.
 
 Gotcha: phiên bản đầy đủ của nginx cho điều này giữ master cũ sống vô thời

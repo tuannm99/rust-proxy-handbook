@@ -77,7 +77,7 @@ Vì vậy khi nhận `SIGTERM`, proxy của bạn phải:
 Hãy đặt `TimeoutStopSec` dài hơn deadline của việc drain. Nếu không, một lần drain chậm sẽ bị `SIGKILL` cắt ngang, và
 exit status 137 trong log là manh mối ([`04-process-lifecycle.md`](04-process-lifecycle.md)).
 
-Kubernetes có cùng hình dạng: `SIGTERM`, rồi `terminationGracePeriodSeconds`, rồi `SIGKILL`. Thêm vào đó có hook
+Kubernetes có cùng trình tự: `SIGTERM`, rồi `terminationGracePeriodSeconds`, rồi `SIGKILL`. Thêm vào đó có hook
 `preStop`, và việc gỡ pod khỏi endpoint của load balancer diễn ra *đồng thời* với signal. Vì vậy proxy thường cần
 tiếp tục phục vụ thêm một lúc ngắn sau `SIGTERM`
 ([`09-architecture/06-canary-deploy.md`](../09-architecture/06-canary-deploy.md)).

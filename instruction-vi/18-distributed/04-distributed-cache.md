@@ -16,7 +16,7 @@ cho fleet chia sẻ một cache logic duy nhất — mỗi object sống trên m
 fetch từ origin đại khái một lần. Đây chính là bài toán edge-cache của
 CDN.
 
-### Đặt chỗ: consistent hashing, không phải modulo
+### Placement: consistent hashing, không phải modulo
 Node nào sở hữu một key phải ổn định khi node join và leave, nếu không mỗi
 lần thay đổi membership sẽ xáo trộn toàn bộ cache và làm origin bị
 stampede. Đây chính xác là bài toán mà [`13-algorithms/consistent-hash.md`](../13-algorithms/consistent-hash.md)
@@ -65,17 +65,17 @@ origin đồng thời — một stampede toàn fleet còn tệ hơn nhiều phi�
 single-node (request coalescing của [`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md)). Cách
 sửa distributed là chỉ node *sở hữu* fetch từ origin và các node khác
 coalesce vào nó, cộng với request-coalescing/single-flight trên owner đó.
-Việc đặt chỗ (consistent hashing) chính là thứ làm cho "chỉ owner fetch"
+Placement (consistent hashing) chính là thứ làm cho "chỉ owner fetch"
 khả thi.
 
 ## Practice
-1. Mở rộng cache single-node từ [`labs/10-cache`](../../labs/10-cache) với việc đặt chỗ bằng
+1. Mở rộng cache single-node từ [`labs/10-cache`](../../labs/10-cache) với placement bằng
    consistent-hash ([`13-algorithms/consistent-hash.md`](../13-algorithms/consistent-hash.md)) trên một tập 3
    node giả lập; xác nhận một key luôn resolve về cùng một node.
 2. Thêm một node và đo tỷ lệ key bị di chuyển — xác nhận nó là ~1/N, không
-   phải tất cả, và đối chiếu với việc đặt chỗ `hash % N` vốn xáo trộn hết
+   phải tất cả, và đối chiếu với placement kiểu `hash % N` vốn xáo trộn
    tất cả.
-3. Xây hình dạng hai tầng: một LRU local nhỏ đứng trước lượt tra
+3. Xây mô hình hai tầng: một LRU local nhỏ đứng trước lượt tra
    distributed, và đo lượng traffic network mà tầng local hấp thụ được
    trên một workload object hot.
 4. Tái tạo một thundering herd toàn fleet khi expire, rồi sửa nó bằng

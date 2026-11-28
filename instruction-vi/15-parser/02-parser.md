@@ -30,7 +30,7 @@ Gotcha: recursive descent đệ quy theo độ sâu nesting, nên input lồng q
 sâu (`{{{{...}}}}`, hoặc một JSON array sâu cả triệu tầng) có thể overflow
 stack — trong Rust việc này abort process, không thể catch được. Bất kỳ
 parser nào tiếp xúc với input không đáng tin cậy **phải** giới hạn độ sâu
-nesting một cách tường minh bằng một counter, y hệt cách
+nesting một cách rõ ràng bằng một counter, y hệt cách
 [`05-http-stack/01-parser.md`](../05-http-stack/01-parser.md) giới hạn số lượng header và kích thước body.
 Đây là một vector DoS thật sự, không phải lý thuyết.
 
@@ -54,7 +54,7 @@ rule của WAF hay một config với điều kiện `a && b || c` thì có.
 ### Parser combinator: idiom còn lại
 Các thư viện như `nom` và `winnow` xây một parser bằng cách ghép các hàm
 nhỏ (`tag`, `take_while`, `alt`, `many0`) thay vì viết một state machine
-tường minh. Chúng rất tốt cho các định dạng nhị phân và mạng — `nom` được
+rõ ràng. Chúng rất tốt cho các định dạng nhị phân và mạng — `nom` được
 dùng rộng rãi chính xác cho kiểu parsing protocol ở mức byte mà một proxy
 làm. Đánh đổi: error message khó làm cho chính xác hơn, và các kiểu
 combinator có thể trở nên rối rắm. Dùng combinator cho binary framing,
@@ -62,7 +62,7 @@ recursive descent viết tay cho bất cứ chỗ nào chất lượng error qua
 với người chỉnh sửa input.
 
 ### Lỗi: phục hồi, đừng chỉ bail
-Một parser chết ngay ở lỗi đầu tiên buộc người dùng phải sửa config từng
+Một parser dừng ngay ở lỗi đầu tiên buộc người dùng phải sửa config từng
 dòng một mỗi lần chạy. Parser thật sự phục hồi: khi gặp lỗi, bỏ qua token
 tới một điểm đồng bộ đã biết (`;` hoặc `}` tiếp theo), ghi lại lỗi, và
 tiếp tục để một lượt chạy báo cáo được nhiều vấn đề. Với một config
@@ -75,7 +75,7 @@ gom hết lỗi hiển thị cùng lúc.
 1. Mở rộng lexer từ [`15-parser/01-lexer.md`](01-lexer.md) thành một recursive-descent
    parser tạo ra một config struct có kiểu, một hàm cho mỗi rule grammar.
    Đây là giai đoạn parse của [`labs/13-hot-reload`](../../labs/13-hot-reload).
-2. Thêm một counter độ sâu nesting tường minh và một test đưa vào các
+2. Thêm một counter độ sâu nesting rõ ràng và một test đưa vào các
    block lồng sâu, chứng minh parser trả về một lỗi sạch thay vì overflow
    stack.
 3. Implement phục hồi lỗi: khi gặp một entry sai, đồng bộ về `;` tiếp

@@ -19,8 +19,7 @@ fine, which is exactly right for membership and health.
 
 ### What it is used for
 The canonical use is cluster membership and failure detection — which nodes
-exist and which are alive. This is what Consul, Cassandra, and Serf use
-(all built on SWIM or a variant). For a proxy fleet the payoff is
+exist and which are alive. This is what Consul, Serf, and Cassandra use (Consul and Serf are built on SWIM; Cassandra has its own gossip protocol with a phi-accrual failure detector). For a proxy fleet the payoff is
 decentralized health awareness: instead of every proxy independently
 polling every backend ([`06-proxy/03-healthcheck.md`](../06-proxy/03-healthcheck.md)), nodes gossip health
 observations, so the fleet converges on "backend X is down" with far less

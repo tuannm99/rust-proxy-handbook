@@ -30,7 +30,7 @@ fn validate_claims(claims: &Claims, expected_aud: &str, now: u64) -> Result<(), 
 }
 ```
 Gotcha: xác minh signature và kiểm tra claim là hai bước tách biệt — một
-thư viện "parse" một JWT mà không yêu cầu bạn gọi verify tường minh có thể
+thư viện "parse" một JWT mà không yêu cầu bạn gọi verify rõ ràng có thể
 đưa cho bạn các claim từ một token mà signature chưa từng được kiểm tra.
 Trong Rust, ưu tiên một crate được maintain (`jsonwebtoken`) thay vì tự
 viết tay HMAC/RSA.
@@ -38,7 +38,7 @@ viết tay HMAC/RSA.
 ### Algorithm confusion, cụ thể là gì
 "Không bao giờ để `alg` header của chính token chọn thuật toán xác minh"
 xứng đáng được giải thích bằng chính cuộc tấn công thật, vì nó cho thấy vì
-sao cách sửa lại có hình dạng như vậy.
+sao cách sửa lại có dạng như vậy.
 
 Service của bạn xác minh RS256 bằng một key *public* — public theo định
 nghĩa, nên kẻ tấn công có nó. Kẻ tấn công viết lại header thành
@@ -109,11 +109,7 @@ hiệu năng của JWT, và nó cũng có nghĩa là bạn không thể thu hồ
 Một token bị lộ, một session đã logout, một nhân viên vừa bị sa thải: tất
 cả vẫn xác thực được cho tới khi expire.
 
-Các câu trả lời thực tế, theo chi phí tăng dần: giữ `exp` ngắn (vài phút,
-kèm luồng refresh token để renew), duy trì một denylist các giá trị `jti`
-đã bị thu hồi (điều này đưa shared state trở lại, nhưng chỉ cho một tập nhỏ
-các token bị thu hồi tường minh), hoặc chấp nhận cửa sổ rủi ro đó một cách
-có chủ đích và ghi lại nó. Chọn "expiry ngắn" không phải là trốn tránh vấn
+Các câu trả lời thực tế, theo chi phí tăng dần: giữ `exp` ngắn (vài phút, kèm luồng refresh token để gia hạn); duy trì một denylist các giá trị `jti` đã bị thu hồi (cách này đưa shared state trở lại, nhưng chỉ cho một tập nhỏ các token bị thu hồi rõ ràng); hoặc chấp nhận cửa sổ rủi ro đó một cách có chủ đích và ghi lại. Chọn "expiry ngắn" không phải là trốn tránh vấn
 đề — đó là câu trả lời chuẩn — nhưng nó phải là một quyết định thực sự, vì
 mặc định `exp` 24 giờ nghĩa là một cửa sổ bị lộ 24 giờ.
 
@@ -128,7 +124,7 @@ Làm lần lượt theo thứ tự sau.
    HS256 secret, và gửi đi. **Done when** nó bị từ chối — và, để chứng minh
    bài test là thật, tạm thời cấu hình validator để chấp nhận `alg` của
    chính token và xem token giả mạo thành công.
-3. Đưa vào các giá trị `kid` chứa [`../`](../..) và một `jku` trỏ tới một URL bạn
+3. Đưa vào các giá trị `kid` chứa `../` và một `jku` trỏ tới một URL bạn
    kiểm soát. **Done when** không cái nào được tin — `kid` chỉ resolve vào
    tập key cố định của bạn và không có outbound fetch nào cho `jku`.
 4. Thêm việc fetch JWKS với tra cứu theo `kid`, rate limiting refetch, và

@@ -2,7 +2,7 @@
 
 [`13-algorithms/lru.md`](lru.md) và [`13-algorithms/lfu.md`](lfu.md) mỗi cái nắm bắt một tín
 hiệu — recency hoặc frequency — và mỗi cái đều có một workload đánh bại nó
-(LRU: quét one-shot; LFU: stale winner). Điểm bán của ARC là nó không bắt
+(LRU: quét one-shot; LFU: stale winner). Điểm mạnh của ARC là nó không bắt
 bạn phải chọn: nó theo dõi cả hai và *thích ứng* (adapt) tỉ lệ giữa chúng
 theo thời gian thực, dựa trên tín hiệu nào đang thực sự tạo ra hit cho
 traffic của bạn ngay lúc này.
@@ -49,30 +49,25 @@ hướng này hoặc hướng kia sau mỗi lần ghost hit.
 ### Vì sao nó tốt hơn việc chọn sẵn LRU hay LFU
 Một workload trộn giữa một tập hot nhỏ (thiên về frequency) với thỉnh
 thoảng một lượt scan one-shot lớn (không quan tâm recency, nhưng không
-được evict mất tập hot) đánh bại LRU thuần (scan xả trôi các entry tương
-đương T2) và không cho LFU thuần cách nào nhanh để admit các item mới trở
-nên hot. Ghost list của ARC cho phép nó phát hiện, từ pattern miss thật,
+được evict mất tập hot) đánh bại LRU thuần (scan quét sạch các entry vốn
+thuộc dạng T2) và cũng làm khó LFU thuần, vì LFU không có cách nhanh để
+cho item mới trở nên hot được vào cache. Ghost list của ARC cho phép nó phát hiện, từ pattern miss thật,
 rằng "đang có scan xảy ra nhưng không nên chiếm phần cache của frequency"
 và tự điều chỉnh `p` tương ứng, mà không cần con người quyết định điều đó
 trước. Khả năng thích ứng này, chứ không phải hit rate thô trên một trace
 tĩnh nào đó, mới là đóng góp thật sự của ARC.
 
-### Nơi nó được dùng, và cái giá phức tạp thành thật
+### Nơi nó được dùng, và cái giá phức tạp thực sự
 ARC là code production thật, không chỉ là một bài báo: cache ARC của ZFS
-được đặt tên theo và implement chính thuật toán này cho việc cache disk
-block. Nhưng nó đòi hỏi nhiều state và sổ sách hơn đáng kể so với LRU hay
+implement chính thuật toán này cho việc cache disk
+block. Nhưng nó đòi hỏi nhiều state và bookkeeping hơn đáng kể so với LRU hay
 LFU riêng lẻ — bốn danh sách phải giữ nhất quán, và một lần cập nhật `p`
 ở mỗi ghost hit không được race với eviction đang diễn ra đồng thời.
-(Thuật toán gốc có trước một bằng sáng chế của IBM nay đã expire; ngày
+(Thuật toán gốc từng nằm dưới một bằng sáng chế của IBM, nay đã hết hạn; ngày
 nay implement nó là miễn phí, nhưng lịch sử đó là một phần lý do vì sao nó
 mất nhiều năm mới xuất hiện trong các cache mã nguồn mở phổ biến.)
 
-Gotcha: việc sổ sách bốn danh sách chính xác là kiểu thứ dễ sai một cách
-tinh vi dưới điều kiện đồng thời — một key không bao giờ được nằm trong
-hơn một danh sách cùng lúc, và một lần promote từ T1 lên T2 (khi truy cập
-lần hai) phải remove-rồi-insert một cách nguyên tử so với một lần eviction
-đang diễn ra đồng thời, nếu không bạn sẽ có một entry trùng lặp hoặc bị rò
-rỉ.
+Gotcha: bookkeeping bốn danh sách chính xác là loại việc dễ sai một cách tinh vi khi có tính đồng thời. Một key không bao giờ được nằm trong hơn một danh sách cùng lúc. Một lần promote từ T1 lên T2 (khi truy cập lần hai) phải remove rồi insert như một thao tác nguyên tử so với một lần eviction đang diễn ra đồng thời. Nếu không, bạn sẽ có một entry trùng lặp hoặc bị rò rỉ.
 
 ## Practice
 1. Trong [`labs/10-cache`](../../labs/10-cache), implement ARC như chính sách eviction thứ tư

@@ -17,8 +17,7 @@ Executor multi-threaded của tokio chạy N worker thread, mỗi thread có
 một run queue cục bộ, cộng một global injection queue. Worker rảnh sẽ steal task từ queue của worker bận thay vì block, giữ CPU bận rộn mà không
 cần một lock trung tâm cho mỗi lần schedule. `tokio::spawn` đặt một task
 vào local queue của worker hiện tại; rẻ, nhưng nghĩa là một đợt spawn dồn
-dập từ một connection có thể làm đói các worker khác cho tới lần steal kế tiếp
-theo.
+dập từ một connection có thể khiến các worker khác chờ không có việc cho tới lần steal kế tiếp.
 
 ```rust
 #[tokio::main] // runtime multi-threaded, mặc định một worker mỗi core
@@ -34,6 +33,26 @@ nặng, một mutex blocking, một lời gọi vào thư viện C đồng bộ)
 `tokio::task::spawn_blocking`, chạy nó trên một thread pool blocking
 riêng. Quên điều này là cách phổ biến nhất vô tình làm nghẽn toàn bộ một
 worker thread — và mọi task được schedule trên worker đó — dưới tải.
+
+### Vì sao `tokio::spawn` cần `move` (`'static` + `Send`)
+`tokio::spawn` giao future cho một worker thread nào đó rồi trả về ngay, nên task
+có thể vẫn đang chạy khi hàm đã spawn nó đã return. Vì vậy future phải là
+`'static`: nó không được borrow bất cứ thứ gì từ stack frame của nơi spawn. Nó
+cũng phải là `Send`, vì một worker khác với worker hiện tại có thể nhận nó (và
+sau mỗi `.await`, lại có thể được resume trên một worker khác nữa).
+
+```rust
+let n = 5;
+tokio::spawn(async move { println!("{n}"); }); // `move` copies/moves n into the task
+// without `move`: error — the async block may outlive `n`
+```
+
+Quy tắc này cũng đúng với `std::thread::spawn(|| ...)`. Dữ liệu dùng chung được
+đưa vào bằng cách move một handle sở hữu được (một bản clone của `Arc`, một
+channel sender), không phải bằng borrow. Phần `Fn`/`FnMut`/`FnOnce` của
+closure nằm ở [`03-rust/09-iterators-and-closures.md`](../03-rust/09-iterators-and-closures.md):
+`move` nói về việc *giá trị được bắt nằm ở đâu*, không liên quan tới việc
+closure implement trait `Fn*` nào.
 
 ### Cooperative scheduling & starvation
 Tokio giới hạn số lần poll cho mỗi task trước khi buộc nó nhường lại cho

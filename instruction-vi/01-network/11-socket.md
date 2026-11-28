@@ -55,8 +55,9 @@ handshake nhưng chưa được `accept()`. Nếu accept loop của bạn chậm
 bận việc khác), backlog đầy lên. Khi đó kernel bắt đầu drop hoặc reset các SYN mới.
 
 Phía client sẽ thấy những connection reset khó hiểu khi tải cao, còn trong proxy của
-bạn không có lỗi rõ ràng nào. Vì vậy, việc chọn kích thước backlog và không bao giờ
-block accept loop quan trọng hơn vẻ bề ngoài khi quy mô còn nhỏ.
+bạn không có lỗi rõ ràng nào. Vì vậy, chọn kích thước backlog cho đúng và không bao
+giờ block accept loop là việc quan trọng hơn bạn tưởng, dù lúc quy mô còn nhỏ bạn
+chưa thấy nó.
 
 ### shutdown() và close()
 `shutdown(fd, SHUT_WR)` gửi một TCP FIN. Nó báo cho peer rằng "tôi đã ghi xong", nhưng
@@ -86,7 +87,7 @@ vậy code `libc` thô phải gọi `htons`/`htonl`, còn `SocketAddr` của Rus
 ### Non-blocking connect và các buffer phía sau một socket
 `connect()` trên socket non-blocking trả về ngay `EINPROGRESS`. Handshake hoàn tất ở
 chế độ nền, và socket trở nên **writable** khi xong (kiểm tra `SO_ERROR` để biết có
-thất bại không). Đó chính là thứ `TcpStream::connect(..).await` của tokio bọc lại. Cũng
+thất bại không). Đó chính là việc mà `TcpStream::connect(..).await` của tokio bọc lại. Cũng
 vì vậy, connect *timeout* là thứ bạn phải tự thêm vào
 ([`02-linux/11-time-and-timers.md`](../02-linux/11-time-and-timers.md)).
 

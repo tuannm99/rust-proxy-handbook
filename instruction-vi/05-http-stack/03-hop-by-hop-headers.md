@@ -84,7 +84,7 @@ theo spec là end-to-end nhưng không nên vượt qua trust boundary của b�
 - **Bất cứ thứ gì bạn tự set** ở phía sau điểm này, mà nếu client set
   trước thì sẽ thắng.
 
-Cả ba đều có chung một hình dạng: một header được tin tưởng vì "proxy set
+Cả ba đều có chung một mô thức: một header được tin tưởng vì "proxy set
 nó", nên một client có thể set nó sẽ mạo danh proxy. Strip chúng ở cùng
 một điểm sớm như tập hop-by-hop — một chỗ duy nhất, trước khi bất kỳ module
 nào đọc bất cứ gì.

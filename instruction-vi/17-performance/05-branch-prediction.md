@@ -7,17 +7,17 @@ ngoài của một phép so sánh đơn thuần. Giống phần còn lại của
 ## What to learn
 
 ### Cơ chế
-CPU hiện đại pipeline sâu khoảng ~15–20 instruction và bắt đầu thực thi
+CPU hiện đại pipeline sâu khoảng 15–20 instruction và bắt đầu thực thi
 qua một branch *trước khi* biết nó sẽ đi hướng nào, bằng cách đoán hướng
 đi. Một dự đoán đúng gần như miễn phí. Một dự đoán sai vứt bỏ toàn bộ công
-việc suy đoán và refill pipeline — một stall khoảng ~15–20 chu kỳ. Một
+việc suy đoán và refill pipeline — một stall khoảng 15–20 chu kỳ. Một
 branch mà bộ dự đoán đoán đúng 99% thời gian gần như miễn phí; một branch
 đoán đúng 50% thời gian (một cú tung đồng xu trên dữ liệu) là một trong
 những thứ tốn kém nhất mà một vòng lặp nóng có thể chứa.
 
 ### Có thể đoán trước vs không thể đoán trước
-Bộ dự đoán rất giỏi với các pattern: luôn-đúng, luôn-sai, xen kẽ, cạnh lùi
-của vòng lặp. Nó bất lực trước các branch đi theo *dữ liệu* khi dữ liệu đó
+Bộ dự đoán rất giỏi với các pattern: luôn-đúng, luôn-sai, xen kẽ, nhánh quay
+lại đầu vòng lặp (back-edge). Nó bất lực trước các branch đi theo *dữ liệu* khi dữ liệu đó
 ngẫu nhiên. Một bounds check không bao giờ fail, một error path gần như
 không bao giờ kích hoạt — rẻ, vì hướng đi nhất quán. Một branch dựa trên
 việc một byte ngẫu nhiên có `>` một ngưỡng hay không — đắt, vì không có

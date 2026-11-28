@@ -2,7 +2,7 @@
 
 [`02-linux/14-epoll.md`](../02-linux/14-epoll.md) nói về việc dùng epoll từ phía ứng dụng, bao gồm cả
 bug `EAGAIN` ở chế độ edge-triggered. File này nói về chuyện gì đang xảy ra
-bên trong kernel khiến API của epoll có hình dạng như vậy — và khiến bug đó
+bên trong kernel khiến API của epoll có dạng như vậy — và khiến bug đó
 có lý do để tồn tại.
 
 ## What to learn

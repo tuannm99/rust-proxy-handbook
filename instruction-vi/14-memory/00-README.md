@@ -6,8 +6,8 @@ việc process của bạn *làm gì* với bộ nhớ đã được cấp cho n
 
 ## Trạng thái: đã viết; thứ tự hợp lý là allocator → arena → object-pool → buffer-pool → slab-allocator → fragmentation
 
-[`01-allocator.md`](01-allocator.md) trước (trường hợp tổng quát), rồi tới hai chiến lược
-theo phạm vi request đánh đổi với nó ([`02-arena.md`](02-arena.md), [`03-object-pool.md`](03-object-pool.md),
+[`01-allocator.md`](01-allocator.md) trước (trường hợp tổng quát), rồi tới các chiến lược
+giữ allocation tổng quát khỏi hot path ([`02-arena.md`](02-arena.md), [`03-object-pool.md`](03-object-pool.md),
 [`04-buffer-pool.md`](04-buffer-pool.md) — file cuối dựa trên pattern của [`03-object-pool.md`](03-object-pool.md)),
 sau đó [`05-slab-allocator.md`](05-slab-allocator.md) (bổ sung cho [`13-algorithms/slab.md`](../13-algorithms/slab.md)), và
 [`06-fragmentation.md`](06-fragmentation.md) cuối cùng vì nó giải thích chính cái failure mode mà

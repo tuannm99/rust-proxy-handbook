@@ -26,7 +26,7 @@ fn parse_header_line(line: &str) -> Option<(&str, &str)> {
 }
 ```
 
-Sketch này chỉ cho thấy hình dạng. Nó làm việc trên `&str` và kiểm tra dấu
+Sketch này chỉ cho thấy cấu trúc chung. Nó làm việc trên `&str` và kiểm tra dấu
 cách, trong khi luật thật là "tên là một hoặc nhiều byte `tchar`" và input
 là `&[u8]` (xem "Bytes, không phải `String`" bên dưới và bảng lớp ký tự
 trong [`01-network/16-http1-wire-format.md`](../01-network/16-http1-wire-format.md)).
@@ -60,7 +60,7 @@ caller sở hữu buffer. Khi gặp `Partial`, caller đọc thêm vào *cùng* 
 Gotcha: parse lại từ đầu ở mỗi lần đọc là O(n²) nếu attacker gửi từng byte
 một (n lần đọc × n byte quét lại). Với một parser để học, điều này chấp
 nhận được và đáng để đo đạc; parser production hoặc giới hạn header size đủ
-chặt để n² bounded, hoặc giữ một state machine tường minh với một
+chặt để n² bounded, hoặc giữ một state machine rõ ràng với một
 resume offset. Lưu ý tương tác với [`07-security/09-ddos.md`](../07-security/09-ddos.md): gửi từng byte
 một *chính là* tấn công Slowloris, nên ngưỡng tốc độ đọc dữ liệu và giới hạn
 của parser này bảo vệ cùng một lỗ hổng từ hai phía.
@@ -102,7 +102,7 @@ panic hay cắt xén.
 HTTP là một byte protocol. Giá trị header có thể hợp pháp chứa byte không
 phải UTF-8 hợp lệ, và một URI là byte cho tới khi bạn quyết định khác đi —
 nên một parser xây trên `&str` hoặc reject traffic hợp lệ, hoặc giấu một
-phép convert không kiểm tra. Làm việc trên `&[u8]`, validate tường minh
+phép convert không kiểm tra. Làm việc trên `&[u8]`, validate rõ ràng
 theo character class của RFC (token, VCHAR, obs-text), và chỉ convert khi
 đã xác định byte đó là ASCII.
 
@@ -121,7 +121,7 @@ Codec HTTP/1 (`h1`) của `hyper` đã hấp thụ nhiều năm sửa lỗi tư�
 ## Practice
 1. Trong [`labs/01-http-parser`](../../labs/01-http-parser), parse request line và header từ một buffer `&[u8]` thô vào một struct *borrow* từ nó; reject input hỏng thay vì cố phục hồi best-effort.
 2. Làm cho entry point trả về `ParseStatus` (complete + số byte đã tiêu thụ, hoặc partial). Test bằng cách feed một request từng byte một và assert nó trả về `Partial` cho tới byte cuối cùng.
-3. Thêm body framing: hỗ trợ `Content-Length`, rồi `Transfer-Encoding: chunked`, và reject tường minh một request khai cả hai.
+3. Thêm body framing: hỗ trợ `Content-Length`, rồi `Transfer-Encoding: chunked`, và reject rõ ràng một request khai cả hai.
 4. Viết vòng lặp buffer xung quanh nó: xử lý byte dư sau một message hoàn chỉnh, và chứng minh pipelining hoạt động bằng cách parse hai request từ một buffer trong một lần đọc. Sau đó assert EOF giữa request là lỗi còn EOF ở ranh giới message thì không.
 5. Áp các giới hạn ở trên (số header, kích thước, chunk size) và viết một test reject cho mỗi giới hạn, assert đúng status code chứ không chỉ "có lỗi".
 6. Feed parser của bạn các input do kẻ tấn công tạo ra (`Content-Length` trùng với giá trị khác nhau, header bị fold, một bare LF (`\n` đứng riêng), chunk size `0x` theo sau bởi rác, tên header có khoảng trắng thừa cuối) và xác nhận nó reject từng cái thay vì parse "ra được gì đó".

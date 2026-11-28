@@ -50,7 +50,7 @@ logic protocol nào. Nó chỉ chạy state machine gắn với token của fd �
 Reactor của tokio chính là event loop này, được tổng quát hóa. Một thread (hoặc một pool nhỏ) sở hữu epoll fd. Mỗi `.await` trên
 một socket đăng ký một waker gắn với một token, thay vì block. Xem [`03-rust/05-async.md`](../03-rust/05-async.md) và
 [`04-runtime/01-tokio.md`](../04-runtime/01-tokio.md). Hiểu epoll thô trước sẽ giúp bạn nắm rõ cách `Poll::Pending`/waker của
-tokio hoạt động, vì đó cùng là mô hình đăng ký đó, chỉ có vòng lặp polling và phần sổ sách được che đi.
+tokio hoạt động, vì đó cùng là mô hình đăng ký đó, chỉ có vòng lặp polling và phần bookkeeping được che đi.
 
 ### Xử lý EAGAIN
 Socket non-blocking trả `EWOULDBLOCK`/`EAGAIN` thay vì block, khi không có dữ liệu hoặc không còn chỗ trong buffer. Trong chế độ

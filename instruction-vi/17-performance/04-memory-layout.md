@@ -33,8 +33,8 @@ wire format) đóng băng thứ tự khai báo, và khi đó sự khác biệt
 lên các size class ([`14-memory/06-fragmentation.md`](../14-memory/06-fragmentation.md)): một struct 129 byte
 chiếm một slot 160 byte. Thu nhỏ struct đó xuống dưới 128 — bằng cách bỏ
 padding, hoặc bằng hot/cold split bên dưới — chuyển nó sang class 128 và
-tiết kiệm 32 byte *mỗi instance*. Ở quy mô 100 nghìn connection đó là một
-bước nhảy 3 MB, và nó cũng có nghĩa là nhiều object hơn trên mỗi slab page
+tiết kiệm 32 byte *mỗi instance*. Ở quy mô 100 nghìn connection đó là tiết
+kiệm được 3 MB, và nó cũng có nghĩa là nhiều object hơn trên mỗi slab page
 ([`13-algorithms/slab.md`](../13-algorithms/slab.md)), tức là mật độ cache tốt hơn trên hot path
 ([`17-performance/01-cpu-cache.md`](01-cpu-cache.md)). Kích thước là đòn bẩy trên ba hệ thống
 con cùng lúc.
@@ -70,7 +70,7 @@ nào. Dùng nó trong các cấu trúc arena/index ([`13-algorithms/lru.md`](../
 
 Gotcha: `#[repr(packed)]` (loại bỏ *toàn bộ* padding) gần như không bao
 giờ là câu trả lời — nó tạo ra các field không align, và lấy một reference
-tới một field như vậy là undefined behavior, nên nó biến một chiến thắng
+tới một field như vậy là undefined behavior, nên nó biến một lợi ích
 về kích thước thành một rủi ro về tính đúng đắn ([`03-rust/03-unsafe.md`](../03-rust/03-unsafe.md)).
 Dùng sắp xếp field và niche `NonZero`, không phải `packed`.
 

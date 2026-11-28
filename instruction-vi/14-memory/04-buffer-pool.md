@@ -1,9 +1,9 @@
 # Buffer Pools
 
-[`14-memory/03-object-pool.md`](03-object-pool.md) nói về pooling object cùng hình dạng nói
+[`14-memory/03-object-pool.md`](03-object-pool.md) nói về pooling object cùng dạng nói
 chung. Buffer I/O cần được xử lý riêng vì kích thước của chúng thay đổi
 rất nhiều (một chunk đọc 4 KB so với một TLS record 64 KB), điều này phá
-vỡ một pool được thiết kế quanh một hình dạng object cố định.
+vỡ một pool được thiết kế quanh một dạng object cố định.
 
 ## What to learn
 

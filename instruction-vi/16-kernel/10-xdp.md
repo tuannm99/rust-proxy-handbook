@@ -17,9 +17,9 @@ tốn việc allocate `sk_buff` cộng với việc đi qua netfilter; drop tron
 proxy của bạn tốn tất cả những thứ đó cộng thêm một wakeup, một syscall,
 và một TCP handshake. Khoảng cách đo được là gần một bậc độ lớn (order of
 magnitude) mỗi bước — XDP duy trì được hàng chục triệu packet mỗi giây
-trên mỗi core, trong khi iptables chạm trần ở mức thấp triệu.
+trên mỗi core, trong khi iptables chạm trần ở cỡ vài triệu packet mỗi giây.
 
-Đó là toàn bộ giá trị đề xuất cho [`07-security/09-ddos.md`](../07-security/09-ddos.md): dưới một đợt
+Đó là toàn bộ giá trị XDP mang lại cho [`07-security/09-ddos.md`](../07-security/09-ddos.md): dưới một đợt
 flood dạng volumetric, chi phí *từ chối* traffic là thứ quyết định bạn có
 sống sót hay không.
 
@@ -76,13 +76,13 @@ Gotcha: VLAN tag, IPv6 extension header, và IP option đều làm dịch offset
 Một parser giả định một prefix cố định 14-byte Ethernet + 20-byte IPv4 sẽ
 đọc sai bất kỳ packet nào có tag hoặc option — và một kẻ tấn công nhận ra
 điều này có thể thêm một VLAN tag để bypass bộ lọc của bạn hoàn toàn. Hãy
-parse cả chuỗi, hoặc tường minh `XDP_PASS` bất cứ thứ gì không khớp đúng
-hình dạng bạn xử lý.
+parse cả chuỗi, hoặc rõ ràng `XDP_PASS` bất cứ thứ gì không khớp đúng
+dạng packet bạn xử lý.
 
 ### XDP có thể và không thể làm gì cho một proxy
 Nó **có thể**: drop theo IP nguồn dựa trên một `LPM_TRIE` các CIDR,
 rate-limit theo từng nguồn bằng counter per-CPU, drop packet dị dạng hoặc
-protocol không mong đợi, và áp SYN rate — tất cả trước khi kernel tốn bất
+protocol không mong đợi, và giới hạn SYN rate — tất cả trước khi kernel tốn bất
 cứ thứ gì.
 
 Nó **không thể**: thấy TCP stream (nó thấy từng packet riêng lẻ, không
@@ -110,7 +110,7 @@ thay vì tồn tại cho tới khi ai đó nhận ra.
 2. Thêm việc parse Ethernet + IPv4 với bounds check đúng; drop packet từ
    một IP nguồn hardcode và xác minh bằng `ping` từ host đó.
 3. Gửi một packet có VLAN tag vào parser của bạn và xác nhận nó *không* bị
-   parse sai — sau đó xử lý hoặc tường minh pass nó.
+   parse sai — sau đó xử lý hoặc rõ ràng pass nó.
 4. Thay IP hardcode bằng một map `LPM_TRIE` được điền từ user space; thêm
    và xóa CIDR lúc runtime trong khi chương trình vẫn đang attach.
 5. Benchmark tỷ lệ drop cho cùng một blocklist được implement ba cách:

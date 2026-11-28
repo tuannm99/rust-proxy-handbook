@@ -12,7 +12,7 @@ duyệt của mọi nhân viên được cấu hình để đi qua; hoặc một
 truy cập. Client biết proxy tồn tại và được cấu hình để dùng nó. Server đích thường không biết có proxy (hoặc chỉ thấy
 IP của proxy như thể đó là client).
 
-Một **reverse proxy**, thứ mà cả repo này xây, đứng trước *server* và hoạt động thay mặt họ. Client connect tới proxy
+Một **reverse proxy**, loại mà cả repo này xây, đứng trước *server* và hoạt động thay mặt họ. Client connect tới proxy
 và nghĩ rằng mình đang nói chuyện với service thật. Proxy quyết định backend nào sẽ xử lý request. Bên được proxy bảo
 vệ và quản lý là backend, không phải client. Quan hệ tin cậy ngược với forward proxy, dù cơ chế trên dây (accept
 connection, parse, forward, relay response) trông giống nhau.
@@ -53,7 +53,7 @@ Một **API gateway** thường chỉ là một L7 reverse proxy, kèm một b�
 rate limiting theo từng client, biến đổi request/response, đôi khi chuyển đổi protocol (REST sang gRPC). Không có ranh
 giới kỹ thuật cứng giữa "reverse proxy" và "API gateway". Đó là sự phân biệt về marketing và phạm vi. Mọi thứ repo này
 xây trong [`07-security/`](../07-security) và [`09-architecture/02-plugin.md`](../09-architecture/02-plugin.md), cộng
-lại, chính là thứ biến một reverse proxy trần thành cái người ta gọi là API gateway.
+lại, chính là phần biến một reverse proxy trần thành cái người ta gọi là API gateway.
 
 ### CDN: reverse proxy ở quy mô phân tán rất lớn
 Một **CDN** về cấu trúc cũng là reverse proxy: nó kết thúc connection của client và quyết định cách phục vụ. Nó chuyên

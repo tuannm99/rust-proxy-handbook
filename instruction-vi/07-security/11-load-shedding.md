@@ -54,7 +54,7 @@ Một độ sâu queue cố định là giới hạn sai, vì độ sâu đúng 
 thảm họa ở 500ms mỗi cái.
 
 Quy tắc tốt hơn, từ CoDel, là bound theo *sojourn time*: drop các request đã
-chờ lâu hơn một target. Cái này tự thích ứng khi service time thay đổi, và
+chờ lâu hơn một target. Cách này tự thích ứng khi service time thay đổi, và
 nó biểu đạt trực tiếp điều bạn thực sự quan tâm — một request đã chờ 5
 giây là vô giá trị bất kể nó đứng đầu hay đứng thứ một trăm trong hàng.
 

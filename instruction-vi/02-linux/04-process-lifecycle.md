@@ -24,7 +24,7 @@ cách cổ điển nhất để chạy nhiều worker trên cùng một port. N�
 socket "đã đóng" vẫn có thể còn mở: một child bị bỏ quên vẫn đang giữ nó.
 
 ```rust
-// hình dạng thô, qua libc (code scratch, không thuộc workspace)
+// dạng thô, qua libc (code scratch, không thuộc workspace)
 let pid = unsafe { libc::fork() };
 match pid {
     -1 => /* lỗi */ {},

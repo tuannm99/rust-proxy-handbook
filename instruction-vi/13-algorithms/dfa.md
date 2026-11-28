@@ -9,7 +9,7 @@ trên đó.
 
 ### State, transition, một lần tra cứu cho mỗi byte
 Một DFA là `(states, alphabet, transition_fn, start, accept_states)`,
-trong đó `transition_fn(state, byte) -> state` là toàn ánh và tất định:
+trong đó `transition_fn(state, byte) -> state` là hàm toàn phần (total) và tất định:
 đúng một next state cho mỗi cặp `(state, byte)`. Việc matching trở thành
 một vòng lặp — không backtrack, không nhánh trên nhiều khả năng:
 

@@ -17,9 +17,9 @@ lãng phí nội bộ — xem [`06-fragmentation.md`](06-fragmentation.md) để
 cách này đánh đổi.
 
 ### Thread-local arena: tránh một lock toàn cục
-Một free list toàn cục duy nhất sẽ serialize hóa mọi allocation trên mọi
-thread trong một proxy multi-threaded — một lock nằm ngay trên hot path
-nóng nhất có thể. Các allocator production (jemalloc, mimalloc, tcmalloc)
+Một free list toàn cục duy nhất sẽ serialize mọi allocation trên mọi
+thread trong một proxy multi-threaded — một lock đặt ngay trên hot path
+nóng nhất của proxy. Các allocator production (jemalloc, mimalloc, tcmalloc)
 cho mỗi thread arena riêng với free list riêng, nên phần lớn alloc/free
 không bao giờ chạm vào lock chung; free chéo giữa các thread (buffer được
 allocate trên thread này, free trên thread khác — phổ biến trong một async
@@ -50,7 +50,7 @@ call site.
 trong việc trả bộ nhớ lại cho OS, và nhân số arena per-thread lên dưới áp
 lực tranh chấp ([`06-fragmentation.md`](06-fragmentation.md) nói về khía cạnh `MALLOC_ARENA_MAX`).
 mimalloc và jemalloc đều được thiết kế đúng cho loại workload mà một proxy
-có — nhiều allocation nhỏ, ngắn hạn, trên nhiều thread — và luôn benchmark
+có — nhiều allocation nhỏ, ngắn hạn, trên nhiều thread — và thường benchmark
 tốt hơn trên loại tải này; đây là một quyết định đáng để đưa ra một cách
 chủ động thay vì kế thừa mặc định.
 

@@ -33,7 +33,7 @@ phép một override vừa làm việc của nó *vừa* ủy quyền tiếp:
 `fn visit_block(&mut self, b) { /* việc của tôi */ walk_block(self, b); }`.
 
 ### Duyệt shared vs mutable
-Hai hình dạng, và chúng thực sự khác nhau trong Rust:
+Hai kiểu, và chúng thực sự khác nhau trong Rust:
 
 - **Duyệt `&self`** cho các pass chỉ đọc — validation, gom tên, tính một
   metric. Nhiều pass loại này thậm chí có thể chạy mà không xung đột.
@@ -44,7 +44,7 @@ Hai hình dạng, và chúng thực sự khác nhau trong Rust:
   theo index và index ngược lại vào `&mut nodes[i]`, để borrow chỉ diễn ra
   trên một node tại một thời điểm, không phải cả cây.
 
-### Pass qua một `match` khổng lồ
+### Khi một `match` thường thắng visitor
 Với một AST nhỏ, bạn không cần trait chút nào — một hàm đệ quy duy nhất
 `fn lower(node) -> Runtime` với một `match` rõ ràng hơn cả bộ máy visitor.
 Visitor xứng đáng với độ phức tạp của nó khi có *nhiều* loại node và

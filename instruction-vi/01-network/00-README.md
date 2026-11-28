@@ -53,7 +53,7 @@ bên dưới đều dùng các tool này):
 - [`12-tcp.md`](12-tcp.md): segment và sequence number, handshake, state machine, FIN so với RST, `TIME_WAIT`, keepalive
 - [`13-tcp-reliability.md`](13-tcp-reliability.md): retransmission, SACK, head-of-line blocking, flow control, congestion control, Nagle
 - [`14-dns.md`](14-dns.md): hệ thống phân cấp, `getaddrinfo` thực sự làm gì, wire format, caching, `ndots`, rebinding
-- [`15-http.md`](15-http.md): ngữ nghĩa HTTP gồm hình dạng message, `Host`, method, status code, validator, cookie, các header forwarding
+- [`15-http.md`](15-http.md): ngữ nghĩa HTTP gồm cấu trúc của một message, `Host`, method, status code, validator, cookie, các header forwarding
 - [`16-http1-wire-format.md`](16-http1-wire-format.md): grammar của HTTP/1.1 ở mức byte: request line, quy tắc header, quy tắc độ dài body, chunked coding, và khi từ chối thì trả status nào
 - [`17-http2.md`](17-http2.md): vòng đời stream, trạng thái HPACK, flow control, Rapid Reset
 - [`18-http3.md`](18-http3.md): QUIC, demux trên UDP, QPACK, chi phí congestion, Alt-Svc

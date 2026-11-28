@@ -1,16 +1,16 @@
 # Count-Min Sketch
 
 Đếm tần suất xấp xỉ trong bộ nhớ cố định. Cách bạn trả lời "IP này đã gửi
-bao nhiêu request" cho hàng triệu IP mà không cần một map tăng theo ngân
-sách của kẻ tấn công ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
+bao nhiêu request" cho hàng triệu IP mà không cần một map phình ra theo số
+IP mà kẻ tấn công có ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
 
 ## What to learn
 
 ### Bài toán: đếm chính xác là một bề mặt tấn công
-Một `HashMap<IpAddr, u64>` đếm request bị kiểm soát bởi bất kỳ ai gửi
-request. Một kẻ tấn công phân tán với một triệu địa chỉ nguồn tạo ra một
+Kích thước của một `HashMap<IpAddr, u64>` đếm request do bất kỳ ai gửi
+request quyết định. Một kẻ tấn công phân tán với một triệu địa chỉ nguồn tạo ra một
 triệu entry — bộ đếm bạn thêm vào để *phát hiện* cuộc tấn công trở thành
-chính vector làm cạn bộ nhớ hoàn tất nó. Đếm chính xác trên một không gian
+chính vector làm cạn bộ nhớ, và hoàn tất cuộc tấn công. Đếm chính xác trên một không gian
 key do đối thủ chọn không phải một thiết kế khả thi.
 
 Một count-min sketch cho ra số đếm xấp xỉ trong bộ nhớ bạn chọn trước,
@@ -49,11 +49,7 @@ Dưới một cuộc tấn công theo khối lượng, N cực lớn, nên error
 tăng lên — điều này ổn cho câu hỏi "IP này có phải heavy hitter không"
 nhưng vô dụng cho câu hỏi "chính xác IP này đã gửi bao nhiêu request."
 
-Gotcha: `d` hàm hash phải độc lập. Tái sử dụng một hash với các seed khác
-nhau chỉ chấp nhận được nếu hash đó thực sự trộn seed vào (SipHash với các
-key riêng biệt, xxHash với các seed riêng biệt); `hash(key) + i` không độc
-lập và làm sụp đổ đảm bảo về error, bởi vì hai key va chạm ở một hàng thì
-sẽ va chạm ở mọi hàng và giá trị nhỏ nhất không còn giúp ích gì nữa.
+Gotcha: `d` hàm hash phải độc lập. Tái sử dụng một hash với các seed khác nhau chỉ chấp nhận được nếu hash đó thực sự trộn seed vào (SipHash với các key riêng biệt, xxHash với các seed riêng biệt). `hash(key) + i` thì không độc lập, và làm sụp đổ đảm bảo về error: hai key va chạm ở một hàng sẽ va chạm ở mọi hàng, nên lấy giá trị nhỏ nhất không còn giúp ích gì nữa.
 
 ### Pattern heavy-hitter
 Bản thân sketch chỉ cho bạn biết số đếm nếu bạn đã có key. Kết hợp nó với
@@ -72,7 +68,7 @@ sửa tiêu chuẩn:
 - **Giảm một nửa mỗi bộ đếm** theo chu kỳ (một lượt "conservative aging").
   Rẻ, giữ được thứ tự tương đối, và đây là điều TinyLFU làm.
 - **Sliding window**: giữ nhiều sketch, mỗi cái một khoảng thời gian, xoay
-  vòng và zero cái cũ nhất. Tốn `d × w × số bucket` bộ nhớ nhưng cho ra số
+  vòng và xóa về 0 cái cũ nhất. Tốn `d × w × số bucket` bộ nhớ nhưng cho ra số
   đếm theo cửa sổ thật, đây là thứ mà một rate limiter cần.
 
 Gotcha: bộ đếm `u32` bão hòa dưới một cuộc tấn công kéo dài. Dùng phép

@@ -10,17 +10,17 @@ Thư mục này nói về bản thân thuật toán; [`05-http-stack/`](../05-ht
 
 ## Đã viết
 
-Phần lớn các file này backing trực tiếp một bài tập cụ thể trong [`labs/`](../../labs);
+Phần lớn các file này làm nền trực tiếp cho một bài tập cụ thể trong [`labs/`](../../labs);
 một vài file ([`dfa.md`](dfa.md), [`fsm.md`](fsm.md), [`skiplist.md`](skiplist.md), [`priority-queue.md`](priority-queue.md)) là
-nền tảng tổng quát không có lab riêng — file của chính chúng nói rõ nó áp
-dụng ở đâu thay vào đó:
+nền tảng tổng quát không có lab riêng — file của từng cái tự nói rõ nó
+áp dụng ở đâu:
 
 - [`smooth-wrr.md`](smooth-wrr.md) — thuật toán current-weight của nginx, effective weight, phản ứng khi lỗi thụ động
 - [`consistent-hash.md`](consistent-hash.md) — cách sizing virtual node, bài toán load balancing, bounded loads
 - [`rendezvous-hash.md`](rendezvous-hash.md) — HRW: gián đoạn tối thiểu mà không cần ring hay shared state
 - [`maglev.md`](maglev.md) — bảng lookup O(1), cách xây permutation, vòng lặp population
 - [`lru.md`](lru.md) — LRU dùng arena, vấn đề mỗi lần đọc cũng là một lần ghi lock, CLOCK, khả năng chống scan
-- [`token-bucket.md`](token-bucket.md) — refill lazy, GCRA, cập nhật lock-free, bound key tăng vô hạn
+- [`token-bucket.md`](token-bucket.md) — refill lazy, GCRA, cập nhật lock-free, giới hạn số key tăng vô hạn
 - [`aho-corasick.md`](aho-corasick.md) — trie + failure link, output link, prefilter theo literal
 - [`count-min-sketch.md`](count-min-sketch.md) — đếm tần suất xấp xỉ trong bộ nhớ cố định, error bound, decay
 - [`regex-engine.md`](regex-engine.md) — backtracking so với automata, ReDoS, lazy DFA, `RegexSet`
@@ -33,7 +33,7 @@ dụng ở đâu thay vào đó:
 - [`dfa.md`](dfa.md) — matching theo bảng, subset construction, minimization
 - [`fsm.md`](fsm.md) — máy Mealy/Moore, enum+match so với typestate pattern
 - [`trie.md`](trie.md) — tra cứu prefix theo segment, được [`05-http-stack/04-router.md`](../05-http-stack/04-router.md) dùng
-- [`radix-tree.md`](radix-tree.md) — trie nén, cách tách longest-common-prefix, thứ mà router production thật dùng
+- [`radix-tree.md`](radix-tree.md) — trie nén, cách tách longest-common-prefix, cái mà router production thật sự dùng
 - [`ring-buffer.md`](ring-buffer.md) — circular buffer kích thước cố định, logging SPSC lock-free, được [`08-observability/01-logging.md`](../08-observability/01-logging.md) dùng
 - [`heap.md`](heap.md) — binary heap dựa trên mảng, decrease-key qua lazy deletion hoặc indexed heap
 - [`priority-queue.md`](priority-queue.md) — timer wheel, vì sao `tokio::time` không dùng heap cho timeout

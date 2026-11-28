@@ -2,8 +2,8 @@
 
 [`05-http-stack/04-router.md`](../05-http-stack/04-router.md) nói về việc match method+path ở tầng proxy.
 File này nói về cấu trúc mà matching của một router thật được xây trên đó:
-lookup theo prefix dùng chung, đúng là thứ mà một path (`/users/:id/posts`)
-được tạo thành từ đó.
+lookup theo prefix dùng chung, đúng cách một path như `/users/:id/posts`
+được ghép từ các segment.
 
 ## What to learn
 
@@ -21,11 +21,11 @@ struct TrieNode {
 
 Đăng ký `/users/:id` và `/users/:id/posts` dùng chung node `users` và
 `:id` — prefix dùng chung được lưu một lần, và một path request được match
-bằng cách đi xuống từng segment cho tới khi hết handler hoặc hết path.
+bằng cách đi xuống từng segment cho tới khi không còn child nào khớp hoặc hết path.
 
 ### Vì sao trie thắng việc quét một danh sách route
 Một lượt quét tuyến tính N route đã đăng ký là O(N) cho mỗi request bất kể
-hình dạng path. Một trie theo segment là O(depth) — tỷ lệ với độ dài của
+dạng path. Một trie theo segment là O(depth) — tỷ lệ với độ dài của
 chính path đó, không phải số route đã đăng ký — điều này quan trọng khi
 một service có hàng trăm route: route thứ 500 tốn thời gian lookup như
 route đầu tiên.
@@ -34,7 +34,7 @@ route đầu tiên.
 Trie của một router thật cần ba loại con ở mỗi level: một segment
 exact-match (`/users`), một capture tham số (`:id`, khớp bất kỳ một
 segment nào và bind một giá trị), và một wildcard (`*rest`, khớp mọi thứ
-còn lại). Precedence phải tường minh và nhất quán — static thắng tham số
+còn lại). Precedence phải rõ ràng và nhất quán — static thắng tham số
 thắng wildcard ở cùng level — nếu không hai route đăng ký theo thứ tự
 khác nhau sẽ match khác nhau, một bug đúng nghĩa mà người dùng trải nghiệm
 như "route này hôm qua còn chạy".

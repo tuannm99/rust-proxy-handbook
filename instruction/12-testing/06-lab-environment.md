@@ -125,6 +125,71 @@ endpoint as `UP` before any query returns data. A p99 from a histogram is
 `<name>` is your histogram's name ([`08-observability/02-metrics.md`](../08-observability/02-metrics.md) explains
 why the `sum by (le)` is required).
 
+### Driving a TCP server by hand ([`labs/00-tcp-server`](../../labs/00-tcp-server))
+Every `Done when` item in lab 00 can be checked with `nc` and a few lines of
+`python3`. `export PORT=<the port your server listens on>`, and raise the
+client shell's descriptor limit first (`ulimit -n 4096`) so the *client* is
+not the thing that runs out.
+
+**Byte-exact echo and half-close.** `nc -N` (OpenBSD netcat, the one
+installed above) calls `shutdown(Write)` when its input hits EOF, then keeps
+reading until the server closes. That makes it a half-close test for free:
+if the server closes as soon as it sees EOF, instead of first writing what
+it still owes, the output is short.
+
+```sh
+head -c 10M /dev/urandom > in.bin
+nc -N 127.0.0.1 $PORT < in.bin > out.bin
+sha256sum in.bin out.bin          # the two hashes must be identical
+```
+
+A mismatch with the right *length* usually means a short `write` was
+treated as complete. A short *length* usually means the connection was torn
+down before the pending echoes were flushed.
+
+**Many idle connections, and a thread count that stays flat.** Hold 1000
+sockets open from one process, and read `Threads:` from the server's
+`/proc/<pid>/status` while they are held (the command is in "Measuring a
+process" above):
+
+```sh
+python3 - <<'EOF'
+import os, socket, time
+port = int(os.environ["PORT"])
+conns = [socket.create_connection(("127.0.0.1", port)) for _ in range(1000)]
+print("holding", len(conns)); time.sleep(120)
+EOF
+```
+
+The server's own shell needs `ulimit -n 4096` too, or it hits the limit the last
+recipe in this section is about.
+
+**A client that sends but never reads.** The server's echoes pile up in
+the kernel's send buffer until `write` has to wait. Start one such client
+in the background, then check that a second client is still served at once:
+
+```sh
+python3 -c "import socket; s=socket.create_connection(('127.0.0.1',$PORT)); s.sendall(b'x'*200_000_000)" &
+echo hello | nc -N 127.0.0.1 $PORT       # must print "hello" immediately
+ss -tnp | grep $PORT                     # the stuck pair shows large Send-Q / Recv-Q
+```
+
+**File-descriptor exhaustion (`EMFILE`).** Build first, then run the binary
+itself under a small limit, so `cargo` is not what fails:
+
+```sh
+cargo build -p tcp-server
+(ulimit -n 64; exec target/debug/tcp-server)       # shell 1
+top -p $(pgrep -n tcp-server)                      # shell 2: watch %CPU
+```
+
+Open 200 connections with the Python snippet above (change `1000` to `200`).
+`accept` starts returning `EMFILE`; if the accept loop simply retries, the
+level-triggered listener is "ready" every time and one core pins at 100%
+([`02-linux/20-limits-and-proc.md`](../02-linux/20-limits-and-proc.md),
+[`07-security/09-ddos.md`](../07-security/09-ddos.md)). Kill the Python
+process: the server should accept new connections again without a restart.
+
 ### Setups documented elsewhere
 - Fuzzing toolchain and commands: [`12-testing/02-fuzzing.md`](02-fuzzing.md).
 - Local CA and certificates, `openssl s_client`: [`01-network/19-tls.md`](../01-network/19-tls.md).
@@ -138,6 +203,7 @@ why the `sum by (le)` is required).
 2. Run `oha -z 10s -c 20` against [`labs/02-http-server`](../../labs/02-http-server), then `h2load -n 2000 -c 1 -m 50` against the same server, and use `ss -tn` during each to count connections. **Done when** you can say how many TCP connections each test used and why.
 3. Generate `targets.txt` with the Zipf script, and count how often the top 10 keys appear (`sort | uniq -c | sort -rn | head`). **Done when** you can state what share of requests hit the top 1% of keys.
 4. Start Prometheus with the config above against any `/metrics` endpoint and get the target to `UP`. **Done when** a query for one of your metrics returns data.
+5. Before writing [`labs/00-tcp-server`](../../labs/00-tcp-server), read each recipe in "Driving a TCP server by hand" and write down what it would print for a correct server, for one that closes on EOF, for one that stalls on a non-reading client, and for one that spins on `EMFILE`. **Done when** you can run every recipe against your finished lab 00 and tell, from the output alone, which of those four failures you have.
 
 ---
 

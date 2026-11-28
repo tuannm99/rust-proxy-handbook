@@ -21,11 +21,12 @@ tombstone hoặc dịch chuyển ngược (backward-shifting) để xử lý vi�
 không phá vỡ chuỗi dò của các entry được insert sau một va chạm.
 
 ### `HashMap` chuẩn của Rust thực chất là gì
-Từ Rust 1.36, `std::collections::HashMap` được backing bởi `hashbrown`,
+Từ Rust 1.36, `std::collections::HashMap` dựa trên `hashbrown`,
 một bản port Rust của thiết kế SwissTable của Google: open addressing với
 việc dò được tăng tốc bằng SIMD (một control byte cho mỗi slot cho phép
-việc dò kiểm tra tới 16 slot mỗi lệnh SIMD) và dịch chuyển kiểu
-robin-hood để giữ chuỗi dò ngắn. Đây là lý do "cứ dùng `HashMap`" thực sự
+việc dò kiểm tra tới 16 slot mỗi lệnh SIMD) và dò theo từng nhóm slot
+với bước nhảy tam giác (triangular probing), giữ bảng đầy tối đa 7/8 để chuỗi dò
+ngắn. Đây là lý do "cứ dùng `HashMap`" thực sự
 là lời khuyên tốt trong Rust cụ thể — nó không phải map chaining ngây thơ
 mà một số ngôn ngữ khác dùng mặc định.
 
@@ -37,19 +38,12 @@ hash **không có key** (FxHash, một FNV thô, bất cứ thứ gì không có
 ngẫu nhiên theo từng process), một attacker biết thuật toán hash có thể
 chọn input khiến tất cả va chạm, làm suy giảm mọi thao tác về phía độ dài
 chuỗi va chạm — O(n) cho mỗi lookup thay vì O(1), biến một hash map thành
-chính một vector từ chối dịch vụ ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
+chính một vector tấn công từ chối dịch vụ ([`07-security/09-ddos.md`](../07-security/09-ddos.md)).
 
 Hasher mặc định của Rust (SipHash, có key với một seed ngẫu nhiên sinh ra
 mỗi process khi khởi động) được thiết kế riêng để chống DoS kiểu này: nếu
 không biết key ngẫu nhiên của process, attacker không thể đoán trước input
-nào sẽ va chạm. **Đây chính xác là lý do vì sao việc chuyển sang một
-hasher nhanh hơn (`ahash`, `FxHash` — cả hai đều là lời khuyên hiệu năng
-phổ biến) chỉ an toàn cho các key mà bản thân proxy kiểm soát** (một route
-table nội bộ xây từ config tĩnh) và không an toàn cho key bắt nguồn từ
-input client (source IP, giá trị header) trừ khi hasher nhanh hơn đó cũng
-có key và được seed một cách không thể đoán trước — kiểm tra trước khi
-đổi, đừng cho rằng "hash map nhanh hơn" là một chiến thắng miễn phí một
-khi có liên quan tới key do client kiểm soát.
+nào sẽ va chạm. **Vì vậy, chuyển sang một hasher nhanh hơn (`ahash`, `FxHash`, cả hai đều là lời khuyên hiệu năng phổ biến) chỉ an toàn cho các key mà bản thân proxy kiểm soát** (ví dụ một route table nội bộ xây từ config tĩnh). Với key bắt nguồn từ input của client (source IP, giá trị header), nó chỉ an toàn nếu hasher nhanh đó cũng có key và được seed ngẫu nhiên, không đoán trước được. Hãy kiểm tra trước khi đổi. Đừng cho rằng "hash map nhanh hơn" là một chiến thắng miễn phí khi có key do client kiểm soát.
 
 ## Practice
 1. Implement một hash map chaining và một hash map open-addressing đồ chơi

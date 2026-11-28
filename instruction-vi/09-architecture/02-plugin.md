@@ -54,7 +54,7 @@ Gotcha: `async fn` trong một trait mà bạn cần dùng như `dyn Module` là
 điểm gợn. `async fn` native trong trait nói chung không object-safe, nên
 các trait plugin object-safe hoặc dùng `#[async_trait]` (boxes future trả
 về — một allocation cho mỗi module mỗi request) hoặc trả về một
-`Pin<Box<dyn Future>>` tường minh, thứ cùng chi phí viết ra bằng tay. Dự
+`Pin<Box<dyn Future>>` rõ ràng, thứ cùng chi phí viết ra bằng tay. Dự
 trù cho nó, và giữ số module theo từng route ở mức khiêm tốn.
 
 ### Khi nào plugin động vẫn đáng giá
@@ -68,7 +68,7 @@ rebuild proxy của bạn, hai lựa chọn thực tế:
   `abi_stable`): tốc độ gần-native, nhưng một crash hoặc ABI drift trong
   plugin có thể làm sập cả process — `dyn Trait`/generic của Rust không có
   ABI ổn định qua các phiên bản compiler, nên bạn bị giới hạn ở một
-  interface hình-dạng-C.
+  interface kiểu C.
 Các WASM filter của Envoy là thiết kế tham chiếu nếu bạn muốn xem điều
 này được làm cho một proxy thật.
 
@@ -130,14 +130,14 @@ nhỏ binary, biến mọi panic của plugin thành việc process thoát, và 
 trùng với profile bạn phát hành.
 
 ### Luồng dữ liệu và điều khiển qua biên plugin
-Dù bạn chọn cơ chế nào, hãy quyết định tường minh: một plugin có thể thấy
+Dù bạn chọn cơ chế nào, hãy quyết định rõ ràng: một plugin có thể thấy
 toàn bộ body request/response, hay chỉ header? Nó có thể short-circuit
 (trả một response mà không gọi upstream) không? Nó có thể fail open (cho
 qua) hay phải fail closed (reject) khi plugin lỗi? Đây là các quyết định
 liên quan tới bảo mật (xem [`07-security/06-waf.md`](../07-security/06-waf.md)), không chỉ là kiến
 trúc.
 
-Hai điều nữa gây hại về sau nếu để ngầm định:
+Hai điều nữa gây hại về sau nếu để ngầm:
 - **Một plugin có thể mutate những gì các module trước đã thiết lập
   không?** Nếu một plugin có thể ghi đè header identity mà auth đã đặt
   ([`07-security/01-auth.md`](../07-security/01-auth.md)), nó có thể leo thang đặc quyền. Phơi bày một

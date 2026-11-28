@@ -100,7 +100,7 @@ duyệt nhận một public key từ server, làm sao biết key đó thật s�
 Từ đó có một **chain of trust**:
 1. OS của bạn đi kèm danh sách public key của các **root CA** đáng tin.
 2. Root CA ký các certificate của **intermediate CA**.
-3. Intermediate CA ký certificate **leaf** (của server), thứ mà proxy của bạn trình ra.
+3. Intermediate CA ký certificate **leaf** (của server), chính là certificate mà proxy của bạn trình ra.
 
 Xác minh một certificate nghĩa là đi ngược chuỗi này: leaf được ký bởi intermediate, intermediate được ký bởi một root
 mà bạn đã tin sẵn. Ở mỗi bước, bạn dùng cơ chế xác minh signature đã nói ở mục trước.

@@ -39,12 +39,12 @@ chính các slot trống, nên không tốn thêm bộ nhớ.
 Gotcha: allocate từ slab partial trước, và thứ tự của free list quan trọng
 hơn vẻ ngoài của nó. LIFO (tái sử dụng slot vừa mới free gần nhất) giữ
 working set nóng trong cache; FIFO xoay vòng qua mọi slot và liên tục làm
-evict. Đây là một khác biệt một dòng code nhưng có tác động đo được lên
+cache evict dữ liệu nóng. Đây là một khác biệt một dòng code nhưng có tác động đo được lên
 throughput.
 
 ### Per-CPU cache
 Free list là shared mutable state, nên một slab allocator ngây thơ
-serialize hóa mọi allocation trên một lock duy nhất — không chấp nhận
+serialize mọi allocation trên một lock duy nhất — không chấp nhận
 được trên một proxy multi-threaded nơi allocation nằm trên hot path.
 
 Các implementation thật giữ một "magazine" nhỏ per-CPU (hoặc per-thread)
@@ -69,7 +69,7 @@ có phần lớn lợi ích chỉ với một dòng code.
 
 Thứ đáng để tự viết là một **typed pool** cho số ít object được allocate
 một lần mỗi connection hoặc mỗi request — connection state và buffer I/O
-(buffer pooling chuyên dụng được lên kế hoạch trong [`14-memory/00-README.md`](00-README.md)).
+(buffer pooling chuyên dụng được nói ở [`14-memory/04-buffer-pool.md`](04-buffer-pool.md)).
 Đó là những object có kích thước đã biết, churn cao, và đủ sống lâu để
 việc pooling loại bỏ hoàn toàn allocator khỏi hot path — đây là một chiến
 thắng khác và lớn hơn so với việc chỉ làm cho allocation rẻ hơn.

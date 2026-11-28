@@ -8,8 +8,8 @@ VM với interface virtio-net một queue.
 ## What to learn
 
 ### Cùng mục tiêu, chuyển sang phần mềm
-Một khi packet đến bất kể queue/core nào mà NIC (hay queue đơn của nó)
-đưa nó tới, RPS tính một hash trên header packet — về khái niệm giống hệt
+Khi packet đã đến một queue/core nào đó mà NIC (hay queue đơn của nó)
+đưa tới, RPS tính một hash trên header packet — về khái niệm giống hệt
 hash 5-tuple mà RSS dùng — và nếu nó chọn ra một core *khác* với core đang
 xử lý packet hiện tại, gửi một inter-processor interrupt (IPI) để điều
 hướng phần còn lại của việc xử lý packet đó tới đó. Nó giải quyết cùng bài

@@ -33,7 +33,7 @@ struct HyperLogLog {
 //             scaled by a bias-correction constant depending on m
 ```
 
-With `m = 16384` registers (2 KB at one byte each), the standard error is
+With `m = 16384` registers (16 KB at one byte each, about 12 KB when packed at 6 bits each), the standard error is
 about `1.04 / sqrt(m) ≈ 0.8%` — and critically, that error bound holds
 whether the true cardinality is a thousand or a billion; the memory is
 fixed regardless of how many distinct keys actually show up, which is

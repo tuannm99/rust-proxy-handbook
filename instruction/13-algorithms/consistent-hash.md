@@ -23,8 +23,7 @@ each upstream at V distinct ring positions (`hash("upstream-1#0")`,
 total length concentrates near the mean as V grows.
 
 The standard deviation of load falls roughly as `1/sqrt(V)`. That sets the
-practical range: V=1 is unusable, V=10 still shows ~30% spread, V=100-200
-lands within a few percent, and V=1000 buys little for 10x the memory.
+practical range: V=1 is unusable, V=10 still shows ~30% spread, V=100-200 lands around 7-10%, and V=1000 (~3%) buys little for 10x the memory.
 
 ```rust
 use std::collections::BTreeMap;

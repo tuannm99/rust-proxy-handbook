@@ -20,8 +20,8 @@ struct FixedWindow {
 }
 ```
 
-Gotcha: cách này cho phép đúng `2 * limit` request trong bất kỳ khoảng
-một-window thực tế nào, không phải `limit`. Một client gửi `limit` request
+Gotcha: cách này cho phép tới `2 * limit` request trong một khoảng thực tế
+dài bằng một window, chứ không phải `limit`. Một client gửi `limit` request
 vào mili giây cuối cùng của window N và thêm `limit` nữa vào mili giây đầu
 tiên của window N+1 không bao giờ thực sự vượt counter của window nào cả,
 nhưng phía origin thấy `2 * limit` request trong ~2ms. Cú burst ở biên này
@@ -53,19 +53,14 @@ fn sliding_count(prev_count: u32, curr_count: u32, elapsed_into_curr: f64, windo
 // reject nếu sliding_count(..) >= limit
 ```
 
-Đây là cách rate limiter của Cloudflare và Kong implement: bộ nhớ O(1) cho
-mỗi key (hai số nguyên, không phải một log), và nó loại bỏ vấn đề burst ở
-biên trong một sai số xấp xỉ bounded — giả định rằng request rải đều
-trong window trước, đủ gần với thực tế và có thể chứng minh worst case chỉ
-bị cap ở `2x` trong đúng kiểu mẫu bệnh hoạn dồn hết vào các biên, và ngay
-cả khi đó cũng bị hạ trọng số chứ không đếm đầy đủ.
+Đây là cách rate limiter của Cloudflare và Kong implement. Nó tốn bộ nhớ O(1) cho mỗi key (hai số nguyên, không phải một log), và loại bỏ vấn đề burst ở biên với một sai số xấp xỉ có giới hạn. Nó giả định request rải đều trong window trước, và giả định đó đủ gần với thực tế. Có thể chứng minh trường hợp xấu nhất chỉ bị chặn ở `2x`, trong kiểu mẫu bệnh hoạn dồn hết request vào các biên. Ngay cả khi đó, phần dồn vào cũng chỉ bị tính trọng số thấp chứ không đếm đầy đủ.
 
 Gotcha: phiên bản hai counter cần cả hai counter được đọc và lăn qua
 (roll over) atomic với nhau, nếu không một request rơi đúng vào biên
 window có thể đọc phải một trạng thái lăn nửa chừng (count trước đã reset
 về 0, count hiện tại chưa thực sự là "hiện tại") và đếm thiếu. Hãy lăn
-window như một thao tác duy nhất — swap `curr` vào `prev` và zero hóa
-`curr` — dưới cùng một lock/CAS với thao tác tăng count, không phải hai
+window như một thao tác duy nhất — swap `curr` vào `prev` và xóa
+`curr` về 0 — dưới cùng một lock/CAS với thao tác tăng count, không phải hai
 bước riêng biệt.
 
 ### Chọn so với token bucket
@@ -75,13 +70,13 @@ throttle về tốc độ ổn định, mãi mãi, với state O(1) không bao g
 "window trước". Sliding window counter thực thi "không quá N trong bất kỳ
 window đang trôi nào", một cách đọc chặt chẽ và sát nghĩa đen hơn của "N
 req/giây" — hữu ích khi một SLA downstream được phát biểu theo kiểu đó —
-nhưng cần sổ sách của window trước và chỉ xấp xỉ count thật. Chọn dựa trên
+nhưng cần bookkeeping của window trước và chỉ xấp xỉ count thật. Chọn dựa trên
 việc giới hạn đó thực sự đang hứa hẹn điều gì với một client hoặc một
 downstream.
 
 ## Practice
 1. Trong [`labs/11-rate-limit`](../../labs/11-rate-limit), implement fixed window counter trước và viết
-   tường minh test burst-ở-biên: gửi `limit` request tại `window_end - 1ms`
+   rõ ràng test burst-ở-biên: gửi `limit` request tại `window_end - 1ms`
    và thêm `limit` nữa tại `window_end + 1ms`, và quan sát cả hai đều
    thành công dù đạt `2x` tốc độ dự định trong ~2ms.
 2. Implement sliding window log và chạy lại cùng test đó; xác nhận nó

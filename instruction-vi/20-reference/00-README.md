@@ -5,8 +5,8 @@ tham chiếu chéo từ các file topic khác thay vì đọc từ đầu tới 
 
 ## Trạng thái: chỉ có index — chưa được viết, và nên được chính bạn viết
 
-Chưa có gì ở đây được viết và chưa có gì liên kết tới nó. Đó ít là một lỗ
-hổng hơn vẻ ngoài của nó: một glossary và cheatsheet là công cụ tra cứu,
+Chưa có gì ở đây được viết và chưa có gì liên kết tới nó. Đó không thực sự là
+một lỗ hổng như vẻ ngoài của nó: một glossary và cheatsheet là công cụ tra cứu,
 và phiên bản hữu ích là phiên bản được viết bằng ngôn từ của chính bạn khi
 bạn va vào từng thuật ngữ.
 

@@ -35,7 +35,7 @@ trong [`labs/`](../../labs) hoặc [`proxy/`](../../proxy).
 - [`03-study-loop.md`](03-study-loop.md) — vòng lặp mỗi lab (đọc, build, chứng minh, được review, so với production), một timeline thực tế, contribute open source nằm ở đâu
 
 Bắt đầu bằng phần tự kiểm tra của [`02-prerequisites.md`](02-prerequisites.md) nếu bạn không chắc
-mình đã sẵn sàng; đằng nào cũng đọc [`03-study-loop.md`](03-study-loop.md) một lần trước lab
+mình đã sẵn sàng; dù thế nào cũng nên đọc [`03-study-loop.md`](03-study-loop.md) một lần trước lab
 đầu tiên.
 
 ## Cách dùng handbook này

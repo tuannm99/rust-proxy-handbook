@@ -101,7 +101,7 @@ với exit code **137** ([`04-process-lifecycle.md`](04-process-lifecycle.md)). 
 `dmesg -T | grep -i 'out of memory'` và bộ đếm `oom_kill` trong `memory.events`.
 
 Bài học riêng cho proxy: mức dùng bộ nhớ là *buffer của từng connection nhân với số connection*. Buffer đọc 64 KiB
-+ buffer ghi 64 KiB cho mỗi connection, ở 100.000 connection, là 12,5 GB trước khi có request body nào được
++ buffer ghi 64 KiB cho mỗi connection, ở 100.000 connection, là khoảng 13 GB trước khi có request body nào được
 buffer. Hãy đặt trần có chủ đích cho kích thước buffer, kích thước request body và số connection đồng thời
 ([`07-security/11-load-shedding.md`](../07-security/11-load-shedding.md),
 [`07-security/10-slowloris.md`](../07-security/10-slowloris.md)). Hãy lập ngân sách theo công thức

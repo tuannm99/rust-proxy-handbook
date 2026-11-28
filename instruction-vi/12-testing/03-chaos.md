@@ -42,7 +42,7 @@ chỉ "chạy chaos và xem chuyện gì xảy ra."
    balancer/health check của bạn nhận ra và chuyển traffic (hoặc ít nhất
    p99 phản ánh điều đó nếu bạn chưa xây adaptive routing).
 2. Dùng toxiproxy để cắt hoàn toàn connection của một upstream giữa lúc
-   load test và assert tỉ lệ lỗi client-quan-sát-được vẫn gần 0% (retry +
+   load test và assert tỉ lệ lỗi phía client thấy vẫn gần 0% (retry +
    circuit breaker hấp thụ nó) thay vì tăng vọt lên ~50%.
 3. Dùng `tc netem` để thêm 5% mất gói trên `lo` và chạy lại cùng load
    test; so sánh tỉ lệ lỗi/latency với lần chỉ dùng toxiproxy.

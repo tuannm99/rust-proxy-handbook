@@ -73,7 +73,7 @@ token và chỉ tính dòng/cột một cách lazy khi thực sự có lỗi đ�
 Không phải format nào cũng có một ranh giới lexer/parser rõ ràng. Dòng
 request của HTTP/1.1 đơn giản đến mức [`05-http-stack/01-parser.md`](../05-http-stack/01-parser.md) scan
 byte trực tiếp mà không cần kiểu token nào — đưa một lexer vào đó chỉ thêm
-nghi thức mà không mang lại giá trị. Việc tách ra chỉ đáng giá khi grammar
+thủ tục thừa mà không mang lại giá trị. Việc tách ra chỉ đáng giá khi grammar
 có nesting và precedence thực sự (một config language, một expression
 language), nơi một token stream thực sự đơn giản hóa parser. Chỉ dùng một
 lexer riêng khi parser nếu không sẽ bị rối với whitespace và phân loại ký
@@ -95,7 +95,7 @@ tự, không phải trước đó.
 5. So sánh scanner viết tay của bạn với việc scan HTTP inline của
    [`05-http-stack/01-parser.md`](../05-http-stack/01-parser.md) và diễn giải vì sao HTTP *không* dùng một
    kiểu token riêng — khi nào việc tách ra có ích và khi nào nó chỉ là
-   nghi thức.
+   thủ tục thừa.
 
 ---
 

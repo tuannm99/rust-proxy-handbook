@@ -3,9 +3,9 @@
 [`13-algorithms/dfa.md`](dfa.md) nói về lý thuyết automaton accept/reject. File này
 nói về finite state machine như một thứ bạn cố tình dùng đến khi *viết*
 Rust — protocol parser và vòng đời connection là state machine dù bạn có mô
-hình hóa chúng như vậy hay không, và việc mô hình hóa chúng một cách tường
-minh chính là thứ ngăn các bug trạng-thái-không-hợp-lệ xuất hiện khi bạn
-không làm vậy.
+hình hóa chúng như vậy hay không, và việc mô
+hình hóa chúng một cách rõ ràng chính là thứ ngăn các bug do trạng thái không
+hợp lệ xuất hiện khi bạn không làm vậy.
 
 ## What to learn
 
@@ -76,7 +76,7 @@ request đã được đọc đầy đủ).
 
 ## Practice
 1. Mô hình hóa các state parse-request của [`labs/01-http-parser`](../../labs/01-http-parser) thành
-   một enum tường minh *trước khi* viết logic parsing; dùng tính đầy đủ
+   một enum rõ ràng *trước khi* viết logic parsing; dùng tính đầy đủ
    của `match` để xác nhận mọi state đều có transition được định nghĩa
    cho mọi lớp byte nó có thể thấy.
 2. Viết lại vòng đời connection keep-alive từ

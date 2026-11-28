@@ -18,8 +18,9 @@ bằng", không phải "sẵn sàng trước, chạy trước" — không task n
 bảo chạy trong một khoảng thời gian cụ thể, chỉ đảm bảo thời gian CPU được
 phân phối tỷ lệ theo trọng số theo thời gian.
 
-Về các thuật toán scheduling cổ điển (FCFS, SJF, round-robin, MLFQ) và các chỉ số dùng để đánh giá chúng, mà CFS là
-một họ hàng xa nhưng tinh vi hơn, xem [`22-theory/04-cpu-scheduling.md`](../22-theory/04-cpu-scheduling.md).
+CFS là họ hàng xa nhưng tinh vi hơn của các thuật toán scheduling cổ điển
+(FCFS, SJF, round-robin, MLFQ). Về những thuật toán đó và các chỉ số dùng để
+đánh giá chúng, xem [`22-theory/04-cpu-scheduling.md`](../22-theory/04-cpu-scheduling.md).
 
 ### Từ Linux 6.6: EEVDF đã thay CFS
 Kernel 6.6 (cuối 2023) thay quy tắc chọn-`vruntime`-thấp-nhất của CFS bằng
@@ -37,7 +38,7 @@ lời khuyên tuning scheduler nào từ thời CFS.
 ### `nice`/priority điều khiển trọng số, không phải một đảm bảo cứng
 Giá trị `nice` ánh xạ tới trọng số quyết định `vruntime` của một task tăng
 nhanh thế nào (một task priority cao hơn có `vruntime` tăng chậm hơn trên
-mỗi đơn vị thời gian CPU thực, nên nó "được nợ" CPU lâu hơn). Điều này
+mỗi đơn vị thời gian CPU thực, nên nó được chọn chạy thường xuyên hơn). Điều này
 thay đổi *bao nhiêu* CPU một task nhận được so với các task khác, không
 phải một đảm bảo về latency — một process [`proxy`](../../proxy) chạy priority cao trên
 một máy rảnh rỗi hành xử giống hệt như chạy priority bình thường; sự khác
@@ -56,7 +57,7 @@ nên tải không đều.
 ### Gotcha: scheduler của tokio là một tầng thứ hai, nằm trên tầng này
 Work-stealing scheduler của tokio quyết định *task* nào (một async green
 thread) chạy trên *tokio worker thread* nào mà nó quản lý — đó hoàn toàn
-là sổ sách kế toán ở tầng userspace. OS scheduler, tách biệt, quyết định
+chỉ là bookkeeping ở tầng userspace. OS scheduler, tách biệt, quyết định
 OS thread thực sự nào của process bạn được cấp một CPU core, và khi nào.
 Một task mà tokio coi là "sẵn sàng để poll" có thể ngồi không chạy một
 lúc, không phải vì tokio làm gì sai, mà vì OS thread đáng lẽ sẽ poll nó

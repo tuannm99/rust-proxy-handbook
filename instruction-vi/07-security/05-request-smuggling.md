@@ -78,7 +78,7 @@ tiếp theo trên connection pooled đó bị dán `G` vào đầu, trở thành
 ### Downgrade smuggling (H2.CL / H2.TE)
 Biến thể hiện đại, và là loại liên quan nhất tới một proxy terminate
 HTTP/2 rồi nói HTTP/1.1 lên upstream ([`01-network/17-http2.md`](../01-network/17-http2.md)). Frame
-HTTP/2 mang độ dài tường minh của riêng chúng, nên không có sự mơ hồ nào
+HTTP/2 mang độ dài rõ ràng của riêng chúng, nên không có sự mơ hồ nào
 *bên trong* HTTP/2 — nhưng `content-length` vẫn tồn tại như một header
 bình thường, và kẻ tấn công có thể gửi một request HTTP/2 với
 `content-length` khai báo bất đồng với độ dài frame thực tế.

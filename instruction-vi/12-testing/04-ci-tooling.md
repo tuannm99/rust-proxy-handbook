@@ -1,12 +1,12 @@
 # CI & Static Tooling
 
-Sự kiểm chứng chạy trước khi proxy xử lý một request thật nào — linting,
-formatting, và phát hiện undefined behavior cho chính workspace.
+Các kiểm tra chạy trước khi proxy xử lý bất kỳ request thật nào: linting,
+formatting, và phát hiện undefined behavior trong chính workspace.
 
 ## What to learn
 ### clippy + rustfmt như một gate bắt buộc
 `cargo clippy --workspace --all-targets -- -D warnings` và `cargo fmt
---check` rẻ (vài giây) và bắt được một lớp lớn bug và sự trôi dạt về style
+--check` rẻ (vài giây) và bắt được cả một lớp lớn bug lẫn việc style bị lệch dần
 trước khi bất cứ thứ gì đắt hơn chạy. `-D warnings` quan trọng một cách cụ
 thể — không có nó, các lint của clippy chỉ mang tính khuyến nghị và bị bỏ
 qua dưới áp lực deadline; có nó, một lint thất bại làm fail build giống
@@ -42,7 +42,7 @@ jobs:
 ```
 Gotcha: đừng chạy `cargo miri test` trên *toàn bộ* workspace theo mặc định
 — các crate mở socket thật (`tcp-server`, `reverse-proxy`, ...) sẽ fail
-hoặc hang dưới miri vì những lý do chẳng liên quan gì tới sự unsafe trong
+hoặc hang dưới miri vì những lý do chẳng liên quan gì tới `unsafe` trong
 code của bạn. Giới hạn nó vào các crate mà logic unsafe thực sự đang được
 kiểm chứng.
 

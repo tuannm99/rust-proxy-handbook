@@ -21,7 +21,7 @@ expand-migrate-contract, định dạng message tương thích ngược), không
 thứ proxy có thể cung cấp.
 
 ### Cài đặt weighted traffic splitting ở lớp proxy
-Cái này xây trực tiếp trên [`06-proxy/02-load-balancer.md`](../06-proxy/02-load-balancer.md): thay vì một
+Cách này xây trực tiếp trên [`06-proxy/02-load-balancer.md`](../06-proxy/02-load-balancer.md): thay vì một
 upstream pool, router giữ hai pool (stable, canary) với một weight, và
 chọn theo từng request bằng weighted random selection hoặc một hash tất
 định (để cùng một client luôn rơi vào cùng một phiên bản — hữu ích cho
@@ -42,9 +42,7 @@ Gotcha: sticky-by-hash chỉ hoạt động nếu mọi instance proxy tính cù
 hash. Một seed ngẫu nhiên theo-từng-process (cảnh báo `DefaultHasher` của
 [`13-algorithms/hashmap.md`](../13-algorithms/hashmap.md)) nghĩa là instance A gửi một người dùng tới
 canary và instance B gửi cùng người dùng đó tới stable — tạo ra chính
-xác hiện tượng nảy-phiên-bản mà sự dính (stickiness) lẽ ra phải ngăn. Dùng một hash fixed-seed, và không bao gồm gì ngoài phép so sánh
-ngưỡng trong các weight của pool, để một thay đổi weight di chuyển số
-lượng người dùng tối thiểu.
+xác hiện tượng nảy-phiên-bản mà sự dính (stickiness) lẽ ra phải ngăn. Dùng một hash fixed-seed, và chỉ dùng weight của pool để đặt ngưỡng mà hash được so sánh với (không bao giờ đưa weight vào input của hash), để một thay đổi weight chỉ di chuyển số lượng người dùng tối thiểu.
 
 Gotcha: một client nảy giữa các phiên bản tệ hơn vẻ ngoài của nó khi các
 phiên bản khác nhau về hành vi — một trình duyệt load `index.html` từ
@@ -131,7 +129,7 @@ Xây theo thứ tự.
    đã cấu hình.
 3. Thêm sticky-by-hash selection với một hash fixed-seed. **Done when**
    cùng một client ID rơi vào cùng một pool qua một lần restart process
-   *và* qua ba instance proxy chạy đồng thời — test tường minh trường hợp
+   *và* qua ba instance proxy chạy đồng thời — test rõ ràng trường hợp
    nhiều instance, vì đó là chỗ bug seed ẩn náu.
 4. Thêm RED metrics theo từng pool với pool như một label. **Done when** tỷ
    lệ lỗi và latency của stable và canary có thể so sánh trực tiếp trên

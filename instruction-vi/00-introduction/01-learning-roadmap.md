@@ -5,8 +5,8 @@ những gì bạn nên *làm được*, không chỉ đọc thuộc, trước kh
 theo. Cách làm từng phase — và thực tế mất bao lâu — nằm trong
 [`03-study-loop.md`](03-study-loop.md).
 
-0. **Điều kiện tiên quyết** ([`02-prerequisites.md`](02-prerequisites.md)) — pass phần tự kiểm tra
-   của nó: viết và giải thích được Rust cơ bản (struct, enum, `Result`,
+0. **Điều kiện tiên quyết** ([`02-prerequisites.md`](02-prerequisites.md)) — vượt qua phần tự kiểm tra
+   của file đó: viết và giải thích được Rust cơ bản (struct, enum, `Result`,
    trait, closure, lỗi borrow), và mô tả được chuyện gì xảy ra giữa `curl`
    và một response ở tầng DNS/TCP/HTTP. Chỉ bỏ qua phase này nếu phần tự
    kiểm tra đã toàn "có".
@@ -90,12 +90,12 @@ Ngoại lệ duy nhất là [`19-reading-source/`](../19-reading-source), đáng
 đọc source của `pingora` sau khi đã tự xây proxy của mình sẽ có ý nghĩa hơn
 nhiều so với đọc nó khi chưa biết gì.
 
-### Nếu bạn vẫn muốn đọc lớp deep-dive theo thứ tự thẳng
+### Nếu bạn vẫn muốn đọc lớp deep-dive từ đầu đến cuối
 
 Thứ tự "kéo vào khi cần" ở trên là mặc định, nhưng nếu bạn muốn đọc hết
 [`13-algorithms/`](../13-algorithms) và [`14-memory/`](../14-memory) một lượt (phần lớn khá ngắn, và đã xem qua
-một lần sẽ giúp các phần "khi cần" sau này dễ tiếp thu hơn), đây là một thứ
-tự nội bộ hợp lý — mỗi dòng chỉ phụ thuộc vào các dòng phía trên nó:
+một lần sẽ giúp các phần "khi cần" sau này dễ tiếp thu hơn), đây là một thứ tự đọc hợp lý.
+Mỗi dòng chỉ phụ thuộc vào các dòng phía trên nó:
 
 | # | File | Phụ thuộc vào |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ bạn tới đó; không lặp lại ở đây để tránh hai bản lệch nha
 Các subtopic *cụ thể* của từng phase nằm trong chính thư mục của phase đó
 ([`01-network/14-dns.md`](../01-network/14-dns.md), [`01-network/15-http.md`](../01-network/15-http.md), ... — xem [`CLAUDE.md`](../../CLAUDE.md) để
 có danh sách file đầy đủ) thay vì lặp lại ở đây. File này là bản đồ
-one-page; các file topic mới là curriculum thật sự.
+một trang; các file topic mới là giáo trình thật sự.
 
 ## Practice
 

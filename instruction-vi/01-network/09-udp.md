@@ -110,7 +110,7 @@ balancer phải gắn một 4-tuple (hoặc một QUIC connection ID) vào một
    [`12-testing/03-chaos.md`](../12-testing/03-chaos.md)) và gửi 100 datagram có
    đánh số. Đếm xem bao nhiêu cái tới nơi. Thêm `delay 20ms 10ms` để xem có cái nào
    tới sai thứ tự không. Giải thích vì sao bên gửi không biết gì về việc đó.
-6. So sánh hình dạng của [`labs/00-tcp-server`](../../labs/00-tcp-server) (một vòng
+6. So sánh cấu trúc của [`labs/00-tcp-server`](../../labs/00-tcp-server) (một vòng
    lặp `accept`, spawn một task cho mỗi connection) với thứ một UDP service cần
    (một socket, một vòng lặp `recv_from`, và state của từng peer lưu trong một map
    với key là source address). Ghi vào notes những gì phải đổi. Đây chính là bước

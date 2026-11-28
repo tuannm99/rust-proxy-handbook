@@ -18,8 +18,10 @@ let n = socket.read(&mut buf).await?;
 ```
 
 ### Một syscall thực sự tốn bao nhiêu
-Mỗi syscall tốn một **context switch**. Đó là thời gian CPU thật, đo được, để đổi mode (và thường cả đổi thread đang chạy).
-Chi phí này độc lập với việc syscall đó làm được bao nhiêu việc hữu ích.
+Mỗi syscall tốn một **mode switch**. Đó là thời gian CPU thật, đo được, để chuyển từ user mode vào kernel mode rồi quay
+lại. Chi phí này độc lập với việc syscall đó làm được bao nhiêu việc hữu ích. (Đây chưa phải một *context switch* đầy đủ,
+vì vẫn là cùng một thread chạy tiếp. Nhưng một syscall phải chờ, ví dụ `read` blocking, sẽ khiến scheduler chuyển sang
+thread khác, và đó mới là context switch, xem [`02-hardware-basics.md`](02-hardware-basics.md).)
 
 CPU phải lưu state chương trình của bạn, chuyển sang mode đặc quyền với một bộ quyền truy cập bộ nhớ khác, kiểm tra yêu cầu,
 làm việc, rồi chuyển lại. Không bước nào "miễn phí" như một lời gọi hàm thường, dù trong Rust một wrapper syscall *trông*
@@ -27,7 +29,7 @@ giống hệt các lời gọi hàm khác.
 
 Đó là lý do [`01-network/11-socket.md`](../01-network/11-socket.md), [`02-linux/18-zerocopy.md`](18-zerocopy.md) và phần về
 vectored I/O trong file đó quan tâm đến *số lượng* syscall, không chỉ số byte được chuyển. `writev` với ba buffer tốn một
-context switch. Ba lời gọi `write` riêng tốn ba.
+mode switch. Ba lời gọi `write` riêng tốn ba.
 
 Ở request rate cao, overhead của syscall là một phần CPU thật và đo được. Flamegraph trong
 [`08-observability/04-profiling.md`](../08-observability/04-profiling.md) sẽ cho bạn thấy điều đó, khi profile của proxy bị

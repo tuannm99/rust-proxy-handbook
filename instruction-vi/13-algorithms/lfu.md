@@ -32,7 +32,7 @@ insert nó vào bucket cho số đếm mới (tạo bucket đó nếu chưa tồ
 sau bucket cũ trong danh sách). Eviction gỡ một key khỏi bucket frequency
 ở *đầu* (số đếm thấp nhất hiện có) — không bao giờ quét. Cả hai thao tác
 đều O(1) khấu hao, cùng lớp độ phức tạp với LRU, với cái giá là một cấu
-trúc phức tạp hơn và nhiều sổ sách hơn cho mỗi lần truy cập.
+trúc phức tạp hơn và nhiều bookkeeping hơn cho mỗi lần truy cập.
 
 ### Vấn đề mà LRU không có: stale winner
 Số đếm của LFU chỉ có thể tăng (ở dạng thuần như trên), nên một item cực
@@ -79,5 +79,5 @@ từ TinyLFU, không phải LFU thuần, chính vì lý do stale ở trên.
    hồi.
 4. So sánh độ phức tạp implementation và tính đúng đắn của eviction với
    LRU dựa trên arena từ [`13-algorithms/lru.md`](lru.md) trên cùng một bộ benchmark,
-   và viết ra, một cách cụ thể, hình dạng workload nào (tập hot ổn định so
+   và viết ra, một cách cụ thể, dạng workload nào (tập hot ổn định so
    với độ phổ biến thay đổi so với scan one-shot) thiên về chính sách nào.

@@ -52,7 +52,7 @@ thực tế của lần ghi mới. Reset (clear, zero, hoặc ít nhất truncat
 dài thực của nội dung mới) trong `Drop` impl hoặc tại thời điểm checkout —
 chọn một chỗ, và làm cho việc bỏ qua nó là không thể.
 
-### Gotcha: một pool không giới hạn là một memory leak có hình dạng pool
+### Gotcha: một pool không giới hạn là một memory leak đội lốt pool
 Một pool chỉ tăng trưởng (checkout nhiều hơn trả lại, hoặc tăng để phục vụ
 một đợt tăng traffic rồi không bao giờ co lại) đạt tới cùng mức đỉnh không
 kiểm soát mà [`06-fragmentation.md`](06-fragmentation.md) mô tả cho chính allocator — chỉ khác là

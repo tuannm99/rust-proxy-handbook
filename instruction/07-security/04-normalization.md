@@ -30,7 +30,7 @@ ambiguity you just resolved.
 
 ### Decode depth
 You URL-decode once; the attacker sends `%252e%252e%252f`, which decodes
-once to `%2e%2e%2f` (no match) and twice to [`../`](../..). If the upstream
+once to `%2e%2e%2f` (no match) and twice to `../`. If the upstream
 framework decodes twice, it sees traversal and you didn't.
 
 Decoding repeatedly until stable has the opposite failure: you now flag
@@ -49,7 +49,7 @@ Lowercasing handles `<ScRiPt>`. It does not handle:
 - **Full-width and homoglyph characters** that a framework may normalize
   into ASCII equivalents after you've inspected them.
 - **Overlong UTF-8 encodings**, where a character is encoded in more bytes
-  than necessary — historically a reliable way to smuggle `/` or [`.`](..) past
+  than necessary — historically a reliable way to smuggle `/` or `.` past
   byte-comparison checks.
 - **Unicode case folding** differences: the Turkish dotless ı, the German
   ß, and characters whose uppercase form is multiple characters.

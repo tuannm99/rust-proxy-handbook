@@ -12,7 +12,7 @@ muốn `multi_thread` ở production (nó rải connection qua các core), nhưn
 single-threaded, có thể đoán trước đáng giá hơn throughput.
 
 ```rust
-#[tokio::main(worker_threads = 4)] // ghi đè tường minh; mặc định là num_cpus
+#[tokio::main(worker_threads = 4)] // ghi đè rõ ràng; mặc định là num_cpus
 async fn main() { /* ... */ }
 
 #[tokio::test] // mặc định current_thread — khởi động nhanh, dễ suy luận hơn
@@ -34,9 +34,7 @@ local.run_until(async {
     tokio::task::spawn_local(async { /* future !Send, ổn ở đây */ }).await.unwrap();
 }).await;
 ```
-Gotcha: điều này chỉ hoạt động vì mọi thứ ở lại trên một thread. Với tới
-`LocalSet` chỉ để im lặng một lỗi `Send`, mà không hiểu vì sao future đó
-ban đầu không `Send`, thường có nghĩa là có một `Rc`/`RefCell` ẩn lẽ ra
+Gotcha: điều này chỉ hoạt động vì mọi thứ ở lại trên một thread. Nếu bạn dùng `LocalSet` chỉ để cho lỗi `Send` im đi, mà không hiểu vì sao future đó ban đầu không `Send`, thì thường là có một `Rc`/`RefCell` ẩn lẽ ra
 nên là `Arc`/`Mutex`.
 
 ### Định cỡ blocking pool
@@ -50,7 +48,7 @@ vọng bận CPU; nhầm lẫn hai cái — vặn `worker_threads` vượt xa s�
 tốt hơn.
 
 ### Quan sát một runtime đang chạy: tokio-console và metrics
-`tokio-console` (một TUI connection qua crate `console-subscriber`) cho thấy
+`tokio-console` (một TUI kết nối qua crate `console-subscriber`) cho thấy
 số task đang sống và thời lượng poll theo thời gian thực, và làm cho bug
 gọi-blocking-trong-code-async (failure mode trung tâm của [`01-tokio.md`](01-tokio.md))
 hiện rõ trực tiếp thay vì phải suy đoán từ triệu chứng.

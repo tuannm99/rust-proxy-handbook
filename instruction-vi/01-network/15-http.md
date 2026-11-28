@@ -1,6 +1,6 @@
 # HTTP
 
-File này nói về ngữ nghĩa HTTP theo RFC 9110: hình dạng của một message, method,
+File này nói về ngữ nghĩa HTTP theo RFC 9110: cấu trúc của một message, method,
 status code, header, các loại state mà HTTP mang theo (cookie, validator), và những quy
 tắc mà proxy phải tuân thủ.
 
@@ -71,7 +71,7 @@ như gọi một lần. `POST`/`PATCH` thường thì không.
 
 Đây là yếu tố quyết định logic retry của proxy
 ([`06-proxy/05-retry.md`](../06-proxy/05-retry.md)) có được tự động áp dụng an toàn hay
-không, hay phải yêu cầu opt-in tường minh/idempotency key.
+không, hay phải yêu cầu opt-in rõ ràng/idempotency key.
 
 `CONNECT` yêu cầu proxy mở một TCP tunnel thô tới `host:port`, rồi relay byte mà không
 đọc nội dung. Đó là cách HTTPS đi qua forward proxy: proxy chỉ thấy đích đến, không thấy
@@ -87,7 +87,7 @@ là redirect, `4xx` là lỗi do client, `5xx` là lỗi do server. Các mã c�
 - `200` OK. `201` Created. `204` No Content (không bao giờ có body). `206` Partial
   Content (trả lời một request có `Range`).
 - **Redirect**: `301`/`302` không rõ ràng về việc `POST` có bị đổi thành `GET` hay không.
-  Hai mã chính xác là `307` (tạm thời) và `308` (vĩnh viễn), cả hai **giữ nguyên method
+  Hai mã không mơ hồ là `307` (tạm thời) và `308` (vĩnh viễn), cả hai **giữ nguyên method
   và body**. `304 Not Modified` không phải redirect. Nó nghĩa là "bản cache của bạn vẫn
   dùng được".
 - `400`: request sai định dạng. `401`: chưa xác thực (cần gửi credential). `403`: đã xác

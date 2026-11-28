@@ -18,8 +18,9 @@ là ổn, đúng chính xác cho membership và health.
 
 ### Nó được dùng để làm gì
 Use case kinh điển là cluster membership và failure detection — node nào
-tồn tại và node nào còn sống. Đây là thứ Consul, Cassandra, và Serf dùng
-(tất cả xây trên SWIM hoặc một biến thể). Với một fleet proxy, lợi ích là
+tồn tại và node nào còn sống. Đây là thứ Consul, Serf, và Cassandra dùng
+(Consul và Serf xây trên SWIM; Cassandra có một gossip protocol riêng với
+phi-accrual failure detector). Với một fleet proxy, lợi ích là
 nhận biết health phân tán: thay vì mỗi proxy tự poll từng backend
 ([`06-proxy/03-healthcheck.md`](../06-proxy/03-healthcheck.md)), các node gossip các quan sát health, nên
 fleet converge về "backend X đã down" với tổng traffic probe ít hơn nhiều.
@@ -48,7 +49,7 @@ thì nó sẽ flap.
 
 ### Anti-entropy so với rumor-mongering
 Hai kiểu propagation, thường kết hợp: *rumor-mongering* lan một fact mới
-mạnh mẽ trong một thời gian rồi dừng (nhanh, nhưng một node bỏ lỡ nó vẫn
+ráo riết trong một thời gian rồi dừng (nhanh, nhưng một node bỏ lỡ nó vẫn
 stale), và *anti-entropy* định kỳ reconcile toàn bộ state giữa các peer
 (chậm, nhưng đảm bảo eventual convergence và sửa các rumor bị bỏ lỡ). Hệ
 thống production chạy cả hai — rumor để nhanh, anti-entropy như lưới an
@@ -58,8 +59,8 @@ toàn.
 Gossip đổi latency và consistency để lấy scalability và resilience: không
 có single point of failure, load trải đều, nhưng convergence tốn vài round
 và các node tạm thời inconsistent. Tune fanout (số peer mỗi round) và
-period theo kích thước fleet — quá aggressive lãng phí bandwidth, quá lười
-làm chậm convergence và failure detection.
+period theo kích thước fleet — quá dày thì lãng phí bandwidth, quá thưa
+thì làm chậm convergence và failure detection.
 
 ### Không tự viết tay
 Giống Raft, gossip đúng đắn là tinh vi (triệt tiêu false-positive,
@@ -70,8 +71,7 @@ polling tập trung — mà với một fleet proxy nhỏ, thường là không.
 
 ## Practice
 1. Mô phỏng lan truyền rumor: N node, mỗi round mỗi node "đã nhiễm" nói
-   cho `k` peer ngẫu nhiên; đo số round để phủ toàn bộ và xác nhận hình
-   dạng `O(log N)` khi bạn scale N.
+   cho `k` peer ngẫu nhiên; đo số round để phủ toàn bộ và xác nhận đường cong `O(log N)` khi bạn scale N.
 2. Thêm một đường link chập chờn giữa hai node và chỉ ra detection trực
    tiếp thuần túy tạo ra một verdict "chết" sai; rồi thêm probing gián
    tiếp kiểu SWIM và chỉ ra nó triệt tiêu false positive đó.
