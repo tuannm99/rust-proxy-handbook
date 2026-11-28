@@ -42,9 +42,7 @@ Gotcha: sticky-by-hash chỉ hoạt động nếu mọi instance proxy tính cù
 hash. Một seed ngẫu nhiên theo-từng-process (cảnh báo `DefaultHasher` của
 [`13-algorithms/hashmap.md`](../13-algorithms/hashmap.md)) nghĩa là instance A gửi một người dùng tới
 canary và instance B gửi cùng người dùng đó tới stable — tạo ra chính
-xác hiện tượng nảy-phiên-bản mà sự dính (stickiness) lẽ ra phải ngăn. Dùng một hash fixed-seed, và không bao gồm gì ngoài phép so sánh
-ngưỡng trong các weight của pool, để một thay đổi weight di chuyển số
-lượng người dùng tối thiểu.
+xác hiện tượng nảy-phiên-bản mà sự dính (stickiness) lẽ ra phải ngăn. Dùng một hash fixed-seed, và chỉ dùng weight của pool để đặt ngưỡng mà hash được so sánh với (không bao giờ đưa weight vào input của hash), để một thay đổi weight chỉ di chuyển số lượng người dùng tối thiểu.
 
 Gotcha: một client nảy giữa các phiên bản tệ hơn vẻ ngoài của nó khi các
 phiên bản khác nhau về hành vi — một trình duyệt load `index.html` từ

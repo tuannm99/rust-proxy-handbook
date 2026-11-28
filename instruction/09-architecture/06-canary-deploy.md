@@ -28,10 +28,7 @@ Gotcha: sticky-by-hash only works if every proxy instance computes the
 same hash. A per-process random seed ([`13-algorithms/hashmap.md`](../13-algorithms/hashmap.md)'s
 `DefaultHasher` warning) means instance A sends a user to canary and
 instance B sends the same user to stable — producing exactly the
-version-flapping that stickiness was supposed to prevent. Use a
-fixed-seed hash, and include the pool weights in nothing but the
-threshold comparison, so a weight change moves the minimum number of
-users.
+version-flapping that stickiness was supposed to prevent. Use a fixed-seed hash, and use the pool weights only to set the threshold the hash is compared against (never as hash input), so a weight change moves the minimum number of users.
 
 Gotcha: a client bouncing between versions is worse than it sounds when
 the versions differ in behavior — a browser that loads `index.html` from

@@ -68,7 +68,7 @@ rebuild proxy của bạn, hai lựa chọn thực tế:
   `abi_stable`): tốc độ gần-native, nhưng một crash hoặc ABI drift trong
   plugin có thể làm sập cả process — `dyn Trait`/generic của Rust không có
   ABI ổn định qua các phiên bản compiler, nên bạn bị giới hạn ở một
-  interface hình-dạng-C.
+  interface kiểu C.
 Các WASM filter của Envoy là thiết kế tham chiếu nếu bạn muốn xem điều
 này được làm cho một proxy thật.
 

@@ -45,8 +45,7 @@ nó rơi vào accept queue của *listener đó*. Khi process cũ đóng socket
 listening của nó, các connection đang nằm trong accept queue của nó — các
 handshake đã hoàn thành mà client tin là đã thiết lập — bị reset, không
 được phân phối lại. Vậy nên process đang drain phải tiếp tục gọi
-`accept()` và phục vụ những gì đã queue sẵn trong một lúc sau khi nó
-ngừng là mục tiêu ưu tiên, thay vì đóng listener ngay khi nó quyết định
+`accept()` và phục vụ những gì đã queue sẵn thêm một lúc sau khi bắt đầu drain, thay vì đóng listener ngay khi nó quyết định
 drain. Đây là cùng bài học "ngừng-accept-không-miễn-phí" như pre-stop
 delay trong [`09-architecture/04-graceful-shutdown.md`](04-graceful-shutdown.md), ở một tầng thấp
 hơn.

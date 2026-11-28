@@ -30,8 +30,7 @@ hashing the 4-tuple, and it lands in *that* listener's accept queue. When
 the old process closes its listening socket, connections sitting in its
 accept queue — already completed handshakes the client believes are
 established — are reset, not redistributed. So the draining process must
-keep calling `accept()` and serving what's already queued for a moment
-after it stops being the preferred target, rather than closing the
+keep calling `accept()` and serving what's already queued for a short while after it starts draining, rather than closing the
 listener the instant it decides to drain. This is the same
 "stop-accepting is not free" lesson as the pre-stop delay in
 [`09-architecture/04-graceful-shutdown.md`](04-graceful-shutdown.md), one layer down.
