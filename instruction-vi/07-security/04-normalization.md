@@ -32,7 +32,7 @@ mà bạn vừa mới giải quyết xong.
 
 ### Decode depth
 Bạn URL-decode một lần; kẻ tấn công gửi `%252e%252e%252f`, decode một lần
-ra `%2e%2e%2f` (không khớp) và decode hai lần ra [`../`](../..). Nếu upstream
+ra `%2e%2e%2f` (không khớp) và decode hai lần ra `../`. Nếu upstream
 framework decode hai lần, nó thấy traversal còn bạn thì không.
 
 Decode lặp đi lặp lại cho tới khi ổn định lại có thất bại ngược lại: giờ
@@ -53,7 +53,7 @@ Lowercase xử lý được `<ScRiPt>`. Nó không xử lý được:
   thành tương đương ASCII sau khi bạn đã kiểm tra xong.
 - **Overlong UTF-8 encoding**, nơi một ký tự được encode bằng nhiều byte
   hơn cần thiết — về mặt lịch sử là một cách đáng tin cậy để lén đưa `/`
-  hoặc [`.`](..) qua các kiểm tra so sánh byte.
+  hoặc `.` qua các kiểm tra so sánh byte.
 - **Khác biệt Unicode case folding**: chữ ı Thổ Nhĩ Kỳ không chấm, chữ ß
   Đức, và các ký tự mà dạng viết hoa là nhiều ký tự.
 

@@ -120,7 +120,7 @@ Build these in order.
    send it. **Done when** it is rejected — and, to prove the test is real,
    temporarily configure the validator to accept the token's own `alg` and
    watch the forged token succeed.
-3. Feed `kid` values containing [`../`](../..) and a `jku` pointing at a URL you
+3. Feed `kid` values containing `../` and a `jku` pointing at a URL you
    control. **Done when** neither is honored — the `kid` resolves only
    against your fixed key set and no outbound fetch is made for `jku`.
 4. Add JWKS fetching with `kid` lookup, a refetch rate limit, and

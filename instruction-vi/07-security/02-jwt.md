@@ -124,7 +124,7 @@ Làm lần lượt theo thứ tự sau.
    HS256 secret, và gửi đi. **Done when** nó bị từ chối — và, để chứng minh
    bài test là thật, tạm thời cấu hình validator để chấp nhận `alg` của
    chính token và xem token giả mạo thành công.
-3. Đưa vào các giá trị `kid` chứa [`../`](../..) và một `jku` trỏ tới một URL bạn
+3. Đưa vào các giá trị `kid` chứa `../` và một `jku` trỏ tới một URL bạn
    kiểm soát. **Done when** không cái nào được tin — `kid` chỉ resolve vào
    tập key cố định của bạn và không có outbound fetch nào cho `jku`.
 4. Thêm việc fetch JWKS với tra cứu theo `kid`, rate limiting refetch, và

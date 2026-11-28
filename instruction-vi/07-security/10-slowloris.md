@@ -32,8 +32,7 @@ attacker gửi một byte mỗi phút, đổi lấy một connection của bạn
   giữ chặt send buffer của bạn và bất kỳ response bạn đã buffer. Nó
   vô hình với mọi timeout phía *request* bạn có, vì request hoàn hảo.
 
-Chỉ phòng thủ cái đầu tiên là tình trạng phổ biến, và đó là vì sao những
-cái này vẫn còn hiệu quả.
+Phần lớn hệ thống chỉ phòng thủ biến thể đầu tiên, và đó là lý do hai biến thể còn lại vẫn hiệu quả.
 
 ### Một deadline là không đủ; bạn cần một rate floor
 Cách sửa hiển nhiên là một timeout tổng cho request. Một attacker tính

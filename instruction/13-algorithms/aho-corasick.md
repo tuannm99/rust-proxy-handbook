@@ -66,14 +66,14 @@ automaton fully, then swap the `Arc` — never mutate a live one.
 
 ### Normalization must happen before matching
 Aho-Corasick matches bytes literally. `<ScRiPt>` does not match `<script`,
-and `%2e%2e%2f` does not match [`../`](../..). The normalization pipeline from
+and `%2e%2e%2f` does not match `../`. The normalization pipeline from
 [`07-security/06-waf.md`](../07-security/06-waf.md) — URL-decode, lowercase, collapse whitespace — is what
 makes literal matching viable, and it must be applied identically to the
 patterns at build time and the input at match time.
 
 Gotcha: normalize once into a buffer, then match. Normalizing lazily per
 pattern reintroduces the O(P × n) cost you adopted this algorithm to avoid.
-Watch for double-decoding too — decoding `%252e` twice yields [`.`](..), and
+Watch for double-decoding too — decoding `%252e` twice yields `.`, and
 whether an attacker can exploit that depends on what the *upstream* does,
 which is the same class of parser-mismatch bug as
 [`07-security/05-request-smuggling.md`](../07-security/05-request-smuggling.md).

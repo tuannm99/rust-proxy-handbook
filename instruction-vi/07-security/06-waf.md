@@ -31,7 +31,7 @@ do crate `regex` của Rust (linear-time, không backtracking) là engine đúng
 
 ### Phát hiện dựa trên signature
 Match trực tiếp các pattern tấn công đã biết (ví dụ `' OR '1'='1` cho
-SQLi, `<script>` cho XSS, [`../../`](../../..) cho path traversal) — chính xác và
+SQLi, `<script>` cho XSS, `../../` cho path traversal) — chính xác và
 nhanh, nhưng chỉ bắt được các tấn công khớp với một signature đã biết; dễ
 dàng bị bypass bởi kẻ tấn công thay đổi encoding/case/whitespace, nên
 signature cần normalization (URL-decode, lowercase, gộp whitespace) được
@@ -130,7 +130,7 @@ bị tắt vĩnh viễn.
 Threat model mà mọi người mang tới WAF là "kẻ tấn công lọt qua". Outage mà
 nó thực sự gây ra là "WAF block traffic hợp lệ" — một rule quá rộng khớp với
 dữ liệu bình thường của khách hàng (một cái tên có dấu nháy đơn, một đoạn
-code trong ticket support, một blob base64 tình cờ chứa [`../`](../..)) âm thầm phá
+code trong ticket support, một blob base64 tình cờ chứa `../`) âm thầm phá
 vỡ một tính năng, và vì việc block xảy ra ở edge, application log không
 cho thấy gì cả.
 
