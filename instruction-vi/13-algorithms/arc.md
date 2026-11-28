@@ -67,12 +67,7 @@ LFU riêng lẻ — bốn danh sách phải giữ nhất quán, và một lần 
 nay implement nó là miễn phí, nhưng lịch sử đó là một phần lý do vì sao nó
 mất nhiều năm mới xuất hiện trong các cache mã nguồn mở phổ biến.)
 
-Gotcha: việc bookkeeping bốn danh sách chính xác là kiểu thứ dễ sai một cách
-tinh vi dưới điều kiện đồng thời — một key không bao giờ được nằm trong
-hơn một danh sách cùng lúc, và một lần promote từ T1 lên T2 (khi truy cập
-lần hai) phải remove-rồi-insert một cách nguyên tử so với một lần eviction
-đang diễn ra đồng thời, nếu không bạn sẽ có một entry trùng lặp hoặc bị rò
-rỉ.
+Gotcha: bookkeeping bốn danh sách chính xác là loại việc dễ sai một cách tinh vi khi có tính đồng thời. Một key không bao giờ được nằm trong hơn một danh sách cùng lúc. Một lần promote từ T1 lên T2 (khi truy cập lần hai) phải remove-rồi-insert một cách nguyên tử so với một lần eviction đang diễn ra đồng thời. Nếu không, bạn sẽ có một entry trùng lặp hoặc bị rò rỉ.
 
 ## Practice
 1. Trong [`labs/10-cache`](../../labs/10-cache), implement ARC như chính sách eviction thứ tư

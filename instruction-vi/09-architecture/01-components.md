@@ -133,13 +133,7 @@ forward. Response chảy ngược lại qua cùng stack Module theo chiều ngư
 (để một module logging thấy cả request gốc lẫn response/status cuối
 cùng).
 
-Gotcha: "theo chiều ngược" nghĩa là công việc phía-response của một module
-chạy theo thứ tự ngược với công việc phía-request của nó, thường đó là
-điều bạn muốn (module logging ngoài cùng thấy status cuối cùng) và thỉnh
-thoảng không phải (compression phải chạy *bên trong* caching, để cache lưu
-một biểu diễn mà nó có thể re-serve cho một client khác thay vì một cái đã
-nén không thể — [`05-http-stack/07-compression.md`](../05-http-stack/07-compression.md),
-[`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md)). Ghi rõ thứ tự đường đi response; đừng giả
+Gotcha: "theo chiều ngược" nghĩa là công việc phía response của một module chạy theo thứ tự ngược với công việc phía request của nó. Thường đó là điều bạn muốn (module logging ngoài cùng thấy status cuối cùng), nhưng thỉnh thoảng không phải. Ví dụ, compression phải chạy *bên trong* caching, để cache lưu bản chưa nén mà nó có thể phục vụ lại cho client khác, thay vì một bản đã nén không thể dùng lại ([`05-http-stack/07-compression.md`](../05-http-stack/07-compression.md), [`05-http-stack/08-cache.md`](../05-http-stack/08-cache.md)). Ghi rõ thứ tự đường đi response; đừng giả
 định nó tự nhiên đúng.
 
 Gotcha: một response dạng streaming nghĩa là response "đi qua" các module

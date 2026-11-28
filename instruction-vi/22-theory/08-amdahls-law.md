@@ -15,10 +15,7 @@ p = 0.95 (95% song song hóa được): speedup(N vô hạn) = 1/0.05 = 20x, kh�
 p = 0.50: speedup(N vô hạn) = 1/0.50 = 2x — một nửa công việc tuần tự cap bạn ở 2x mãi mãi
 ```
 Đây là căn cứ hình thức cho một câu hỏi proxy rất cụ thể: "chúng ta tăng
-gấp đôi `worker_threads`, sao throughput không tăng gấp đôi?" Nếu bất kỳ
-phần nào đáng kể của request path bị tuần tự hóa — một `Mutex` toàn cục
-trên routing table, một metrics aggregator single-threaded, một lock connection-pool
-chia sẻ bị contend nặng — phần đó đặt trần từ rất lâu trước khi hết core.
+gấp đôi `worker_threads`, sao throughput không tăng gấp đôi?" Nếu bất kỳ phần nào đáng kể của request path bị tuần tự hóa, phần đó đặt trần từ rất lâu trước khi hết core. Ví dụ: một `Mutex` toàn cục trên routing table, một metrics aggregator single-threaded, hay một lock connection-pool dùng chung bị tranh chấp nặng.
 
 ### Tìm phần tuần tự trong thực tế
 Amdahl's Law chỉ hữu ích khi biết `p`, và trong một hệ thống thật điều đó

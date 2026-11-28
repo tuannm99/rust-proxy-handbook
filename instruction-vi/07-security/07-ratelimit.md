@@ -118,13 +118,7 @@ như một con số tròn.
 GCRA ([`13-algorithms/token-bucket.md`](../13-algorithms/token-bucket.md)) cho ra con số đó chính xác; một
 token bucket tính nó là `(1 - tokens) / rate`.
 
-Ngoài ra, họ header `RateLimit-Limit` / `RateLimit-Remaining` /
-`RateLimit-Reset` (bản draft của IETF mà GitHub, Stripe và những bên khác
-đã triển khai dưới một dạng nào đó) cho phép các client biết điều chỉnh
-*trước khi* bị từ chối — điều này hiệu quả hơn nhiều trong việc giảm tải so
-với việc từ chối sau khi đã xảy ra, vì một client biết mình còn 3 request
-sẽ tự chậm lại còn một client không biết sẽ liên tục dội bạn cho tới khi
-nhận 429.
+Ngoài ra, họ header `RateLimit-Limit` / `RateLimit-Remaining` / `RateLimit-Reset` (một bản draft của IETF mà GitHub, Stripe và một số bên khác đã triển khai dưới dạng nào đó) cho phép client biết để tự điều chỉnh *trước khi* bị từ chối. Cách này giảm tải hiệu quả hơn nhiều so với từ chối sau khi sự việc đã xảy ra: một client biết mình còn 3 request sẽ tự chậm lại, còn một client không biết sẽ liên tục dội vào bạn cho tới khi nhận 429.
 
 Gotcha: một 429 phải rẻ. Nếu việc từ chối tốn một database lookup, một
 dòng log có cấu trúc đầy đủ context, và một trang lỗi được render, kẻ tấn

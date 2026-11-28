@@ -109,11 +109,7 @@ hiệu năng của JWT, và nó cũng có nghĩa là bạn không thể thu hồ
 Một token bị lộ, một session đã logout, một nhân viên vừa bị sa thải: tất
 cả vẫn xác thực được cho tới khi expire.
 
-Các câu trả lời thực tế, theo chi phí tăng dần: giữ `exp` ngắn (vài phút,
-kèm luồng refresh token để renew), duy trì một denylist các giá trị `jti`
-đã bị thu hồi (điều này đưa shared state trở lại, nhưng chỉ cho một tập nhỏ
-các token bị thu hồi rõ ràng), hoặc chấp nhận cửa sổ rủi ro đó một cách
-có chủ đích và ghi lại nó. Chọn "expiry ngắn" không phải là trốn tránh vấn
+Các câu trả lời thực tế, theo chi phí tăng dần: giữ `exp` ngắn (vài phút, kèm luồng refresh token để gia hạn); duy trì một denylist các giá trị `jti` đã bị thu hồi (cách này đưa shared state trở lại, nhưng chỉ cho một tập nhỏ các token bị thu hồi rõ ràng); hoặc chấp nhận cửa sổ rủi ro đó một cách có chủ đích và ghi lại. Chọn "expiry ngắn" không phải là trốn tránh vấn
 đề — đó là câu trả lời chuẩn — nhưng nó phải là một quyết định thực sự, vì
 mặc định `exp` 24 giờ nghĩa là một cửa sổ bị lộ 24 giờ.
 

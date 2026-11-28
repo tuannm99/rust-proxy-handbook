@@ -122,12 +122,7 @@ index, một endpoint render report, một regex trên input lớn
 giây — thấp hơn hẳn bất kỳ rate limit hợp lý nào — làm bão hòa upstream mà
 vẫn trông như traffic bình thường.
 
-Biện pháp phòng thủ là theo từng endpoint chứ không toàn cục: rate limit
-riêng, chặt hơn, cho các route đắt đỏ ([`07-ratelimit.md`](07-ratelimit.md) key theo route,
-không chỉ theo client), giới hạn concurrency theo route để một endpoint
-không thể tiêu hết cả upstream pool, và — cách sửa mang tính cấu trúc — coi
-"endpoint nào đắt đỏ" là thứ bạn *đo* ([`08-observability/02-metrics.md`](../08-observability/02-metrics.md)
-latency theo route và thời gian upstream) thay vì đoán.
+Biện pháp phòng thủ là theo từng endpoint chứ không toàn cục. Đặt rate limit riêng, chặt hơn, cho các route đắt đỏ ([`07-ratelimit.md`](07-ratelimit.md) key theo route, không chỉ theo client). Giới hạn concurrency theo route để một endpoint không tiêu hết cả upstream pool. Và cách sửa mang tính cấu trúc: coi "endpoint nào đắt đỏ" là thứ bạn *đo* ([`08-observability/02-metrics.md`](../08-observability/02-metrics.md) latency theo route và thời gian upstream), thay vì đoán.
 
 ### Decompression bomb
 Nếu proxy nhận `Content-Encoding: gzip` trên request body và decompress nó

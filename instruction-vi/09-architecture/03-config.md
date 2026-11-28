@@ -147,13 +147,7 @@ về logic gây ra tỷ lệ lỗi tăng cao — gắn quyết định rollback 
 tỷ lệ lỗi từ [`09-architecture/06-canary-deploy.md`](06-canary-deploy.md)/[`08-observability/02-metrics.md`](../08-observability/02-metrics.md).
 
 Gotcha: một lần reload *thành công* rồi mới làm suy giảm traffic là
-trường hợp nguy hiểm, vì không gì cảnh báo cả — validation đã pass. Phát
-ra một version/hash config như một metric label hoặc một gauge để
-dashboard có thể tương quan "tỷ lệ lỗi tăng" với "config đổi lúc này", và
-alert trên các lần reload *thất bại* như một ticket
-([`08-observability/06-alerting.md`](../08-observability/06-alerting.md)): một proxy chạy vui vẻ trên config cũ
-trong khi mọi lần reload đều fail là một sự lệch pha thầm lặng, ngày càng
-lớn, so với những gì operator tin là đang được deploy.
+trường hợp nguy hiểm, vì không gì cảnh báo cả — validation đã pass. Hãy phát ra một version/hash config dưới dạng metric label hoặc gauge, để dashboard có thể đối chiếu "tỷ lệ lỗi tăng" với "config đổi lúc này". Hãy alert trên các lần reload *thất bại* như một ticket ([`08-observability/06-alerting.md`](../08-observability/06-alerting.md)). Một proxy cứ chạy vui vẻ trên config cũ trong khi mọi lần reload đều fail là một sự lệch pha thầm lặng và ngày càng lớn so với những gì operator tin là đang được deploy.
 
 ## Practice
 Xây theo thứ tự.

@@ -53,12 +53,7 @@ fn sliding_count(prev_count: u32, curr_count: u32, elapsed_into_curr: f64, windo
 // reject nếu sliding_count(..) >= limit
 ```
 
-Đây là cách rate limiter của Cloudflare và Kong implement: bộ nhớ O(1) cho
-mỗi key (hai số nguyên, không phải một log), và nó loại bỏ vấn đề burst ở
-biên trong một sai số xấp xỉ bounded — giả định rằng request rải đều
-trong window trước, đủ gần với thực tế và có thể chứng minh worst case chỉ
-bị cap ở `2x` trong đúng kiểu mẫu bệnh hoạn dồn hết vào các biên, và ngay
-cả khi đó cũng bị hạ trọng số chứ không đếm đầy đủ.
+Đây là cách rate limiter của Cloudflare và Kong implement. Nó tốn bộ nhớ O(1) cho mỗi key (hai số nguyên, không phải một log), và loại bỏ vấn đề burst ở biên với một sai số xấp xỉ có giới hạn. Nó giả định request rải đều trong window trước, và giả định đó đủ gần với thực tế. Có thể chứng minh trường hợp xấu nhất chỉ bị chặn ở `2x`, trong kiểu mẫu bệnh hoạn dồn hết request vào các biên. Ngay cả khi đó, phần dồn vào cũng chỉ bị tính trọng số thấp chứ không đếm đầy đủ.
 
 Gotcha: phiên bản hai counter cần cả hai counter được đọc và lăn qua
 (roll over) atomic với nhau, nếu không một request rơi đúng vào biên

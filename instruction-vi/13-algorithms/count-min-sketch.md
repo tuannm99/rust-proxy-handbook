@@ -49,11 +49,7 @@ Dưới một cuộc tấn công theo khối lượng, N cực lớn, nên error
 tăng lên — điều này ổn cho câu hỏi "IP này có phải heavy hitter không"
 nhưng vô dụng cho câu hỏi "chính xác IP này đã gửi bao nhiêu request."
 
-Gotcha: `d` hàm hash phải độc lập. Tái sử dụng một hash với các seed khác
-nhau chỉ chấp nhận được nếu hash đó thực sự trộn seed vào (SipHash với các
-key riêng biệt, xxHash với các seed riêng biệt); `hash(key) + i` không độc
-lập và làm sụp đổ đảm bảo về error, bởi vì hai key va chạm ở một hàng thì
-sẽ va chạm ở mọi hàng và giá trị nhỏ nhất không còn giúp ích gì nữa.
+Gotcha: `d` hàm hash phải độc lập. Tái sử dụng một hash với các seed khác nhau chỉ chấp nhận được nếu hash đó thực sự trộn seed vào (SipHash với các key riêng biệt, xxHash với các seed riêng biệt). `hash(key) + i` thì không độc lập, và làm sụp đổ đảm bảo về error: hai key va chạm ở một hàng sẽ va chạm ở mọi hàng, nên lấy giá trị nhỏ nhất không còn giúp ích gì nữa.
 
 ### Pattern heavy-hitter
 Bản thân sketch chỉ cho bạn biết số đếm nếu bạn đã có key. Kết hợp nó với
