@@ -87,7 +87,7 @@ là redirect, `4xx` là lỗi do client, `5xx` là lỗi do server. Các mã c�
 - `200` OK. `201` Created. `204` No Content (không bao giờ có body). `206` Partial
   Content (trả lời một request có `Range`).
 - **Redirect**: `301`/`302` không rõ ràng về việc `POST` có bị đổi thành `GET` hay không.
-  Hai mã chính xác là `307` (tạm thời) và `308` (vĩnh viễn), cả hai **giữ nguyên method
+  Hai mã không mơ hồ là `307` (tạm thời) và `308` (vĩnh viễn), cả hai **giữ nguyên method
   và body**. `304 Not Modified` không phải redirect. Nó nghĩa là "bản cache của bạn vẫn
   dùng được".
 - `400`: request sai định dạng. `401`: chưa xác thực (cần gửi credential). `403`: đã xác

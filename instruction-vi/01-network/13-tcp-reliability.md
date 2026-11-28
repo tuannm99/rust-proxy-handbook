@@ -102,7 +102,7 @@ Vì sao proxy cần quan tâm:
 
 - **Connection mới bắt đầu rất nhỏ.** Một connection upstream mới chỉ gửi được khoảng
   14 KB trong RTT đầu tiên, dù link nhanh đến đâu. Một response lớn cần vài RTT để
-  tăng tốc. Đây là lý do về throughput để reuse connection, bên cạnh lý do về latency
+  tăng tốc. Đây là một lý do về throughput để reuse connection, ngoài lý do về latency
   ([`06-proxy/01-upstream.md`](../06-proxy/01-upstream.md)).
 - **Slow-start after idle.** Mặc định, Linux thu nhỏ `cwnd` lại sau một khoảng idle
   (`net.ipv4.tcp_slow_start_after_idle=1`). Một pooled connection nằm yên vài giây sẽ

@@ -42,7 +42,7 @@ default via 10.0.0.1 dev eth0
 172.17.0.0/16 dev docker0 scope link
 ```
 
-Đích `10.0.0.9` khớp với `/24`. Đây là đích trực tiếp nên máy gửi ARP hỏi chính nó.
+Đích `10.0.0.9` khớp với `/24`. Đây là đích trực tiếp nên máy gửi ARP hỏi thẳng `10.0.0.9`.
 Đích `8.8.8.8` chỉ khớp default route, nên máy gửi ARP hỏi `10.0.0.1` rồi đưa packet
 cho gateway này.
 
