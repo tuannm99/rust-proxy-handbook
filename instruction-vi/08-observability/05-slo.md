@@ -27,8 +27,7 @@ phải trụ vững qua một cuộc tranh cãi trong lúc xảy ra sự cố. H
 hai nửa:
 
 - **Lỗi 4xx có phải của bạn không?** Thường thì không — một client gửi
-  request sai định dạng không nên đốt ngân sách của bạn. Nhưng một mã 429
-  bạn phát ra vì bạn đang quá tải ([`07-security/11-load-shedding.md`](../07-security/11-load-shedding.md))
+  request sai định dạng không nên đốt ngân sách của bạn. Nhưng một mã 429 hoặc 503 bạn phát ra vì bạn đang quá tải ([`07-security/11-load-shedding.md`](../07-security/11-load-shedding.md))
   *chính là* thất bại của bạn đội lốt một status code lỗi-của-client, và
   thuộc về tử số.
 - **Một thành công chậm có phải là thành công không?** Với một SLO
@@ -101,7 +100,7 @@ Xây dựng theo thứ tự sau.
 1. Định nghĩa hai SLI cho [`proxy`](../../proxy) — thất bại do proxy gây ra và thất bại
    end-to-end — dưới dạng recording rule trên các counter từ
    [`08-observability/02-metrics.md`](02-metrics.md). **Done when** mỗi cái có xử lý tường
-   minh cho 4xx, cho 429-do-quá-tải, và cho traffic health-check bị loại
+   minh cho 4xx, cho 429/503-do-quá-tải, và cho traffic health-check bị loại
    trừ, và bạn có thể nêu tên team sở hữu mỗi cái.
 2. Viết quy tắc quy kết cho mã 504. **Done when** một timeout được gán cho
    một phía một cách có chủ đích và lý do nằm trong một comment ngay cạnh

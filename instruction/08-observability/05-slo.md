@@ -25,7 +25,7 @@ Defining the SLI precisely is most of the work, and the definition has to
 survive an argument during an incident. Pin down both halves:
 
 - **Are 4xx errors yours?** Usually not — a client sending malformed
-  requests shouldn't burn your budget. But a 429 you emitted because you
+  requests shouldn't burn your budget. But a 429 or 503 you emitted because you
   were overloaded ([`07-security/11-load-shedding.md`](../07-security/11-load-shedding.md)) *is* your failure
   wearing a client-error status code, and belongs in the numerator.
 - **Is a slow success a success?** For a latency SLO, no — define "good"
@@ -96,7 +96,7 @@ Build these in order.
 1. Define two SLIs for [`proxy`](../../proxy) — proxy-caused failures and end-to-end
    failures — as recording rules over the counters from
    [`08-observability/02-metrics.md`](02-metrics.md). **Done when** each has explicit handling
-   for 4xx, for 429-under-load, and for excluded health-check traffic, and
+   for 4xx, for 429/503-under-load, and for excluded health-check traffic, and
    you can name the team each one belongs to.
 2. Write the attribution rule for 504s. **Done when** a timeout is
    attributed to one side deliberately and the reasoning is in a comment
