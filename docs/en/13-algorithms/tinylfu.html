@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyLFU / W-TinyLFU</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/tinylfu.html">Tiếng Việt</a></header>
+<main>
+<h1 id="tinylfu--w-tinylfu">TinyLFU / W-TinyLFU</h1>
+<p><a href="lru.html"><code>13-algorithms/lru.md</code></a> introduces
+TinyLFU in outline as "a small LRU admission window in front of a
+frequency-based main cache." This file is the deep dive: it's the
+eviction/admission design most production Rust and JVM caches actually
+ship (<code>moka</code>, Caffeine), and it's worth understanding why it
+wins over ARC's and LFU's more direct approaches.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-reframing-admission-not-eviction">The reframing: admission,
+not eviction</h3>
+<p>Every policy so far (LRU, LFU, ARC) answers "which resident entry do
+I evict?" TinyLFU asks a different question first: <strong>"should this
+new, non-resident item be let in at all?"</strong> A candidate is
+admitted only if its estimated access frequency is higher than the
+frequency of the entry that would have to be evicted to make room for
+it. If not, the candidate is simply dropped — the cache's contents don't
+change, and no eviction bookkeeping happens at all.</p>
+<p>This one reframing is what makes TinyLFU scan-resistant <em>by
+construction</em>: a one-shot scan's items have frequency ~1,
+essentially always lower than anything already resident and warm, so
+they are rejected at the door instead of flushing the working set the
+way a scan flushes LRU.</p>
+<h3
+id="the-frequency-estimator-count-min-sketch-not-a-counter-per-key">The
+frequency estimator: count-min sketch, not a counter per key</h3>
+<p>Storing an exact counter per key (as plain LFU does) costs memory
+proportional to the number of distinct keys ever seen, which is
+unbounded for a proxy cache. TinyLFU instead uses a count-min sketch (<a href="count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>)
+— fixed-size, small (a few bits per expected key), with bounded
+overestimation error and no per-key allocation at all.</p>
+<pre class="rust"><code>struct TinyLfu {
+    sketch: CountMinSketch, // 13-algorithms/count-min-sketch.md
+    total_increments: u64,
+    reset_threshold: u64,   // e.g. 10x the sketch&#39;s expected key count
+}
+// admit(candidate_key, victim_key):
+//   sketch.estimate(candidate_key) &gt; sketch.estimate(victim_key)</code></pre>
+<p>Gotcha: without periodic aging, sketch counters only grow and
+eventually saturate, at which point the estimator loses all
+discriminating power — every popular-enough key looks equally
+"infinitely popular." Halve every counter in the sketch once
+<code>total_increments</code> crosses <code>reset_threshold</code>. This
+is the same aging problem <a href="lfu.html"><code>13-algorithms/lfu.md</code></a> has with exact
+counters, solved here by periodically resetting a fixed-size structure
+instead of decaying a growing map.</p>
+<h3 id="the-doorkeeper-dont-let-one-hit-wonders-pollute-the-sketch">The
+doorkeeper: don't let one-hit-wonders pollute the sketch</h3>
+<p>A cache fronting arbitrary internet traffic sees enormous numbers of
+keys accessed exactly once, ever. Recording every one of them into the
+count-min sketch wastes sketch capacity and adds noise that degrades
+estimates for keys that matter. The standard fix is a
+<strong>doorkeeper</strong>: a Bloom filter that a key must pass through
+twice before it's counted in the sketch at all — the first access only
+sets the Bloom bit; only the <em>second</em> access (a real repeat)
+increments the sketch. This keeps the sketch's limited bits allocated to
+keys that have shown up more than once.</p>
+<h3 id="w-tinylfu-adding-back-a-recency-window">W-TinyLFU: adding back a
+recency window</h3>
+<p>Pure frequency-based admission has its own blind spot: a
+<em>newly</em> hot item has frequency 0 the first time it's seen and
+would never be admitted on frequency alone, no matter how hot it's about
+to become — a cold-start problem for anything genuinely new.
+<strong>W-TinyLFU</strong> (windowed TinyLFU) fixes this by carving off
+a small slice of the cache (commonly ~1%) as a plain LRU
+<strong>window</strong>, and running admission/TinyLFU logic only on the
+remaining ~99% <strong>main</strong> cache:</p>
+<ul>
+<li>New entries always enter the small LRU window first.</li>
+<li>An entry evicted from the window competes for admission into the
+main cache via the TinyLFU frequency check above.</li>
+<li>The main cache itself is typically a <strong>Segmented LRU
+(SLRU)</strong>: a <em>probationary</em> segment (recently admitted) and
+a <em>protected</em> segment (survived a second access) — conceptually
+close to LFU's "seen more than once" tier, but LRU-ordered within each
+segment rather than frequency-bucketed.</li>
+</ul>
+<p>This is exactly <code>moka</code>'s and Caffeine's design: LRU window
+for cold-start recency, count-min-sketch-gated admission for scan
+resistance, SLRU main cache for cheap approximate frequency tiering — no
+ARC-style four-list bookkeeping, no plain-LFU exact-counter memory
+cost.</p>
+<h3 id="why-this-beats-arc-and-plain-lfu-in-practice">Why this beats ARC
+and plain LFU in practice</h3>
+<p>TinyLFU's frequency estimator is O(1) fixed memory regardless of key
+cardinality (ARC and exact LFU are not — their bookkeeping scales with
+distinct keys touched, even ghost/evicted ones). Its admission-first
+design means most of the "is this worth caching" decision is a handful
+of sketch lookups, not a multi-list promotion dance. The tradeoff is
+that the frequency signal is approximate (bounded overestimation, never
+underestimation, from the count-min sketch) rather than exact — a
+tradeoff that in measured practice (Caffeine's own published benchmarks)
+costs essentially nothing in hit rate while costing much less in memory
+and CPU than ARC or ideal-LFU.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>,
+implement the count-min-sketch-based frequency estimator with periodic
+halving, then wire it into an admission check in front of your existing
+LRU (<a href="lru.html"><code>13-algorithms/lru.md</code></a>) as the main
+cache — this is TinyLFU without the windowed cold-start fix yet.</li>
+<li>Reproduce the cold-start problem on purpose: introduce a brand-new
+key that is about to become very hot, and confirm frequency-only
+admission rejects it every time at first. Then add the small LRU window
+in front and confirm the same key gets a chance to prove itself before
+being judged on frequency.</li>
+<li>Add the doorkeeper Bloom filter and measure sketch quality (compare
+estimated vs. true frequency for a known set of keys) with and without
+it, on a trace dominated by one-hit-wonders.</li>
+<li>Run the same three-workload comparison you used for <a href="arc.html"><code>13-algorithms/arc.md</code></a> (steady hot set,
+periodic scan, shifting popularity) against your W-TinyLFU
+implementation, and compare hit rate <em>and</em> memory usage against
+ARC and plain LRU on identical traces.</li>
+</ol>
+
+</main>
+</body>
+</html>

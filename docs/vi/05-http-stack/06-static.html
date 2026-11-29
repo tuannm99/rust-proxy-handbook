@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Static File Serving</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/05-http-stack/06-static.html">English</a></header>
+<main>
+<h1 id="static-file-serving">Static File Serving</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="zero-copy-file-sending">Zero-copy file sending</h3>
+<p>Serve một static file theo cách ngây thơ nghĩa là: đọc toàn bộ file
+vào một buffer userspace, rồi viết buffer đó ra socket — tốn thêm hai
+lần copy và hai lần context switch không cần thiết.
+<code>sendfile(2)</code> (xem <a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>)
+copy dữ liệu kernel-tới-kernel, bỏ qua userspace hoàn toàn; trên Linux,
+<code>tokio-uring</code>/<code>io_uring</code> (<a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>)
+có thể làm điều tương tự bất đồng bộ với overhead syscall thấp hơn
+<code>sendfile</code> dựa trên epoll.</p>
+<p>Gotcha: <code>sendfile</code> nhanh khi page cache <em>hit</em> và
+block khi miss (<a href="../16-kernel/08-page-cache.html"><code>16-kernel/08-page-cache.md</code></a>).
+Trong một async runtime, một <code>sendfile</code> block trên một file
+nguội làm đứng toàn bộ worker thread và mọi connection khác nó đang
+multiplex — nên "tối ưu hiển nhiên" đó biến một lần đọc file chậm thành
+một đợt latency spike trên các request không liên quan. Đây chính xác là
+lý do <code>tokio::fs</code> dispatch tới một blocking thread pool thay
+vào đó: nó tốn một lần copy nhưng giữ reactor phản hồi được.</p>
+<p>Quy tắc thực tế: zero-copy có lợi khi working set đang nóng và gây
+hại khi không. Đo đạc với một working set lớn hơn RAM trước khi cam kết
+dùng nó.</p>
+<h3 id="filesystem-là-blocking-và-nó-có-mặt-khắp-nơi">Filesystem là
+blocking, và nó có mặt khắp nơi</h3>
+<p>Ngoài phần thân file, một static handler còn thực hiện nhiều syscall
+<em>metadata</em> mỗi request — <code>stat</code> để lấy size và mtime,
+<code>canonicalize</code> cho path safety, chính <code>open</code>. Mỗi
+cái đều có thể block trên một dentry cache nguội hoặc một filesystem
+chậm/qua mạng, và không cái nào trông giống I/O khi bạn đọc code.</p>
+<p><code>tokio::fs</code> bọc chúng trong <code>spawn_blocking</code>,
+đúng đắn nhưng không miễn phí: blocking pool có giới hạn (mặc định 512
+thread), và một đợt static request burst nhắm vào một filesystem chậm có
+thể làm bão hòa nó — lúc đó <em>mọi</em> người dùng
+<code>spawn_blocking</code> trong process, kể cả những phần không liên
+quan, đều queue phía sau chúng.</p>
+<p>Hai cách giảm nhẹ đáng biết: cache metadata (và thậm chí cả file
+descriptor đang mở) cho các file nóng, kiểu <code>open_file_cache</code>
+của nginx, để các request lặp lại bỏ qua syscall hoàn toàn; và giới hạn
+concurrency của static-file tách biệt khỏi concurrency request tổng thể
+(<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>),
+để một lần đứng của filesystem nguội không thể nuốt cả process.</p>
+<p>Gotcha: một fd cache bị giới hạn bởi <code>ulimit -n</code> và phải
+evict (<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>),
+và nó phải key trên thứ gì đó phát hiện được việc file bị thay thế
+(device + inode, không phải path) — một lần deploy thay file để lại bạn
+serve nội dung của fd cũ mãi mãi.</p>
+<h3 id="range-request">Range request</h3>
+<p>Client (browser resume một download, video player tua) gửi
+<code>Range: bytes=1000-1999</code>. Một server tuân thủ trả về
+<code>206 Partial Content</code> kèm <code>Content-Range</code>, hoặc
+<code>416 Range Not Satisfiable</code> nếu range không hợp lệ — và phải
+xử lý request multi-range (<code>bytes=0-99,200-299</code>) hoặc từ chối
+rõ ràng qua <code>Accept-Ranges: none</code>.</p>
+<p>Cú pháp chính xác (RFC 9110 §14), với một file 1000 byte. Vị trí đếm
+từ 0 và <strong>cả hai đầu đều bao gồm</strong>:</p>
+<table>
+<thead>
+<tr class="header">
+<th><code>Range:</code> của request</th>
+<th>Ý nghĩa</th>
+<th>Response</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>bytes=0-99</code></td>
+<td>100 byte đầu tiên</td>
+<td><code>206</code>, <code>Content-Range: bytes 0-99/1000</code>,
+<code>Content-Length: 100</code></td>
+</tr>
+<tr class="even">
+<td><code>bytes=900-</code></td>
+<td>từ 900 tới hết</td>
+<td><code>206</code>,
+<code>Content-Range: bytes 900-999/1000</code></td>
+</tr>
+<tr class="odd">
+<td><code>bytes=-100</code></td>
+<td>100 byte <em>cuối cùng</em> (suffix)</td>
+<td><code>206</code>,
+<code>Content-Range: bytes 900-999/1000</code></td>
+</tr>
+<tr class="even">
+<td><code>bytes=0-5000</code></td>
+<td>điểm cuối vượt EOF: clamp lại về 999</td>
+<td><code>206</code>, <code>Content-Range: bytes 0-999/1000</code></td>
+</tr>
+<tr class="odd">
+<td><code>bytes=1000-</code> hoặc <code>bytes=-0</code></td>
+<td>bắt đầu tại hoặc sau điểm cuối, hoặc xin 0 byte</td>
+<td><code>416</code>, <code>Content-Range: bytes */1000</code></td>
+</tr>
+<tr class="even">
+<td><code>bytes=500-100</code>, <code>bytes=abc</code>,
+<code>items=0-5</code></td>
+<td>hoàn toàn không phải byte range hợp lệ</td>
+<td><strong>bỏ qua header</strong>: <code>200</code> với toàn bộ
+file</td>
+</tr>
+</tbody>
+</table>
+<p>Có ba luật đằng sau bảng đó. Một range <em>không thỏa mãn được</em>
+(cú pháp đúng, nhưng không có gì trong file) nhận <code>416</code>, và
+<code>416</code> mang <code>Content-Range: bytes */&lt;size&gt;</code>
+để client biết kích thước thật. Một header <code>Range</code> <em>sai cú
+pháp</em>, hoặc có đơn vị lạ, không phải lỗi: server bỏ qua nó và phục
+vụ toàn bộ representation với <code>200</code>. Và <code>Range</code>
+chỉ áp dụng cho <code>GET</code>. Với method khác nó bị bỏ qua. Một
+<code>206</code> mang cùng <code>Content-Type</code> như response đầy
+đủ, và server quảng bá việc hỗ trợ bằng
+<code>Accept-Ranges: bytes</code>. File rỗng là trường hợp biên:
+<code>Content-Range</code> không có cách nào gọi tên một range bên trong
+0 byte, nên hãy trả lời range request tới nó bằng <code>200</code> và
+body rỗng (bỏ qua <code>Range</code> luôn được phép).</p>
+<p>Gotcha: multi-range là một vector khuếch đại. Một request liệt kê
+hàng trăm range nhỏ chồng lấn buộc server phải dựng một response
+<code>multipart/byteranges</code> lớn — output nhiều hơn hẳn input, cộng
+thêm CPU để lắp ráp nó. Đây từng là một CVE thật ở cả Apache lẫn nginx.
+Giới hạn số lượng range bạn chấp nhận (một vài cái), reject hoặc gộp các
+range chồng lấn, và cân nhắc trả lời multi-range bằng toàn bộ body thay
+vào đó, điều này luôn được phép.</p>
+<p>Gotcha: <code>If-Range</code> tồn tại để một download được resume
+không âm thầm ghép hai phiên bản khác nhau của một file lại với nhau.
+Nếu validator không khớp, bạn phải trả về <em>toàn bộ</em> file (200),
+không phải range được yêu cầu.</p>
+<h3 id="conditional-request-etag--if-modified-since">Conditional
+request: ETag &amp; If-Modified-Since</h3>
+<p>Trả một response 200 đầy đủ cho một client đã có bản cache cập nhật
+là lãng phí bandwidth. Một <code>ETag</code> (hash hoặc dấu phiên bản
+của file) hay timestamp <code>Last-Modified</code> cho phép client gửi
+<code>If-None-Match</code>/<code>If-Modified-Since</code>; nếu không
+đổi, trả về <code>304 Not Modified</code> không body.</p>
+<pre class="rust"><code>// sketch: conditional check before touching the file body at all
+fn is_not_modified(etag: &amp;str, if_none_match: Option&lt;&amp;str&gt;) -&gt; bool {
+    if_none_match.is_some_and(|inm| inm == etag)
+}</code></pre>
+<p>Gotcha: cách bạn sinh ETag quan trọng hơn vẻ ngoài của nó. Hash nội
+dung file mỗi request là đúng nhưng tốn một lần đọc đầy đủ — đánh mất
+chính mục đích của nó. Suy ra ETag từ <code>(inode, size, mtime)</code>
+là cách nginx và hầu hết server làm: rẻ, và ổn định miễn là deploy của
+bạn thực sự thay đổi mtime. Nhưng <code>mtime</code> có độ chi tiết một
+giây trên một số filesystem, nên một file bị sửa hai lần trong cùng một
+giây giữ nguyên ETag và client serve nội dung cũ vô thời hạn. Dùng độ
+chính xác nanosecond nếu có, hoặc kèm một content hash tính một lần lúc
+khởi động/deploy.</p>
+<p>Gotcha: biết sự khác biệt giữa ETag yếu (<code>W/"abc"</code>) và
+mạnh. Range request đòi hỏi một validator <em>mạnh</em> — một
+<code>If-Range</code> khớp với một ETag yếu phải bị coi là không khớp,
+vì "tương đương về mặt ngữ nghĩa" là không đủ tốt khi ghép byte.</p>
+<h3 id="path-traversal">Path traversal</h3>
+<p><code>GET /../../etc/passwd</code> hay một biến thể đã encode
+(<code>%2e%2e%2f</code>) không bao giờ được resolve ra ngoài root được
+serve. Cách an toàn là canonicalize path đã resolve
+(<code>std::fs::canonicalize</code>) và xác minh nó vẫn là con cháu của
+thư mục root — so khớp chuỗi với <code>".."</code> là không đủ (symlink,
+mánh khóe encoding).</p>
+<p>Gotcha: canonicalize-rồi-open là một cuộc đua TOCTOU. Giữa lúc kiểm
+tra và lúc open, một symlink có thể bị đổi vào — trên một thư mục ai đó
+khác có quyền ghi, đó là một exploit thật, không phải lý thuyết. Cách
+sửa vững chắc là resolve tương đối với một thư mục root đã mở, dùng
+<code>openat2</code> với <code>RESOLVE_BENEATH</code> (hoặc
+<code>cap-std</code>, thứ bọc pattern này trong Rust), để kernel enforce
+việc containment một cách atomic thay vì bạn tự kiểm tra một chuỗi.</p>
+<p>Gotcha: cùng thảo luận về normalization như <a href="04-router.html"><code>05-http-stack/04-router.md</code></a> áp dụng
+ở đây, và nếu router đã normalize path rồi, static handler không được
+decode nó <em>lần nữa</em> — decode hai lần đưa traversal quay lại từ
+<code>%252e%252e%252f</code>. Decode đúng một lần, ở một chỗ có ghi
+rõ.</p>
+<h3 id="đừng-serve-thứ-bạn-không-định-serve">Đừng serve thứ bạn không
+định serve</h3>
+<p>Serve root của một thư mục nghĩa là serve mọi thứ bên dưới nó, kể cả
+những gì bạn quên là nó ở đó. Các rò rỉ thực tế lặp đi lặp lại:</p>
+<ul>
+<li><strong><code>.git/</code></strong> — một working tree bị deploy làm
+lộ toàn bộ lịch sử source, bao gồm credential đã commit rồi sau đó
+xóa.</li>
+<li><strong><code>.env</code>, <code>config.yml</code>,
+<code>*.bak</code>, file swap của editor</strong> — bí mật, trần
+trụi.</li>
+<li><strong>Directory listing</strong> — tắt theo mặc định trừ khi bạn
+cố tình muốn nó, vì một listing biến "attacker phải đoán tên file" thành
+"attacker đọc mục lục".</li>
+</ul>
+<p>Từ chối dotfile theo mặc định, serve từ một thư mục chỉ chứa
+<em>build output</em> (không phải một repo checkout), và tắt listing.
+Mỗi cái trong số này chỉ tốn một dòng và mỗi cái đã từng gây ra sự cố
+thật.</p>
+<h3 id="header-mime-type--caching">Header MIME type &amp; caching</h3>
+<p>Content-Type nên đến từ một bảng extension→MIME thật, không đoán từ
+nội dung. Asset tĩnh có tên file chứa content hash
+(<code>app.a3f9c1.js</code>) có thể được serve với
+<code>Cache-Control: max-age=31536000, immutable</code> rất dài; file
+không hash cần TTL ngắn hơn nhiều hoặc phải dựa vào conditional
+request.</p>
+<p>Gotcha: luôn gửi <code>X-Content-Type-Options: nosniff</code>. Thiếu
+nó, browser có thể bỏ qua <code>Content-Type</code> của bạn và sniff nội
+dung — nên một file bạn serve như <code>text/plain</code> có thể bị thực
+thi như <code>text/html</code> hay JavaScript.</p>
+<p>Gotcha: serve file <em>người dùng tải lên</em> từ cùng origin với ứng
+dụng của bạn là một lỗ hổng stored-XSS mà không header nào đóng hoàn
+toàn được — một <code>.html</code> tải lên (hoặc một file bị sniff thành
+vậy) chạy với cookie của origin bạn. Serve nội dung người dùng từ một
+origin riêng, hoặc buộc <code>Content-Disposition: attachment</code> cho
+bất cứ gì được tải lên.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>,
+serve file từ một thư mục root bằng <code>tokio::fs::read</code> cộng
+một response body. <strong>Done when</strong> một file đã biết được trả
+về với đúng <code>Content-Type</code> từ một bảng extension.</li>
+<li>Viết các test traversal trước khi hardening:
+<code>../../../etc/passwd</code>, các biến thể <code>%2e%2e%2f</code>,
+một biến thể double-encode, và một symlink trỏ ra ngoài root.
+<strong>Done when</strong> ít nhất một cái thoát được. Sau đó thêm
+containment cho tới khi không cái nào còn thoát được.</li>
+<li>Thay canonicalize-rồi-open bằng <code>cap-std</code> (hoặc
+<code>openat2</code> với <code>RESOLVE_BENEATH</code>). <strong>Done
+when</strong> một test đổi symlink giữa lúc kiểm tra và lúc open không
+thể thoát khỏi root.</li>
+<li>Từ chối dotfile và tắt listing. <strong>Done when</strong>
+<code>GET /.git/config</code> và <code>GET /</code> đều trả 404 thay vì
+lộ ra bất cứ gì.</li>
+<li>Thêm <code>ETag</code> từ <code>(inode, size, mtime-với-nano)</code>
+và xử lý <code>If-None-Match</code>/<code>If-Modified-Since</code>.
+<strong>Done when</strong> một request lặp lại nhận <code>304</code> với
+body rỗng, và sửa một file hai lần trong cùng một giây vẫn tạo ra ETag
+đã thay đổi.</li>
+<li>Thêm <code>Range</code> với
+<code>206</code>/<code>416</code>/<code>Content-Range</code>,
+<code>If-Range</code>, và một giới hạn số lượng multi-range.
+<strong>Done when</strong> một video player có thể tua, một range không
+hợp lệ nhận 416, và một request 500-range bị từ chối thay vì được lắp
+ráp.</li>
+<li>Thêm <code>nosniff</code> và caching <code>immutable</code> sống lâu
+chỉ cho tên file có content hash. <strong>Done when</strong> asset đã
+hash nhận TTL một năm và asset chưa hash thì không.</li>
+<li>Thêm một cache open-file/metadata key theo device+inode với LRU
+eviction. <strong>Done when</strong> request lặp lại cho một file nóng
+không tạo ra syscall <code>stat</code> nào (xác minh bằng
+<code>strace -c</code>), và thay file trên đĩa được nhận ra thay vì
+serve nội dung cũ.</li>
+<li>Thay đọc+viết ngây thơ bằng <code>sendfile</code> hoặc
+<code>io_uring</code>. <strong>Done when</strong> throughput cải thiện
+trên một working set nóng, và bạn đã đo cả trường hợp <em>nguội</em> —
+nếu p99 tệ đi khi working set vượt RAM, bạn đã tìm ra gotcha ở trên và
+nên ghi lại điều đó trong ghi chú của mình.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="07-compression.html"><code>05-http-stack/07-compression.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

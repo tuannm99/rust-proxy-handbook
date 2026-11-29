@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/09-architecture/00-README.html">English</a></header>
+<main>
+<h1 id="architecture">Architecture</h1>
+<p>Phase 9. Cách các mảnh từ <a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a>, <a href="../06-proxy/00-README.html"><code>06-proxy/</code></a>, và <a href="../07-security/00-README.html"><code>07-security/</code></a> khớp lại thành một
+chương trình duy nhất — và chương trình đó được reconfigure, deploy, và
+restart ra sao mà không rớt traffic.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-components.html"><code>01-components.md</code></a> —
+pipeline Listener → ConnMgr → Codec → Router → Modules, và vì sao thứ tự
+module là một quyết định bảo mật</li>
+<li><a href="02-plugin.html"><code>02-plugin.md</code></a> — compile-time
+composition vs runtime plugin, sandbox một guest, fail-open vs
+fail-closed</li>
+<li><a href="03-config.html"><code>03-config.md</code></a> — reload kiểu
+validate-rồi-swap, cái gì không hot-reload được, snapshot config theo
+từng request</li>
+<li><a href="04-graceful-shutdown.html"><code>04-graceful-shutdown.md</code></a>
+— chuỗi drain, pre-stop delay, connection sống lâu, flush telemetry</li>
+<li><a href="05-rolling-restart.html"><code>05-rolling-restart.md</code></a> —
+<code>SO_REUSEPORT</code>, chuyển giao fd, socket activation, và state
+mà một lần restart mất đi</li>
+<li><a href="06-canary-deploy.html"><code>06-canary-deploy.md</code></a> —
+chia traffic theo weight, sticky routing, rollback tự động và vấn đề cỡ
+mẫu của nó</li>
+</ul>
+<h2 id="thứ-tự-đọc">Thứ tự đọc</h2>
+<p>Đọc <a href="01-components.html"><code>01-components.md</code></a>
+trước — đó là bản đồ mà phần còn lại treo lên, và bảng thứ tự module của
+nó gom lại các ràng buộc rải rác khắp <a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a> và <a href="../07-security/00-README.html"><code>07-security/</code></a>. Rồi tới <a href="03-config.html"><code>03-config.md</code></a> và <a href="04-graceful-shutdown.html"><code>04-graceful-shutdown.md</code></a>,
+thứ hỗ trợ <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a> và
+là điều kiện tiên quyết cho <a href="05-rolling-restart.html"><code>05-rolling-restart.md</code></a>. <a href="02-plugin.html"><code>02-plugin.md</code></a> hỗ trợ <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/14-plugin"><code>labs/14-plugin</code></a>. <a href="06-canary-deploy.html"><code>06-canary-deploy.md</code></a> đọc
+cuối; nó xây trên <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>.</p>
+<p>Đây là phase mà <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> ngừng
+là một tập hợp các lab và trở thành một thứ bạn có thể chạy thật.</p>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-components.html"><code>09-architecture/01-components.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

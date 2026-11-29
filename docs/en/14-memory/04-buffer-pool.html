@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buffer Pools</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/14-memory/04-buffer-pool.html">Tiếng Việt</a></header>
+<main>
+<h1 id="buffer-pools">Buffer Pools</h1>
+<p><a href="03-object-pool.html"><code>14-memory/03-object-pool.md</code></a>
+covers pooling same-shaped objects generally. I/O buffers specifically
+need their own treatment because their sizes vary a lot (a 4 KB read
+chunk vs a 64 KB TLS record), which breaks a pool designed around one
+fixed object shape.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="size-classed-pools-not-one-fixed-size">Size-classed pools, not
+one fixed size</h3>
+<p>A single pool of, say, 8 KB buffers wastes most of the buffer on a
+small 64-byte read and can't serve a 64 KB one at all. Buffer pools are
+typically size-classed the same way a general allocator is (<a href="01-allocator.html"><code>14-memory/01-allocator.md</code></a>): a
+handful of fixed tiers (e.g. 4 KB, 16 KB, 64 KB), and a checkout picks
+the smallest tier that fits the request, rather than one pool trying to
+serve every size.</p>
+<h3 id="pooling-at-the-type-level-byteshyper-already-use">Pooling at the
+type level <code>bytes</code>/<code>hyper</code> already use</h3>
+<p><code>hyper</code> and the wider tokio ecosystem pass I/O data around
+as <code>bytes::Bytes</code>/<code>BytesMut</code> — reference-counted,
+zero-copy-sliceable byte buffers, not raw <code>Vec&lt;u8&gt;</code>.
+Pooling at the <code>Vec&lt;u8&gt;</code> level and then copying into a
+<code>BytesMut</code> to hand to hyper defeats much of the point; pool
+<code>BytesMut</code> allocations directly (or use a crate like
+<code>bytes-pool</code> / roll a size-classed pool over
+<code>BytesMut::with_capacity</code>) so a checked-out buffer composes
+with the rest of the stack without an extra copy.</p>
+<h3 id="where-pooling-doesnt-apply-at-all-true-zero-copy-paths">Where
+pooling doesn't apply at all: true zero-copy paths</h3>
+<p><a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>'s
+<code>sendfile</code>/<code>splice</code> move data from the page cache
+directly to a socket without it ever entering a userspace buffer —
+there's nothing to pool on that path, because userspace never holds the
+bytes. Buffer pooling matters for the paths that <em>do</em> copy
+through userspace: TLS record encryption/decryption (the kernel can't
+decrypt for you), WAF body inspection (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>,
+which must read the bytes to inspect them), and any transformation that
+touches the payload. Know which of your proxy's paths are which before
+assuming a buffer pool helps a given one.</p>
+<h3
+id="gotcha-tier-granularity-is-a-real-tuning-knob-not-a-detail">Gotcha:
+tier granularity is a real tuning knob, not a detail</h3>
+<p>Too few tiers wastes memory (a 5 KB request rounds up to a 64 KB
+buffer if that's the next tier); too many tiers fragments the pool
+itself into many small, rarely-reused free lists, losing the benefit of
+pooling at all. Size tiers from your actual traffic's payload size
+distribution (measure it — <a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>
+— rather than guessing), the same way a general allocator's size classes
+are chosen from real allocation-size histograms.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Build a size-classed buffer pool (e.g. 4 KB / 16 KB / 64 KB tiers)
+returning <code>BytesMut</code> for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>'s
+request/response copy path.</li>
+<li>Measure the payload size distribution of a representative traffic
+mix and confirm (or adjust) your chosen tiers against it.</li>
+<li>Compare allocator pressure (allocation count, RSS growth per <a href="06-fragmentation.html"><code>14-memory/06-fragmentation.md</code></a>'s
+method) with and without the pool under sustained concurrent load.</li>
+<li>Identify which of <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>'s I/O
+paths are true zero-copy (<a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>)
+and confirm pooling has no effect on those, versus which paths copy
+through userspace and do benefit.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-object-pool.html"><code>14-memory/03-object-pool.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="05-slab-allocator.html"><code>14-memory/05-slab-allocator.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

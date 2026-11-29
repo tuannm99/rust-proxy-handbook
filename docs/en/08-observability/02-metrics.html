@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metrics</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/08-observability/02-metrics.html">Tiếng Việt</a></header>
+<main>
+<h1 id="metrics">Metrics</h1>
+<p>Prometheus/OpenTelemetry.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="counter-gauge-histogram">Counter, gauge, histogram</h3>
+<p>A <strong>counter</strong> only goes up (total requests, total
+errors) — useful with <code>rate()</code> in PromQL to get requests/sec.
+A <strong>gauge</strong> can go up or down (open connections, upstreams
+currently healthy). A <strong>histogram</strong> buckets observations
+(request duration) so you can derive p50/p95/p99 server-side without
+shipping raw samples. Proxies live and die by histograms — averages hide
+the slow 1% that a load balancer's users actually feel.</p>
+<pre class="rust"><code>use prometheus::{register_histogram_vec, HistogramVec};
+
+static REQUEST_DURATION: once_cell::sync::Lazy&lt;HistogramVec&gt; = once_cell::sync::Lazy::new(|| {
+    register_histogram_vec!(
+        &quot;proxy_request_duration_seconds&quot;,
+        &quot;Request duration&quot;,
+        &amp;[&quot;method&quot;, &quot;status&quot;]
+    ).unwrap()
+});</code></pre>
+<p>Gotcha: counters reset to zero when the process restarts, which is
+why you almost never read a counter's raw value — <code>rate()</code>
+and <code>increase()</code> understand resets and compute across them. A
+dashboard panel showing a raw <code>_total</code> is showing "time since
+last deploy" as much as anything real.</p>
+<h3
+id="percentiles-do-not-average--this-is-the-one-to-get-right">Percentiles
+do not average — this is the one to get right</h3>
+<p>A histogram gives you percentiles <em>because</em> the buckets are
+additive. Ten proxy instances each export bucket counts; you sum the
+buckets across instances and then compute the quantile:</p>
+<pre class="promql"><code>histogram_quantile(0.99, sum by (le) (rate(proxy_request_duration_seconds_bucket[5m])))</code></pre>
+<p>What you must <strong>not</strong> do is compute p99 per instance and
+average those numbers. The average of ten p99s is not the fleet's p99
+and has no statistical meaning at all — it is systematically wrong,
+usually optimistic, and it looks entirely plausible on a dashboard. The
+same applies across time: you cannot average a p99 over an hour to get
+the hour's p99.</p>
+<p>Gotcha: this is exactly why Prometheus's <strong>Summary</strong>
+type is a trap for a multi-instance service. A Summary computes
+quantiles <em>client-side</em>, inside each process, so what it exports
+is already-collapsed numbers that cannot be re-aggregated across
+instances. Use histograms for anything you'll have more than one copy of
+— which, for a proxy, is everything.</p>
+<h3 id="bucket-boundaries-are-a-design-decision">Bucket boundaries are a
+design decision</h3>
+<p>A histogram's resolution is entirely determined by its buckets,
+chosen in advance. Prometheus's default buckets top out around 10
+seconds and are spaced for generic web work — if your proxy's p99 is
+3ms, every request lands in the first bucket and
+<code>histogram_quantile</code> interpolates within it, producing a
+confident number that is essentially made up.</p>
+<p>Choose buckets around the latencies you actually care about, and put
+a boundary exactly at your SLO threshold (<a href="06-alerting.html"><code>08-observability/06-alerting.md</code></a>):
+with a bucket edge at 250ms, "fraction of requests under 250ms" becomes
+an exact count rather than an interpolation.</p>
+<p>Gotcha: buckets cost cardinality. A histogram with 20 buckets and 3
+labels of 10 values each is 20 × 1000 = 20,000 series from one metric.
+Native (exponential) histograms in newer Prometheus versions avoid the
+tradeoff, but until you're on those, "add more buckets" is not free.</p>
+<h3 id="the-red-method-for-a-proxy">The RED method for a proxy</h3>
+<p>For every hop (client-facing and per-upstream) track:
+<strong>R</strong>ate (requests/sec), <strong>E</strong>rrors (rate of
+non-2xx or connection failures), <strong>D</strong>uration (latency
+histogram). This is the minimum dashboard to answer "is the proxy
+healthy" and "is upstream X healthy" without guessing. Pair with USE
+(Utilization/Saturation/Errors) for the machine itself (CPU, fd count,
+conn pool saturation).</p>
+<p>For a proxy specifically, measure duration at <strong>both</strong>
+ends and export the difference. Total client-observed latency minus
+upstream response time is the proxy's own overhead — queueing, TLS, WAF
+inspection (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>),
+connection acquisition from the pool. Without that split, every latency
+investigation starts with "is it us or them?" and no data to answer
+it.</p>
+<p>The proxy-specific signals worth having from day one, none of which
+are in a generic RED dashboard:</p>
+<ul>
+<li><strong>Connection pool saturation</strong> per upstream (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>)
+— waiting for a pooled connection is invisible in upstream response
+time.</li>
+<li><strong>Retry and circuit-breaker state</strong> (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>) —
+retry rate, budget exhaustion, circuit transitions.</li>
+<li><strong>Healthy upstream count</strong> as a gauge (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>).</li>
+<li><strong>Cache hit ratio</strong> (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>),
+which explains upstream load changes that have nothing to do with client
+traffic.</li>
+<li><strong>Queue depth / shed count</strong> (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>),
+the earliest signal of overload.</li>
+</ul>
+<h3 id="cardinality-explosion">Cardinality explosion</h3>
+<p>Every unique combination of label values creates a new time series. A
+label like <code>path</code> on a proxy that forwards arbitrary
+user-supplied paths (<code>/users/12345</code>,
+<code>/users/12346</code>, ...) can create unbounded cardinality and
+take down your metrics backend (Prometheus OOMs, or your bill explodes).
+Normalize dynamic path segments into route templates
+(<code>/users/:id</code>) before using them as a label, and never put
+raw user input, request IDs, or IPs in a label. Gotcha: this is the
+single most common way a "just add a metric" PR turns into a 3am page
+for the observability team.</p>
+<p>Gotcha: cardinality is <em>multiplicative</em>. Four labels with 10,
+20, 5, and 50 values is 50,000 series per metric — each of which costs
+memory in the proxy as well as in the backend. Before adding a label,
+multiply it out; and treat "labels come from the route table" (bounded,
+known at config load) as the rule, "labels come from the request" as the
+exception that needs justification.</p>
+<p>Gotcha: status code as a label is fine (bounded), but status code
+<em>text</em> or an error message string is not.
+<code>status="500"</code> is one series;
+<code>error="connection refused to 10.0.0.7:8080"</code> is one per
+upstream, per port, per phrasing.</p>
+<h3 id="metrics-cost-something-on-the-hot-path">Metrics cost something
+on the hot path</h3>
+<p>Every metric update happens on every request. A counter is an atomic
+increment, which is cheap but not free — a single global counter touched
+by 16 worker threads is a contended cache line (<a href="../17-performance/02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>),
+and at high request rates that shows up in a profile.</p>
+<p>The bigger cost is usually the <em>label lookup</em>:
+<code>with_label_values(&amp;["GET", "200"])</code> hashes the label
+strings to find the right child metric on every call. Resolve label sets
+once (per route, at config load, or cached per connection) and hold the
+resulting handle, rather than looking it up per request.</p>
+<p>Gotcha: measure this rather than assuming. Metrics overhead is
+usually small enough to ignore and occasionally 5% of CPU — and you
+cannot tell which without a flamegraph (<a href="04-profiling.html"><code>08-observability/04-profiling.md</code></a>).</p>
+<h3 id="push-vs-pull-and-where-opentelemetry-fits">Push vs pull, and
+where OpenTelemetry fits</h3>
+<p>Prometheus pulls (scrapes <code>/metrics</code> on an interval); OTel
+metrics can push to a collector, which then exports to
+Prometheus/Datadog/etc. A proxy typically exposes a
+<code>/metrics</code> endpoint for scraping — simple, no extra network
+dependency, and it survives the proxy being temporarily unreachable from
+the collector (data is just missed, not queued and lost).</p>
+<p>Gotcha: expose <code>/metrics</code> on a <strong>separate
+listener</strong> from production traffic, bound to an internal
+interface. On the main listener it's reachable by anyone, and it leaks a
+detailed map of your upstreams, route names, and traffic volumes — plus
+scraping it becomes a cheap way to consume proxy CPU (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).
+It also means metrics stay scrapeable when the main listener is
+saturated or shedding, which is exactly when you need them.</p>
+<p>Gotcha: rendering <code>/metrics</code> is O(number of series). At
+high cardinality this becomes a slow, allocation-heavy response — and a
+scrape interval shorter than the render time means the proxy is
+permanently busy serializing metrics. Watch scrape duration as its own
+metric.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/15-prometheus"><code>labs/15-prometheus</code></a>,
+expose <code>/metrics</code> with the <code>prometheus</code> crate's
+<code>TextEncoder</code> and scrape it by hand. <strong>Done
+when</strong> <code>curl</code> returns a valid exposition-format
+response.</li>
+<li>Add client-side RED metrics to <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> on a separate internal
+listener. <strong>Done when</strong> <code>/metrics</code> is
+unreachable from the public listener and still served while the main
+listener is saturated.</li>
+<li>Add per-upstream RED keyed by upstream <em>name</em>, plus the
+proxy-specific signals (pool saturation, retry rate, healthy count,
+cache hit ratio, shed count). <strong>Done when</strong> you can answer
+"is this latency ours or the upstream's" from the dashboard alone.</li>
+<li>Choose histogram buckets for your actual latency range with an edge
+at your SLO threshold. <strong>Done when</strong> p50/p99 computed from
+buckets match a direct measurement (compare against latencies recorded
+by your load generator) to within a bucket width — with default buckets
+first, so you see them disagree.</li>
+<li>Aggregate across instances correctly. <strong>Done when</strong>
+running three proxy instances and computing fleet p99 with
+<code>histogram_quantile(sum by (le) ...)</code> gives a defensible
+number — and you've also computed the average of per-instance p99s and
+can state how far off it is.</li>
+<li>Deliberately add a raw-path label, run a load test, and watch series
+count grow. <strong>Done when</strong> you've seen it climb into the
+thousands, then fixed it with route templating and confirmed it's
+bounded by the route table size.</li>
+<li>Pre-resolve label handles on the hot path and profile (<a href="04-profiling.html"><code>08-observability/04-profiling.md</code></a>).
+<strong>Done when</strong> you can state metrics' CPU cost as a
+percentage, before and after.</li>
+<li>Watch <code>/metrics</code> render time as its own metric.
+<strong>Done when</strong> you know how long a scrape takes at your
+current series count and how that compares to your scrape interval.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="01-logging.html"><code>08-observability/01-logging.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="03-tracing.html"><code>08-observability/03-tracing.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

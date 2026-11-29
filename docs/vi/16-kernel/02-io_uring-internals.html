@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>io_uring Internals</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/16-kernel/02-io_uring-internals.html">English</a></header>
+<main>
+<h1 id="io_uring-internals">io_uring Internals</h1>
+<p><a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>
+nói về việc dùng <code>io_uring</code> từ phía ứng dụng. File này nói về
+cơ chế submission/completion bên dưới khiến nó khác <em>về bản chất</em>
+so với epoll, chứ không chỉ là một phiên bản nhanh hơn.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="hai-ring-buffer-chia-sẻ-với-kernel">Hai ring buffer, chia sẻ với
+kernel</h3>
+<p><code>io_uring</code> thiết lập một <strong>submission queue
+(SQ)</strong> và <strong>completion queue (CQ)</strong> dưới dạng các
+vùng nhớ được <code>mmap</code> vào cả process lẫn kernel — không cần
+copy để đưa request cho kernel hay đọc kết quả trả về, vì cả hai phía
+đều đọc/ghi trên cùng một vùng nhớ. Một submission queue entry
+(<strong>SQE</strong>) mô tả một thao tác: syscall-tương-đương nào
+(<code>read</code>, <code>write</code>, <code>accept</code>,
+<code>connect</code>, ...), fd nào, buffer nào, offset nào. Một
+completion queue entry (<strong>CQE</strong>) báo cáo kết quả khi kernel
+hoàn tất. Submit nhiều thao tác nghĩa là ghi nhiều SQE vào ring, chứ
+không phải gọi nhiều syscall.</p>
+<h3 id="vì-sao-đây-là-một-mô-hình-khác-epoll-chứ-không-chỉ-nhanh-hơn">Vì
+sao đây là một mô hình khác epoll, chứ không chỉ nhanh hơn</h3>
+<p>epoll chỉ báo cho bạn biết một fd đang <em>sẵn sàng</em> —
+<code>read()</code>/<code>write()</code> thực tế vẫn là một syscall bình
+thường, có thể block, mà bạn tự gọi sau đó. Với file I/O nói riêng, "sẵn
+sàng" không thực sự có định nghĩa rõ ràng như với socket, đó là lý do
+async file I/O dưới mô hình epoll luôn phải đẩy sang một thread pool
+blocking (vấn đề cooperative-scheduling ở <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a> — đây
+chính xác là lý do <code>tokio::fs</code> làm vậy). Các thao tác
+<code>io_uring</code> thực sự bất đồng bộ ở tầng kernel cho mọi thao tác
+nó hỗ trợ, kể cả đọc file: bạn submit SQE và nhận CQE khi xong, không có
+syscall block nào trên thread gọi ở bất kỳ thời điểm nào.</p>
+<h3 id="registeredfixed-buffer">Registered/fixed buffer</h3>
+<p>Truyền một con trỏ userspace thô trong SQE nghĩa là kernel phải
+validate và pin nó lại từ đầu ở mỗi thao tác. Đăng ký trước một tập
+buffer một lần (<code>io_uring_register_buffers</code>) và tham chiếu
+chúng bằng index trong các SQE sau đó bỏ qua việc validate mỗi-thao-tác
+đó — một lợi ích throughput thực sự ở tốc độ thao tác cao, đổi lại bạn
+phải tự quản lý một buffer pool cố định (xem <a href="../14-memory/04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a>).</p>
+<h3 id="sqpoll-bỏ-qua-hoàn-toàn-syscall-submission">SQPOLL: bỏ qua hoàn
+toàn syscall submission</h3>
+<p>Bình thường, sau khi ghi SQE vào ring, bạn vẫn cần một syscall
+<code>io_uring_enter</code> để báo kernel rằng có việc mới. Ở chế độ
+<code>SQPOLL</code>, một kernel thread riêng liên tục poll ring SQ, nên
+một bên submit bận rộn không bao giờ cần gọi <code>io_uring_enter</code>
+để submit nữa — chỉ thuần ghi ring buffer, không có syscall nào trong
+loop. Đổi lại một CPU core (kernel thread polling) để loại bỏ hoàn toàn
+overhead syscall submission; chỉ đáng làm ở tốc độ thao tác rất cao.</p>
+<h3 id="gotcha-vấn-đề-khả-dụng-và-bề-mặt-tấn-công-là-có-thật">Gotcha:
+vấn đề khả dụng và bề mặt tấn công là có thật</h3>
+<p><code>io_uring</code> có lịch sử các CVE leo thang đặc quyền
+(privilege escalation) ngay trong chính code của nó — đủ nhiều để một số
+môi trường (seccomp profile mặc định của Docker ở một số thời điểm,
+ChromeOS, một số nền tảng cloud có quản lý) đã tắt hoặc hạn chế nó hoàn
+toàn. Kiểm tra phiên bản kernel thực tế của môi trường triển khai và
+allow-list syscall trước khi thiết kế <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> phụ thuộc cứng vào nó; coi nó
+là một tối ưu có fallback, không phải một nền tảng.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Đọc source của crate <code>io-uring</code> hoặc
+<code>tokio-uring</code> để xem nó ánh xạ việc submit SQE và complete
+CQE lên future/waker của Rust như thế nào.</li>
+<li>Benchmark latency đọc file lạnh (cold, nằm trên disk) qua đường
+<code>tokio::fs</code> truyền thống (đẩy qua thread pool) so với đường
+dựa trên <code>io_uring</code>, trên một hệ thống có cả hai.</li>
+<li>Đăng ký một tập fixed buffer và so sánh overhead mỗi-thao-tác so với
+truyền con trỏ thô, ở tốc độ thao tác cao.</li>
+<li>Kiểm tra xem môi trường triển khai thực tế của bạn (một container
+image, một loại cloud VM cụ thể) có cho phép syscall
+<code>io_uring</code> hay không —
+<code>docker run --security-opt seccomp=...</code> hoặc docs của nền
+tảng — trước khi giả định nó khả dụng trong production.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-epoll-internals.html"><code>16-kernel/01-epoll-internals.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a> →</p>
+
+</main>
+</body>
+</html>

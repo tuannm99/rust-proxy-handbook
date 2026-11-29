@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tokio Internals</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/04-runtime/01-tokio.html">Tiếng Việt</a></header>
+<main>
+<h1 id="tokio-internals">Tokio Internals</h1>
+<p>Reactor, executor, scheduler.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="reactor">Reactor</h3>
+<p>The reactor owns the OS event source (epoll on Linux, see <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>)
+and turns readiness events into wakeups. Every
+<code>TcpStream</code>/<code>TcpListener</code> registers its fd with
+the reactor once; when epoll reports the fd readable, the reactor finds
+the <code>Waker</code> associated with the task blocked on that fd and
+calls <code>.wake()</code>. The reactor does not run your code — it only
+decides <em>when</em> a task deserves another <code>poll()</code>.</p>
+<h3 id="executor--work-stealing-scheduler">Executor &amp; work-stealing
+scheduler</h3>
+<p>Tokio's multi-threaded executor runs N worker threads, each with a
+local run queue, plus a global injection queue. Idle workers steal tasks
+from busy workers' queues instead of blocking, which keeps CPUs busy
+without a central lock on every schedule. <code>tokio::spawn</code> puts
+a task on the current worker's local queue; cheap, but it means a burst
+of spawns from one connection can starve other workers until the next
+steal.</p>
+<pre class="rust"><code>#[tokio::main] // multi-threaded runtime, one worker per core by default
+async fn main() {
+    tokio::spawn(handle_connection(socket)); // scheduled on some worker, not necessarily this one
+}</code></pre>
+<h3 id="blocking-work-vs-spawn_blocking">Blocking work vs
+<code>spawn_blocking</code></h3>
+<p>A <code>.await</code> point is a promise that the current poll won't
+block the OS thread. Anything that can block for real (sync file I/O,
+CPU-heavy compression, a blocking mutex, a call into a sync C library)
+must go through <code>tokio::task::spawn_blocking</code>, which runs it
+on a separate blocking-thread pool. Forgetting this is the single most
+common way to accidentally stall an entire worker thread — and every
+task scheduled on that worker — under load.</p>
+<h3 id="why-tokiospawn-needs-move-static--send">Why
+<code>tokio::spawn</code> needs <code>move</code> (<code>'static</code>
++ <code>Send</code>)</h3>
+<p><code>tokio::spawn</code> hands the future to some worker thread and
+returns at once, so the task may still be running after the function
+that spawned it has returned. That is why the future must be
+<code>'static</code>: it cannot borrow anything from the spawner's stack
+frame. It must also be <code>Send</code>, because a worker other than
+the current one may pick it up (and, after any <code>.await</code>,
+resume it on yet another).</p>
+<pre class="rust"><code>let n = 5;
+tokio::spawn(async move { println!(&quot;{n}&quot;); }); // `move` copies/moves n into the task
+// without `move`: error — the async block may outlive `n`</code></pre>
+<p>Same rule for <code>std::thread::spawn(|| ...)</code>. Shared data
+goes in by moving an owned handle (an <code>Arc</code> clone, a channel
+sender), not by borrowing. See <a href="../03-rust/09-iterators-and-closures.html"><code>03-rust/09-iterators-and-closures.md</code></a>
+for the <code>Fn</code>/<code>FnMut</code>/<code>FnOnce</code> side of
+closures: <code>move</code> is about <em>where the captured value
+lives</em>, not about which <code>Fn*</code> trait the closure
+implements.</p>
+<h3 id="cooperative-scheduling--starvation">Cooperative scheduling &amp;
+starvation</h3>
+<p>Tokio budgets a number of polls per task before forcing a yield back
+to the scheduler (<code>tokio::task::coop</code>), so one task that's
+always immediately ready (e.g. a tight loop over an in-memory channel)
+can't monopolize a worker thread forever. This matters for a proxy: a
+hot upstream connection pumping data should not starve health-check
+tasks on the same worker.</p>
+<h3 id="why-this-matters-for-a-proxy">Why this matters for a proxy</h3>
+<p>A reverse proxy is fundamentally "read from one socket, write to
+another, repeat, times tens of thousands of connections." Tokio's job is
+to make that cheap: one task per connection (not one thread),
+non-blocking I/O multiplexed through a handful of OS threads, and a
+scheduler that keeps all cores busy. Getting the reactor/executor split
+wrong (e.g. blocking a worker thread) degrades every connection on that
+worker, not just the slow one.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In the hand-rolled executor you'll build in <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>'s
+exercise (a scratch project, not part of this workspace), poll a
+<code>Vec</code> of futures in a loop with a no-op waker, and observe it
+busy-spins instead of sleeping — this is <em>why</em> a real reactor +
+waker exist.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>, log
+which OS thread ID handles each connection
+(<code>std::thread::current().id()</code>) and confirm connections are
+spread across workers.</li>
+<li>Deliberately call a blocking <code>std::thread::sleep</code> inside
+an async handler in <code>tcp-server</code> and observe other
+connections stall; fix it with <code>tokio::time::sleep</code> and again
+with <code>spawn_blocking</code>, and compare.</li>
+<li>Read the tokio worker metrics
+(<code>tokio::runtime::Handle::metrics()</code>; steal counts
+specifically need <code>RUSTFLAGS="--cfg tokio_unstable"</code>, the
+stable subset only covers worker count, alive tasks, and global queue
+depth) and print steal counts under concurrent load.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>04-runtime/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-waker.html"><code>04-runtime/02-waker.md</code></a> →</p>
+
+</main>
+</body>
+</html>

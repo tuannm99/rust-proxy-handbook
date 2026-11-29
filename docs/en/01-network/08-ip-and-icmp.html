@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The IP Layer: Packets, Routing, Fragmentation, ICMP</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/08-ip-and-icmp.html">Tiếng Việt</a></header>
+<main>
+<h1 id="the-ip-layer-packets-routing-fragmentation-icmp">The IP Layer:
+Packets, Routing, Fragmentation, ICMP</h1>
+<p>What an IP packet is, how routers decide where it goes next, what
+happens when it is too big, and how the network reports problems. Builds
+on <a href="02-addressing.html"><code>02-addressing.md</code></a>
+(addresses, CIDR, NAT) and <a href="07-link-layer.html"><code>07-link-layer.md</code></a> (frames,
+ARP).</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-ipv4-header-what-a-router-actually-reads">The IPv4 header:
+what a router actually reads</h3>
+<p>An IPv4 header is 20 bytes (more with options). The fields you need
+to know:</p>
+<pre class="text"><code> version | header len | DSCP/ECN | total length
+ identification | flags (DF, MF) | fragment offset
+ TTL | protocol (6=TCP, 17=UDP, 1=ICMP) | header checksum
+ source IP
+ destination IP</code></pre>
+<ul>
+<li><strong>Total length</strong> is the packet's size including the
+header, up to 65535.</li>
+<li><strong>TTL</strong> (time to live) is decremented by every router;
+at 0 the packet is dropped and the router reports it. This stops routing
+loops from circulating packets forever — and it is the trick
+<code>traceroute</code> uses.</li>
+<li><strong>Protocol</strong> tells the receiving kernel which transport
+to hand the payload to: TCP, UDP, ICMP.</li>
+<li>A router <strong>never looks past the IP header</strong> for plain
+forwarding, which is why an L3 device cannot make decisions on HTTP
+paths or even ports (a firewall or NAT looking at ports is doing extra,
+stateful work).</li>
+</ul>
+<h3 id="routing-longest-prefix-match-hop-by-hop">Routing: longest-prefix
+match, hop by hop</h3>
+<p>Every host and router holds a <strong>routing table</strong>: a list
+of <code>prefix -&gt; next hop, interface</code>. To forward a packet it
+finds the entries whose prefix contains the destination and picks the
+<strong>most specific</strong> (longest prefix) one.
+<code>0.0.0.0/0</code> is the <strong>default route</strong>: "anything
+I don't know goes to the gateway."</p>
+<pre class="text"><code>$ ip route
+default via 10.0.0.1 dev eth0
+10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.5
+172.17.0.0/16 dev docker0 scope link</code></pre>
+<p>Destination <code>10.0.0.9</code> matches <code>/24</code> (direct,
+ARP for it); <code>8.8.8.8</code> only matches the default (ARP for
+<code>10.0.0.1</code>, hand it the packet). Routing is
+<strong>per-packet and per-hop</strong>: no router knows the whole path,
+each makes a local decision, and the forward path and return path may
+differ (<strong>asymmetric routing</strong>). Asymmetry is invisible to
+TCP but breaks stateful firewalls and NAT that see only one direction. A
+Linux box forwards packets between interfaces only if
+<code>net.ipv4.ip_forward=1</code> — which is what makes it a router (or
+a container host's NAT gateway). Routing tables are filled by hand, by
+DHCP, or by protocols (OSPF, BGP) — BGP is how the whole internet agrees
+on which networks live where, and <strong>anycast</strong> (the same IP
+announced from many places; routing picks the nearest) is how CDNs and
+public DNS resolvers like <code>1.1.1.1</code> work.</p>
+<h3 id="mtu-fragmentation-and-path-mtu-discovery">MTU, fragmentation,
+and Path MTU Discovery</h3>
+<p>A link's MTU limits packet size (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>). When a
+router must forward a packet larger than the next link's MTU, IPv4
+offers two outcomes depending on the <strong>DF</strong> (Don't
+Fragment) bit:</p>
+<ul>
+<li>DF clear: the router <strong>fragments</strong> the packet; the
+destination reassembles. Fragmentation is slow, fragile (lose one
+fragment, lose the whole packet) and a classic attack surface.</li>
+<li>DF set: the router <strong>drops</strong> it and sends back an ICMP
+"Fragmentation Needed" message carrying the next-hop MTU.</li>
+</ul>
+<p>TCP sets DF and uses this feedback — <strong>Path MTU Discovery
+(PMTUD)</strong> — to discover the smallest MTU on the path and shrink
+its segment size. IPv6 has no router fragmentation at all; only the
+sender may fragment.</p>
+<p><strong>Gotcha — the PMTUD black hole.</strong> If a firewall drops
+<em>all</em> ICMP (a common misguided hardening), those "too big"
+messages never arrive. Small packets (the handshake, short requests)
+work; the first full-size segment of a large response vanishes and the
+connection <strong>hangs</strong> — the classic "I can connect, small
+pages load, big ones stall" symptom, especially over VPNs and tunnels
+with a reduced MTU. The fixes are allowing ICMP type 3 code 4, or
+<strong>MSS clamping</strong> (a router rewrites the MSS option in SYNs
+so both ends send small enough segments).</p>
+<h3 id="icmp-the-networks-error-and-diagnostic-channel">ICMP: the
+network's error and diagnostic channel</h3>
+<p><strong>ICMP</strong> rides inside IP (protocol 1) and carries
+control messages, not application data. The ones to recognize:</p>
+<ul>
+<li><strong>Echo request/reply</strong> — <code>ping</code>.</li>
+<li><strong>Destination unreachable</strong> — with codes: network/host
+unreachable, port unreachable (a UDP packet hit a port with no listener
+— this is how UDP "connection refused" is observed), fragmentation
+needed.</li>
+<li><strong>Time exceeded</strong> — TTL reached 0.
+<code>traceroute</code> sends probes with TTL 1, 2, 3, ... and records
+which router replies "time exceeded" at each step, mapping the
+path.</li>
+<li><strong>Redirect</strong> — a router telling you of a better first
+hop (commonly ignored for security).</li>
+</ul>
+<p>ICMP is not optional plumbing: blocking it wholesale breaks PMTUD and
+makes failures silent instead of fast.</p>
+<h3 id="ipv6-in-one-page">IPv6 in one page</h3>
+<p>128-bit addresses (<code>2001:db8::1</code>), a fixed 40-byte header
+with no checksum and no router fragmentation, <code>::1</code> as
+loopback, <code>fe80::/10</code> <strong>link-local</strong> addresses
+on every interface, <code>/64</code> as the standard subnet size, and
+Neighbor Discovery instead of ARP. For a proxy the practical
+consequences: listen on <code>[::]</code> (a dual-stack socket also
+accepts IPv4 unless <code>IPV6_V6ONLY</code> is set), parse
+<code>[addr]:port</code> in <code>Host</code> headers and config, store
+client IPs as <code>IpAddr</code> (never <code>u32</code>), and expect
+upstream DNS answers to contain both <code>A</code> and
+<code>AAAA</code> (<a href="14-dns.html"><code>14-dns.md</code></a>). NAT
+is rarely needed because addresses are plentiful, so the real client IP
+is more often visible end to end.</p>
+<h3
+id="gotcha-ttl-and-hop-count-as-a-debugging-and-security-tool">Gotcha:
+TTL and hop count as a debugging and security tool</h3>
+<p>Senders start TTL at a known value (commonly 64 on Linux, 128 on
+Windows), so the TTL on a received packet tells you roughly how many
+hops it crossed. Some protocols exploit that: a service that should only
+be spoken to by on-link peers can require TTL 255 (the "GTSM" trick),
+since any packet that crossed a router has a lower value. And because a
+packet lives a bounded number of hops, a routing loop shows up as
+<code>traceroute</code> repeating the same two routers — a loop that
+would otherwise just look like "timeouts".</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>ip route</code> and <code>ip route get 8.8.8.8</code> and
+<code>ip route get 10.0.0.5</code> (adapt to your subnet); explain for
+each which routing entry won and why, naming the prefix length that made
+it most specific.</li>
+<li>Run <code>ping -c3 -M do -s 1472 &lt;host&gt;</code> (DF set, 1472 +
+28 bytes of headers = 1500), then <code>-s 1473</code> and read the
+"Message too long" error; this shows your path MTU with your own eyes.
+Repeat against a host across a VPN if you have one.</li>
+<li>Run <code>traceroute -n 8.8.8.8</code> (or
+<code>mtr -n -c 10 8.8.8.8</code>) and explain each line in terms of TTL
+and ICMP time-exceeded. Capture with
+<code>sudo tcpdump -n -i any icmp</code> while it runs and find the
+probes and the replies.</li>
+<li>Run <code>sysctl net.ipv4.ip_forward</code> and explain what changes
+if you set it to 1; find which Docker/Kubernetes component sets it on a
+container host and why.</li>
+<li>Connect to a UDP port with nothing listening
+(<code>echo hi | nc -u -w1 127.0.0.1 9999</code>) with
+<code>sudo tcpdump -n -i lo icmp</code> running, and find the ICMP
+port-unreachable reply.</li>
+<li>Run <code>ip -6 addr</code> and
+<code>curl -6 -v http://[::1]:8080/</code> against <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>
+after making it listen on <code>[::]</code>; confirm whether an IPv4
+client (<code>curl -4 http://127.0.0.1:8080/</code>) also connects, and
+explain from <code>IPV6_V6ONLY</code> why or why not.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="07-link-layer.html"><code>01-network/07-link-layer.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="09-udp.html"><code>01-network/09-udp.md</code></a> →</p>
+
+</main>
+</body>
+</html>

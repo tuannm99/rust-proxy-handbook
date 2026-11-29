@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time and Timers: Clocks, Timeouts, and Why Wall-Clock Time Lies</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/11-time-and-timers.html">Tiếng Việt</a></header>
+<main>
+<h1
+id="time-and-timers-clocks-timeouts-and-why-wall-clock-time-lies">Time
+and Timers: Clocks, Timeouts, and Why Wall-Clock Time Lies</h1>
+<p>What "now" means to a program, how the kernel delivers "wake me in 30
+seconds," and the clock mistakes that cause proxy bugs: timeouts that
+never fire, negative durations, expired-before-issued tokens.
+Prerequisite for every timeout in <a href="../06-proxy/00-README.html"><code>06-proxy/</code></a> and <a href="../07-security/00-README.html"><code>07-security/</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="two-clocks-two-different-jobs">Two clocks, two different
+jobs</h3>
+<p>Linux offers many clocks; two matter:</p>
+<ul>
+<li><strong><code>CLOCK_REALTIME</code></strong> — wall-clock time
+(seconds since 1970-01-01 UTC). It answers "what time is it for a
+human," is what timestamps in logs, certificates and JWTs mean, and it
+<strong>can jump</strong>: NTP corrects it (small errors by
+<strong>slewing</strong> — running slightly faster or slower; large ones
+by <strong>stepping</strong>), an admin can set it, a VM restored from a
+snapshot wakes up hours behind, and <strong>leap seconds</strong> insert
+a second.</li>
+<li><strong><code>CLOCK_MONOTONIC</code></strong> — time since an
+arbitrary point (boot), which only moves forward at a steady rate and
+never jumps. It answers "how much time <em>elapsed</em>."
+(<code>CLOCK_BOOTTIME</code> is the same but keeps counting through
+suspend.)</li>
+</ul>
+<p>Rust maps them directly: <code>std::time::SystemTime</code> is
+realtime, <code>std::time::Instant</code> is monotonic. <strong>Measure
+durations and implement timeouts with <code>Instant</code>; use
+<code>SystemTime</code> only for timestamps shown to humans or compared
+against other machines' wall-clock.</strong>
+<code>SystemTime::duration_since(earlier)</code> returns an
+<code>Err</code> if the clock went backwards — real production panics
+come from <code>.unwrap()</code> on it.</p>
+<pre class="rust"><code>let start = std::time::Instant::now();
+do_work().await;
+let elapsed = start.elapsed();            // can&#39;t be negative; immune to NTP/steps</code></pre>
+<h3 id="where-wall-clock-time-legitimately-matters">Where wall-clock
+time legitimately matters</h3>
+<p>Some meanings <em>are</em> wall-clock: a TLS certificate's
+<code>notBefore</code>/<code>notAfter</code> (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>), a
+JWT's <code>exp</code>/<code>nbf</code> (<a href="../07-security/02-jwt.html"><code>07-security/02-jwt.md</code></a>),
+HTTP <code>Date</code>, <code>Expires</code> and
+<code>Last-Modified</code> (<a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>).
+Different machines disagree by milliseconds to seconds, so verifiers
+allow <strong>clock skew</strong> (a leeway of seconds–minutes) — a
+token "issued in the future" by a few seconds is normal, not an attack.
+A proxy host with a badly drifting clock rejects valid certificates and
+tokens and produces nonsense log ordering; run an NTP client
+(<code>chronyd</code>, <code>systemd-timesyncd</code>) and alert on
+drift.</p>
+<h3 id="how-a-program-waits-from-sleep-to-epoll_wait">How a program
+waits: from <code>sleep</code> to <code>epoll_wait</code></h3>
+<p>Waiting for time is just blocking with a deadline.
+<code>nanosleep</code> parks a thread until a time. An event loop
+instead passes the <strong>next deadline</strong> as the
+<em>timeout</em> argument of <code>epoll_wait</code> (<a href="14-epoll.html"><code>14-epoll.md</code></a>): it wakes when an fd is
+ready <em>or</em> when the earliest timer is due, whichever first.
+Alternatively <strong><code>timerfd</code></strong> exposes a kernel
+timer as an fd that becomes readable on expiry, so timers join the same
+<code>epoll</code> set as sockets (<a href="10-ipc.html"><code>10-ipc.md</code></a>). The kernel implements
+these on <strong>high-resolution timers</strong>
+(<code>hrtimers</code>), sub-microsecond in principle, though real
+wake-ups have scheduling jitter of tens of microseconds to milliseconds
+under load (<a href="12-cpu-scheduling.html"><code>12-cpu-scheduling.md</code></a>); a
+timer means "not before," never "exactly at."</p>
+<h3 id="how-tokio-does-timers">How tokio does timers</h3>
+<p>A runtime may have <strong>tens of thousands of pending
+timeouts</strong> (one per connection, per request). Asking the kernel
+for each would be wasteful, so tokio keeps its own <strong>hierarchical
+timer wheel</strong> — an array of buckets indexed by expiry time giving
+O(1) insert and cancel — and arms a <strong>single</strong> kernel wait
+for the earliest deadline (<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>;
+the wheel as a data structure is in <a href="../13-algorithms/priority-queue.html"><code>13-algorithms/priority-queue.md</code></a>).
+Resolution is ~1 ms;
+<code>tokio::time::sleep(Duration::from_micros(10))</code> does not give
+10 µs. <code>tokio::time::timeout(d, fut)</code> races a future against
+a timer; when the timer wins the future is <strong>dropped</strong>
+(cancelled) — so whatever it was doing stops at its next
+<code>.await</code> (<a href="../04-runtime/04-structured-concurrency.html"><code>04-runtime/04-structured-concurrency.md</code></a>).
+In tests, <code>tokio::time::pause()</code> replaces the clock with a
+virtual one that auto-advances, making 30-second-timeout tests instant
+and deterministic.</p>
+<h3 id="timeouts-are-the-proxys-central-safety-mechanism">Timeouts are
+the proxy's central safety mechanism</h3>
+<p>Every wait a proxy performs needs a timeout, because a peer that
+never answers otherwise holds a connection, a task and memory forever
+(<a href="../07-security/10-slowloris.html"><code>07-security/10-slowloris.md</code></a>):</p>
+<ul>
+<li><strong>connect</strong> (the TCP handshake to an upstream),</li>
+<li><strong>TLS handshake</strong>,</li>
+<li><strong>read headers / read body</strong> (per-read idle,
+<em>and</em> a total cap),</li>
+<li><strong>upstream response</strong> (time to first byte, then idle
+between chunks),</li>
+<li><strong>idle keep-alive</strong> (<a href="../05-http-stack/05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>),</li>
+<li><strong>total request deadline</strong>.</li>
+</ul>
+<p>Two designs matter. Distinguish an <strong>idle timeout</strong>
+(reset on each byte) from a <strong>total deadline</strong> (a hard
+cap): idle alone lets a slow-drip client hold a connection indefinitely.
+And <strong>propagate a deadline</strong>: if the client gave up after 5
+s, an upstream call that can finish in 4 s <em>after</em> 3 s have
+passed is wasted; convert the remaining budget into each hop's timeout,
+and don't retry past the deadline (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>).
+Timeouts also nest awkwardly: if the proxy's upstream timeout exceeds
+the client's, the proxy works for a client that left (<a href="../01-network/21-life-of-a-request.html"><code>01-network/21-life-of-a-request.md</code></a>).</p>
+<h3 id="reading-the-time-is-nearly-free-vdso">Reading the time is nearly
+free: vDSO</h3>
+<p><code>clock_gettime</code> is called constantly (every log line,
+every <code>Instant::now()</code>). Linux maps a small kernel-provided
+page, the <strong>vDSO</strong>, into each process so the call reads the
+clock <strong>without a syscall</strong> — tens of nanoseconds. (Some
+virtualized clock sources, e.g. certain Xen setups, disable this and
+make <code>Instant::now()</code> a real syscall; <code>strace</code>
+showing endless <code>clock_gettime</code> is the tell.) Still, reading
+the time per byte or per tiny event is waste: read it once per
+batch.</p>
+<h3 id="expiring-things-ttls-and-caches">Expiring things: TTLs and
+caches</h3>
+<p>Cache entries, DNS answers, rate-limit windows, circuit-breaker
+cooldowns, health-check intervals and pool idle reaping all expire.
+Store an <strong>expiry <code>Instant</code></strong> (monotonic), not a
+<code>SystemTime</code>, so a clock step can't make an entry live
+forever or die instantly, and prefer <em>lazy expiry on access plus a
+periodic sweep</em> over one timer per entry (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>,
+<a href="../06-proxy/06-circuit-breaker.html"><code>06-proxy/06-circuit-breaker.md</code></a>).
+<strong>Jitter</strong> TTLs (randomize ±10%) so entries created
+together don't all expire together and stampede the upstream (<a href="../05-http-stack/09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>).</p>
+<h3 id="gotcha-sleeping-a-thread-inside-async-code">Gotcha: sleeping a
+thread inside async code</h3>
+<p><code>std::thread::sleep</code> in an async task blocks the <em>whole
+worker thread</em> (no <code>.await</code> yield), starving every other
+task on it — and the symptom is timeouts firing late everywhere. Use
+<code>tokio::time::sleep</code>. The same applies to any blocking call;
+see <a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a>.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Print <code>date +%s</code>, <code>cat /proc/uptime</code>, and
+<code>chronyc tracking</code> (or
+<code>timedatectl timesync-status</code>); explain which of these is
+realtime and which monotonic. Write a scratch Rust program that prints
+<code>SystemTime::now()</code> and <code>Instant::now()</code> deltas
+every second, then <code>sudo date -s '-1 hour'</code> while it runs and
+show which clock jumped and what <code>duration_since</code>
+returns.</li>
+<li><code>strace -f -c</code> a small loop calling
+<code>Instant::now()</code> 10 million times and confirm
+<code>clock_gettime</code> doesn't appear (vDSO); then time the loop to
+get ns per call.</li>
+<li>Write a scratch tokio program with 100,000 <code>sleep(10s)</code>
+tasks and measure its CPU and RSS; then start <code>strace -f -c</code>
+and confirm the syscall count is tiny, i.e. the timer wheel multiplexes
+them.</li>
+<li>Reproduce the blocking-sleep bug: spawn many tasks that
+<code>std::thread::sleep(50ms)</code> vs
+<code>tokio::time::sleep(50ms)</code> on a single-worker runtime
+(<code>flavor = "current_thread"</code>) and measure how late other
+timers fire.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+add connect, upstream-response and total-request timeouts, then verify
+each with a deliberately slow upstream (<code>nc -l</code> that never
+replies, or a handler that <code>sleep</code>s) that the right status
+(<code>504</code>, <a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>)
+is returned and the connection is closed, and with a slow-drip client
+that only a total deadline stops it.</li>
+<li>Use <code>tokio::time::pause()</code>/<code>advance</code> to
+unit-test a TTL cache's expiry and a retry backoff without real
+sleeping.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="10-ipc.html"><code>02-linux/10-ipc.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="12-cpu-scheduling.html"><code>02-linux/12-cpu-scheduling.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

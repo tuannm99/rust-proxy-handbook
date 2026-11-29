@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Byte Streams, Packets, and Connections</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/03-byte-streams.html">Tiếng Việt</a></header>
+<main>
+<h1 id="byte-streams-packets-and-connections">Byte Streams, Packets, and
+Connections</h1>
+<p>Part of the from-scratch fundamentals series — see <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+for the full index. This file covers the single most important mental
+model for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> and
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-byte-stream-illusion">The byte-stream illusion</h3>
+<p>TCP presents your application with what <em>looks like</em> a
+continuous stream of bytes — you call <code>read()</code>, you get
+bytes; you call <code>write()</code>, bytes go out. It feels like
+writing to a file. Underneath, none of that is true at the network
+level: the data actually travels as discrete <strong>packets</strong>
+(at the IP layer) carrying TCP <strong>segments</strong>, each with its
+own header, each routed independently, each possibly arriving in a
+different order than it was sent (TCP reassembles them in order before
+handing bytes to your program).</p>
+<p>The illusion TCP maintains is <em>ordering</em> and
+<em>completeness</em> — the bytes you read are in the order they were
+written, and none are missing. It makes <strong>no promise about
+grouping</strong>. If the sender calls <code>write()</code> once with
+10,000 bytes, the receiver might see that arrive as one
+<code>read()</code> of 10,000 bytes, or five <code>read()</code>s of
+2,000 each, or one <code>read()</code> of 3 bytes followed by a
+<code>read()</code> of the remaining 9,997 — the network, the kernel's
+buffers, and timing all influence this, and your application has no
+control over it and cannot assume anything about it.</p>
+<p>This is exactly why <code>01-http-parser</code>'s guide insists on
+incremental parsing (<code>ParseStatus::Partial</code>) instead of "read
+the whole request in one call" — there is no such thing as "the whole
+request in one call." A single <code>read()</code> returning 3 bytes of
+a 2,000-byte request is not a bug or an edge case; it is completely
+normal TCP behavior that your code must handle every time, not just on a
+bad day.</p>
+<h3
+id="packets-segments-datagrams--the-same-idea-different-layers">Packets,
+segments, datagrams — the same idea, different layers</h3>
+<p>The terms differ by which layer you're talking about, and it's worth
+knowing which is which because you'll see all three:</p>
+<ul>
+<li><strong>Packet</strong> — the general term, usually meaning an IP
+packet: an IP header plus whatever the layer above put inside it.</li>
+<li><strong>Segment</strong> — a TCP packet specifically: TCP's header
+(sequence number, ack number, flags, window size) plus a chunk of your
+stream's bytes.</li>
+<li><strong>Datagram</strong> — a UDP packet: UDP's much smaller header
+plus one complete, self-contained message. Unlike a TCP segment, a UDP
+datagram is not part of a stream — the application gets it whole or not
+at all.</li>
+</ul>
+<h3 id="connection-oriented-vs-connectionless">Connection-oriented vs
+connectionless</h3>
+<p>TCP is <strong>connection-oriented</strong>: before any data flows,
+both sides exchange a handshake (see the next section) to agree they're
+both there and synchronize state. Both ends then track that connection's
+state for its whole lifetime — sequence numbers, unacknowledged data,
+buffer sizes. This state is what makes reliability and ordering
+possible, and it's also what makes a TCP connection a real, stateful
+<em>resource</em> on both machines (see <a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>
+for what that state costs at scale, and <a href="02-addressing.html"><code>02-addressing.md</code></a> for the
+4-tuple that identifies it).</p>
+<p>UDP is <strong>connectionless</strong>: a datagram just goes out,
+with no handshake, no acknowledgment, no guaranteed order, no automatic
+retransmission. If you need those properties over UDP, your application
+layer has to build them itself. This sounds strictly worse, and for a
+normal request/response it usually is — but it's also why
+<strong>QUIC</strong> (the transport underneath HTTP/3, see <a href="18-http3.html"><code>01-network/18-http3.md</code></a>) is built on
+UDP rather than TCP: TCP's in-kernel, one-size-fits-all reliability
+creates head-of-line blocking that HTTP/2 suffers from at the
+multiplexed-stream level (<a href="17-http2.html"><code>01-network/17-http2.md</code></a>), and QUIC
+reimplements reliability <em>per-stream</em>, in userspace, specifically
+to avoid that — something you can't do on top of TCP because TCP's
+ordering guarantee applies to the whole connection, not per logical
+stream.</p>
+<h3 id="handshakes-agreeing-on-state-before-exchanging-data">Handshakes:
+agreeing on state before exchanging data</h3>
+<p>A "handshake" is any exchange where both sides agree on shared state
+before real data flows — you'll meet this word three separate times in
+this directory, each a different instance of the same idea:</p>
+<ul>
+<li><strong>TCP's 3-way handshake</strong> (<a href="12-tcp.html"><code>12-tcp.md</code></a>) agrees on connection state
+and initial sequence numbers.</li>
+<li><strong>TLS's handshake</strong> (<a href="19-tls.html"><code>19-tls.md</code></a>) agrees on encryption keys
+and which protocol version/cipher to use.</li>
+<li><strong>HTTP/1.1's <code>Upgrade</code> handshake</strong> (<a href="../05-http-stack/10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>)
+agrees to stop speaking HTTP and start speaking a different protocol on
+the same connection.</li>
+</ul>
+<p>Recognizing "this is a handshake" tells you what to expect: a fixed
+back-and-forth exchange, state that both sides must now agree on, and a
+failure mode where one side thinks the handshake succeeded and the other
+doesn't (which is where a lot of real bugs live).</p>
+<h3 id="stateful-vs-stateless-at-the-application-level">Stateful vs
+stateless, at the application level</h3>
+<p>The connection-level distinction above (TCP tracks state, UDP
+doesn't) has an application-level echo worth naming separately:
+<strong>stateless</strong> protocols (plain HTTP/1.1 request/response,
+at the semantic level — see <a href="15-http.html"><code>01-network/15-http.md</code></a>) treat every
+request independently, with no memory of previous ones;
+<strong>stateful</strong> interactions (a WebSocket session, an
+authenticated session tracked via cookies) require the server to
+remember something between exchanges. A proxy that load-balances
+stateless requests can send each one anywhere (<a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>'s
+round robin); a proxy fronting stateful interactions needs affinity
+(consistent hashing) or the state has to live somewhere shared, not on
+one instance.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>,
+write a test client that sends a 10,000-byte payload in a single
+<code>write_all</code> call, but have the <em>server</em> read with a
+256-byte buffer and log how many <code>read()</code> calls it took to
+receive it all. Confirm the count is not <code>10000 / 256</code>
+exactly, and explain why from the byte-stream section above.</li>
+<li>Capture a UDP exchange (e.g. a DNS query:
+<code>tcpdump -i lo udp port 53</code> while running
+<code>dig @127.0.0.1 example.com</code> against a local resolver, or
+just any UDP traffic you can generate) and a TCP exchange side by side;
+identify the handshake in the TCP capture and confirm there is none in
+the UDP one.</li>
+<li>Write down, in one sentence each, what state a TCP connection is
+tracking that a UDP "connection" (really just a fixed 4-tuple you're
+choosing to reuse) is not.</li>
+<li>Read <a href="12-tcp.html"><code>01-network/12-tcp.md</code></a>'s
+3-way handshake section and <a href="19-tls.html"><code>01-network/19-tls.md</code></a>'s handshake
+section back to back; list what each one is agreeing on, using the
+framing from this file.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-addressing.html"><code>01-network/02-addressing.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="04-latency-throughput.html"><code>01-network/04-latency-throughput.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TLS</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/19-tls.html">Tiếng Việt</a></header>
+<main>
+<h1 id="tls">TLS</h1>
+<p>Handshake, SNI, ALPN, mTLS, session resumption. If "asymmetric
+encryption," "certificate chain," or "digital signature" aren't already
+precise terms, read <a href="06-crypto-basics.html"><code>01-network/06-crypto-basics.md</code></a>
+first — this file assumes them.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-tls-13-handshake">The TLS 1.3 handshake</h3>
+<p>Client and server negotiate a cipher suite, exchange (EC)DHE key
+shares, and derive session keys — TLS 1.3 does this in one round trip
+(vs two for TLS 1.2), with the server's certificate itself encrypted
+once keys are derived. A proxy terminating TLS sits exactly here: it
+holds the private key, completes the handshake with the client, and
+(usually) speaks plaintext or a <em>separate</em> TLS session to the
+upstream.</p>
+<h3 id="sni-server-name-indication">SNI (Server Name Indication)</h3>
+<p>The client sends the target hostname in cleartext during the
+handshake (before the server picks a certificate), which is how one
+proxy on one IP can terminate TLS for many different domains/certs —
+pick the cert based on SNI, not on the IP the request arrived on.
+Gotcha: SNI is sent in cleartext by default (ECH/Encrypted Client Hello
+is the fix, not yet universal), so a proxy can route on it but shouldn't
+assume it's private.</p>
+<h3 id="alpn-application-layer-protocol-negotiation">ALPN
+(Application-Layer Protocol Negotiation)</h3>
+<p>Negotiated inside the same handshake, ALPN is how client and server
+agree on HTTP/1.1 vs HTTP/2 (<code>h2</code>) before any HTTP bytes are
+exchanged — this is what lets <code>hyper-util</code>'s auto server in
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>
+pick the right protocol without a separate port per version.</p>
+<pre class="rust"><code>// tokio-rustls: advertise HTTP/2 then HTTP/1.1 via ALPN
+let mut config = rustls::ServerConfig::builder()
+    .with_no_client_auth()
+    .with_single_cert(cert_chain, private_key)?;
+config.alpn_protocols = vec![b&quot;h2&quot;.to_vec(), b&quot;http/1.1&quot;.to_vec()];</code></pre>
+<h3 id="mtls-mutual-tls">mTLS (mutual TLS)</h3>
+<p>The server also requests and verifies a client certificate,
+authenticating the client at the transport layer instead of (or in
+addition to) an application-layer token. Common at the proxy layer for
+service-to-service trust inside a private network — tie to <a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>
+for how this composes with JWT-based auth for end-user requests.</p>
+<h3 id="session-resumption">Session resumption</h3>
+<p>Session tickets (or session IDs) let a returning client skip the full
+handshake on a new connection, cutting a round trip. For a proxy, this
+matters most under high connection churn — resumption support (and its
+key rotation) directly affects tail latency for clients reconnecting
+frequently. Gotcha: 0-RTT-style resumption reintroduces replay risk
+similar to QUIC 0-RTT (<a href="18-http3.html"><code>18-http3.md</code></a>) — apply the same "only
+for idempotent requests" caution.</p>
+<h3 id="certificate-management">Certificate management</h3>
+<p>A production proxy needs certs issued, renewed (typically via
+ACME/Let's Encrypt), and reloaded <em>without</em> dropping existing
+connections or requiring a restart — this is why <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> treats cert reload as a
+config-reload concern, see <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>.</p>
+<h3 id="a-local-ca-for-testing">A local CA for testing</h3>
+<p><code>curl --cacert</code> needs a certificate that chains to a CA
+you trust, so make two things: a CA, and a server ("leaf") certificate
+signed by it. Serving the CA certificate itself is fragile: curl may
+accept it, but a rustls-based client (like the <code>quinn</code> client
+in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/09-http3"><code>labs/09-http3</code></a>) rejects
+a CA certificate presented as a server certificate. Modern clients also
+ignore the subject <code>CN</code> and match the hostname only against
+the <strong>Subject Alternative Name</strong> (SAN) list, so a leaf
+without a SAN fails verification even though it "has the right
+name".</p>
+<pre class="sh"><code># 1. the CA: a self-signed certificate plus its key (CA:TRUE is set by default)
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem \
+  -days 365 -subj &quot;/CN=Lab CA&quot;
+# 2. a key and signing request for the server
+openssl req -newkey rsa:2048 -nodes -keyout a.key -out a.csr -subj &quot;/CN=a.test&quot;
+# 3. the CA signs it, adding the SAN list the client will match against
+printf &quot;subjectAltName=DNS:a.test,DNS:localhost,IP:127.0.0.1\n&quot; &gt; a.ext
+openssl x509 -req -in a.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+  -out a.pem -days 30 -extfile a.ext
+openssl verify -CAfile ca.pem a.pem        # must print &quot;a.pem: OK&quot;</code></pre>
+<p>Repeat steps 2-3 with <code>b.test</code> for the second hostname.
+The server loads <code>a.pem</code> + <code>a.key</code>. Clients get
+<code>ca.pem</code>:
+<code>curl --cacert ca.pem https://localhost:8443/</code>. To test a
+name that doesn't resolve, pin it:
+<code>curl --cacert ca.pem --resolve a.test:8443:127.0.0.1 https://a.test:8443/</code>.
+<code>openssl s_client -connect 127.0.0.1:8443 -servername a.test -CAfile ca.pem</code>
+shows which certificate came back (<code>subject=</code>) and the
+negotiated ALPN (<code>ALPN protocol:</code>).</p>
+<h3 id="rustls-and-tokio-rustls-in-practice">rustls and tokio-rustls in
+practice</h3>
+<p>The pieces, in the order a connection uses them:</p>
+<ul>
+<li><strong>A crypto provider.</strong> rustls 0.23 does no cryptography
+itself. It uses a provider: <code>aws-lc-rs</code> (the default feature)
+or <code>ring</code>. With exactly one of them enabled in your whole
+dependency graph, <code>ServerConfig::builder()</code> picks it
+automatically. If both end up enabled (another crate pulled in the other
+one), the builder panics at runtime asking for a process-level
+<code>CryptoProvider</code>. The fix is one call at startup, for example
+<code>rustls::crypto::aws_lc_rs::default_provider().install_default()</code>.
+This repo hits it: <code>quinn</code> (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/09-http3"><code>labs/09-http3</code></a>) enables
+<code>ring</code> and <code>tokio-rustls</code> enables
+<code>aws-lc-rs</code>. <code>cargo run -p tls</code> builds only lab
+07's features and works, but <code>cargo build --workspace</code>
+unifies features across all members, and the resulting <code>tls</code>
+binary gets both.</li>
+<li><strong>Loading PEM files.</strong> With the
+<code>rustls::pki_types::pem::PemObject</code> trait in scope,
+<code>CertificateDer::pem_file_iter(path)</code> yields every
+certificate in a file and
+<code>PrivateKeyDer::from_pem_file(path)</code> loads the key (PKCS#8,
+PKCS#1 or SEC1). The certificate file you serve holds the leaf first,
+then any intermediates, never the root.</li>
+<li><strong>The config.</strong>
+<code>ServerConfig::builder().with_no_client_auth()</code> then either
+<code>.with_single_cert(chain, key)</code> for one certificate, or
+<code>.with_cert_resolver(resolver)</code> to choose per SNI name
+(below). Set <code>alpn_protocols</code> on the resulting config, as in
+the ALPN section above.</li>
+<li><strong>The handshake.</strong>
+<code>tokio_rustls::TlsAcceptor::from(Arc::new(config))</code>, then
+<code>acceptor.accept(tcp_stream)</code> is a future that performs the
+whole handshake and yields a TLS stream. That future has no deadline of
+its own: a client that connects and sends nothing holds it open forever.
+Wrap it in <code>tokio::time::timeout</code> (<a href="../07-security/10-slowloris.html"><code>07-security/10-slowloris.md</code></a>).</li>
+<li><strong>After the handshake.</strong> The TLS stream goes into
+<code>TokioIo::new(...)</code> and then into hyper exactly like a TCP
+stream (<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a>).
+<code>tls_stream.get_ref().1</code> is the rustls connection. Its
+<code>alpn_protocol()</code> returns <code>Some(b"h2")</code> or
+<code>Some(b"http/1.1")</code>, so you can pick an HTTP/2-only or
+HTTP/1.1-only builder instead of letting the auto builder sniff.</li>
+</ul>
+<p><strong>Choosing a certificate by SNI.</strong>
+<code>rustls::server::ResolvesServerCertUsingSni</code> maps names to
+certificates: <code>.add("a.test", certified_key)</code>, where a
+<code>CertifiedKey</code> is the chain plus a signing key built from the
+private key (<code>CertifiedKey::from_der</code> takes the chain, the
+key and the provider). It has no fallback: a client that sends no SNI,
+or an unknown name, fails the handshake. If you want a default
+certificate, implement the <code>ResolvesServerCert</code> trait
+yourself. Its one method receives the <code>ClientHello</code>, whose
+<code>server_name()</code> is the SNI value. The same mechanism at
+scale, with many tenants, is <a href="../05-http-stack/12-vhost-routing.html"><code>05-http-stack/12-vhost-routing.md</code></a>.</p>
+<p><strong>Protocol versions.</strong> rustls implements only TLS 1.2
+and TLS 1.3. TLS 1.0 and 1.1 don't exist in it, so "refuse TLS 1.1"
+holds by construction. To go further and allow only 1.3, build with
+<code>ServerConfig::builder_with_protocol_versions(&amp;[&amp;rustls::version::TLS13])</code>.</p>
+<p>Gotcha: when testing that an old version is refused, make sure it's
+your <em>server</em> refusing. OpenSSL 3's own client also refuses TLS
+1.0/1.1 at its default security level, so
+<code>openssl s_client -tls1_1</code> fails against any server. Add
+<code>-cipher 'DEFAULT@SECLEVEL=0'</code> so the client really offers
+TLS 1.1. Then a failure proves the server said no.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Use
+<code>openssl s_client -connect host:443 -servername example.com</code>
+and read the handshake output to identify the negotiated cipher suite
+and TLS version.</li>
+<li>Do <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/07-tls"><code>labs/07-tls</code></a> first:
+terminate TLS with <code>tokio-rustls</code> on a bare listener, serving
+a self-signed cert for local testing. Once it works there, port the same
+setup into <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>.</li>
+<li>Configure ALPN so <code>curl --http2</code> and
+<code>curl --http1.1</code> both work against the same port, and confirm
+via <code>curl -v</code> which protocol was negotiated.</li>
+<li>Add mTLS: require and verify a client certificate, and reject
+connections presenting none or an untrusted one.</li>
+<li>Simulate a cert rotation (swap the cert file, trigger reload per <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+and confirm existing connections aren't dropped mid-request.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="18-http3.html"><code>01-network/18-http3.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="20-proxy-protocol.html"><code>01-network/20-proxy-protocol.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

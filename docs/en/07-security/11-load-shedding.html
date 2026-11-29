@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load Shedding</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/07-security/11-load-shedding.html">Tiếng Việt</a></header>
+<main>
+<h1 id="load-shedding">Load Shedding</h1>
+<p>What to do when arriving work exceeds capacity. The short answer is
+"reject some of it, immediately" — and the reasons why queueing instead
+is actively worse are what this file is about.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="queueing-is-the-trap">Queueing is the trap</h3>
+<p>When demand exceeds capacity, the two options are to queue the excess
+or reject it. Queueing feels kinder and is the one that fails.</p>
+<p>The queue grows, so latency grows with it. By the time a queued
+request reaches the front, the client has already timed out and — worse
+— retried (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>),
+which added <em>more</em> load. You are now spending your remaining
+capacity computing answers that nobody is listening for, which reduces
+effective capacity, which lengthens the queue. That loop is
+self-sustaining: throughput of <em>useful</em> work collapses toward
+zero while the system stays completely busy.</p>
+<p>The recovery property matters too. A shedding system returns to
+normal the moment load drops. A queueing system has to work through a
+backlog of requests that are all already dead, so it stays degraded long
+after the cause is gone.</p>
+<h3 id="shed-early-shed-cheap">Shed early, shed cheap</h3>
+<p>A rejected request should cost as little as possible — that is the
+whole point (<a href="09-ddos.html"><code>07-security/09-ddos.md</code></a>'s cost
+asymmetry). So shedding belongs early in the pipeline (<a href="../09-architecture/01-components.html"><code>09-architecture/01-components.md</code></a>):
+before auth, before WAF body inspection, before the upstream call.</p>
+<pre class="rust"><code>// at the front of the pipeline, before any expensive stage
+if inflight.load(Ordering::Relaxed) &gt; shed_threshold {
+    return Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(header::RETRY_AFTER, &quot;1&quot;)
+        .body(Body::empty());
+}</code></pre>
+<p>Gotcha: a 503 that costs a database lookup, a full structured log
+line with request context, and a rendered error page gives an attacker a
+<em>better</em> cost ratio than being served. Keep the shed path
+allocation-free where you can, and sample the logging (<a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>)
+rather than writing a line per rejection.</p>
+<p>Gotcha: make sure your own retry logic does not retry shed responses.
+Retrying a 503 that means "I am overloaded" is precisely the
+amplification the shedding exists to prevent.</p>
+<h3 id="bound-by-time-not-by-count">Bound by time, not by count</h3>
+<p>A fixed queue depth is the wrong limit, because the right depth
+depends on how fast you're draining it — 100 queued requests is fine at
+1ms each and catastrophic at 500ms each.</p>
+<p>The better rule, from CoDel, is to bound by <em>sojourn time</em>:
+drop requests that have already waited longer than a target. That adapts
+automatically as service time changes, and it directly expresses the
+thing you actually care about — a request that has waited 5 seconds is
+worthless whether it's first in line or hundredth.</p>
+<p>Gotcha: measure the wait from when the request <em>arrived</em>, not
+from when you started working on it. The whole point is to notice time
+spent waiting, and a timer started at dequeue sees none of it.</p>
+<p>For the formal queueing theory behind this (Little's Law, why an
+M/M/1 queue's wait time blows up as utilization approaches 1, and why
+"80% CPU" is not "20% headroom"), see <a href="../22-theory/06-queueing-theory.html"><code>22-theory/06-queueing-theory.md</code></a>.</p>
+<h3 id="shed-the-right-requests">Shed the right requests</h3>
+<p>Once you accept that something must be dropped, which something is a
+design decision:</p>
+<ul>
+<li><strong>By priority.</strong> Health checks (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>)
+and critical paths survive; bulk or batch traffic is dropped first. This
+requires a priority to exist on the request, which means classifying it
+at the edge — by route, by client tier, by an explicit header from
+trusted callers.</li>
+<li><strong>By cost.</strong> Expensive routes shed sooner, so one
+costly endpoint can't consume the capacity of everything else (<a href="09-ddos.html"><code>07-security/09-ddos.md</code></a>'s
+expensive-endpoint section). Per-route concurrency caps are the simplest
+form of this.</li>
+<li><strong>Randomly.</strong> The default, and fine when you have no
+better signal — but it means your most important traffic is dropped at
+the same rate as everything else.</li>
+</ul>
+<p>Gotcha: never shed health checks. A proxy that sheds the very probes
+that determine whether it is healthy gets marked down by its own load
+balancer and removed from rotation — which moves its traffic onto the
+remaining instances, pushing them into shedding too. That is how
+shedding, badly scoped, takes down a whole fleet.</p>
+<h3 id="adaptive-limits-beat-static-ones">Adaptive limits beat static
+ones</h3>
+<p>A hard-coded concurrency limit is a guess that ages badly: it's wrong
+after a hardware change, a dependency slowdown, or a code change that
+alters cost per request.</p>
+<p>Adaptive concurrency limiting (Netflix's
+<code>concurrency-limits</code>, Envoy's adaptive concurrency filter)
+treats it as a congestion-control problem — observe latency, increase
+the limit while latency stays flat, decrease it when latency rises,
+essentially TCP's AIMD applied to request admission. The limit tracks
+real capacity without anyone tuning it.</p>
+<p>Gotcha: adaptive limiting needs a stable latency signal to work from,
+so it behaves badly when latency is naturally bimodal (cache hits at
+1ms, misses at 200ms — <a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>).
+Apply it per route, or per class of work with similar cost, rather than
+globally.</p>
+<h3 id="telling-the-client-the-truth">Telling the client the truth</h3>
+<p><code>503</code> with <code>Retry-After</code> is the correct shed
+response: it says "not now, try again in N seconds" rather than "this
+failed." A well-behaved client then backs off instead of retrying
+immediately.</p>
+<p>Gotcha: distinguish shed 503s from upstream-failure 503s in your
+metrics (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>).
+They have completely different causes and remedies, and a single
+<code>status="503"</code> counter hides which one is happening. This
+distinction also matters for your SLI — a 503 you emitted because you
+were overloaded is your failure, and belongs in the error budget (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>).</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>Add a concurrency counter and a static shed threshold at the front
+of <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>'s pipeline, returning
+503 with <code>Retry-After</code>. <strong>Done when</strong> load
+beyond the threshold is rejected immediately rather than queueing.</li>
+<li>Prove the queueing failure first, so the fix has a baseline.
+<strong>Done when</strong> you can show, with an unbounded queue, that
+p99 latency climbs without limit and useful throughput falls while the
+process stays 100% busy.</li>
+<li>Measure the shed path's cost. <strong>Done when</strong> a rejected
+request is measurably cheaper than a served one — if it isn't, find
+what's allocating.</li>
+<li>Replace the depth bound with a sojourn-time bound measured from
+arrival. <strong>Done when</strong> the threshold adapts correctly
+across two workloads with very different service times, with no
+retuning.</li>
+<li>Add per-route concurrency caps. <strong>Done when</strong>
+saturating one expensive route leaves other routes serving
+normally.</li>
+<li>Exempt health checks and add priority classes. <strong>Done
+when</strong> the proxy under heavy shedding still answers its own
+health probes and still passes high-priority traffic.</li>
+<li>Stop retrying shed responses. <strong>Done when</strong> a load test
+at 3x capacity shows upstream request count staying flat rather than
+multiplying.</li>
+<li>Separate shed 503s from upstream 503s in metrics, and attribute them
+correctly in your SLI. <strong>Done when</strong> a dashboard
+distinguishes "we are overloaded" from "the upstream is broken."</li>
+<li>(Stretch) Replace the static limit with an adaptive one and compare.
+<strong>Done when</strong> the adaptive limit finds a threshold close to
+your measured capacity without being told it, and re-finds it after you
+inject a 3x upstream slowdown.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a> · <a href="00-README.html">Index</a></p>
+
+</main>
+</body>
+</html>

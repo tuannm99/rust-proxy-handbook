@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>epoll</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/14-epoll.html">Tiếng Việt</a></header>
+<main>
+<h1 id="epoll">epoll</h1>
+<p>Edge-trigger vs level-trigger, event loop.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="why-epoll-exists">Why epoll exists</h3>
+<p><code>select</code>/<code>poll</code> re-scan every watched fd on
+every call — O(n) per wake-up regardless of how many fds are actually
+ready. A proxy holding tens of thousands of idle keep-alive connections
+pays that cost constantly. <code>epoll</code> keeps the watch list
+inside the kernel (<code>epoll_create1</code>) and only returns the fds
+that became ready, so the cost is proportional to <em>ready</em> fds,
+not <em>watched</em> fds.</p>
+<h3 id="the-three-syscalls">The three syscalls</h3>
+<pre class="rust"><code>// epoll_create1(0)  -&gt; epoll fd
+// epoll_ctl(epfd, EPOLL_CTL_ADD/MOD/DEL, fd, &amp;event) -&gt; register/modify/remove
+// epoll_wait(epfd, &amp;mut events, max, timeout_ms)     -&gt; block until ready
+use libc::{epoll_event, EPOLLIN, EPOLLOUT};
+
+let mut ev = epoll_event { events: (EPOLLIN | EPOLLOUT) as u32, u64: fd as u64 };</code></pre>
+<p>The <code>u64</code> field (or <code>ptr</code> in the union) is your
+only correlation between the event and "which connection is this" — in
+practice you stash a token/index into it and look up connection state in
+a slab/<code>Vec</code>.</p>
+<h3 id="level-triggered-vs-edge-triggered">Level-triggered vs
+edge-triggered</h3>
+<p>Level-triggered (the default) fires every time you call
+<code>epoll_wait</code> as long as the fd <em>is</em> readable/writable
+— safe but can spin if you don't drain the fd. Edge-triggered
+(<code>EPOLLET</code>) fires only on the <em>transition</em> to
+readable/writable, which means you <strong>must</strong> read/write in a
+loop until you get <code>EWOULDBLOCK</code>/<code>EAGAIN</code>, or
+you'll miss data that arrived after your last partial read and the fd
+will never notify you again. Gotcha: mixing level-triggered assumptions
+with <code>EPOLLET</code> is the single most common source of
+"connection randomly hangs forever" bugs in hand-rolled event loops.</p>
+<h3 id="the-event-loop-pattern">The event loop pattern</h3>
+<pre><code>register listener with EPOLLIN
+loop:
+    n = epoll_wait(epfd, events, MAX, -1)
+    for each ready event:
+        if it&#39;s the listener -&gt; accept() in a loop until EAGAIN, register each new fd
+        else -&gt; read/write in a loop until EAGAIN, update per-connection state machine</code></pre>
+<p>Every ready fd maps to a small state machine (reading headers,
+reading body, writing response...) — the event loop itself does no
+protocol logic, it just drives whichever state machine is attached to
+that fd's token.</p>
+<h3 id="why-tokios-reactor-exists">Why tokio's reactor exists</h3>
+<p>Tokio's reactor is exactly this event loop, generalized: one thread
+(or a small pool) owns the epoll fd, and every <code>.await</code> on a
+socket registers a waker against a token instead of blocking. See <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a> and
+<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>
+— understanding raw epoll first makes tokio's <code>Poll::Pending</code>
+/ waker dance click, because it's the same registration model with the
+polling loop and bookkeeping hidden from you.</p>
+<h3 id="eagain-handling">EAGAIN handling</h3>
+<p>Non-blocking sockets return
+<code>EWOULDBLOCK</code>/<code>EAGAIN</code> instead of blocking when
+there's no data/buffer space. In edge-triggered mode this is not an
+error — it's your loop-exit signal. Forgetting to set
+<code>O_NONBLOCK</code> on accepted sockets (only the listener being
+non-blocking isn't enough) is a classic bug that silently reverts you to
+blocking I/O per-connection.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In a scratch project (not part of this workspace — there's no
+dedicated lab for raw epoll here), implement a non-blocking listener and
+register it with <code>epoll_create1</code>/<code>epoll_ctl</code>.</li>
+<li>Run the echo server in level-triggered mode first; confirm it works
+under <code>nc</code> and a simple concurrent load generator.</li>
+<li>Switch to <code>EPOLLET</code> and reproduce a stuck connection by
+<em>not</em> looping to EAGAIN on read — observe the hang, then fix
+it.</li>
+<li>Add a second registered fd (e.g. a pipe used as a shutdown signal)
+and dispatch on it inside the same loop.</li>
+<li>Compare <code>strace -c</code> syscall counts between your epoll
+version and a naive <code>select</code>-based version under 1000 idle
+connections.</li>
+<li>Once done, read tokio's reactor source
+(<code>tokio::runtime::io</code>) and identify where it calls the same
+three syscalls you just used by hand.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="13-containers.html"><code>02-linux/13-containers.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="15-io_uring.html"><code>02-linux/15-io_uring.md</code></a> →</p>
+
+</main>
+</body>
+</html>

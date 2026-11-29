@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distributed Cache</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/18-distributed/04-distributed-cache.html">English</a></header>
+<main>
+<h1 id="distributed-cache">Distributed Cache</h1>
+<p>Trải một cache qua nhiều node khi một cache single-node (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>,
+<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>)
+không còn đủ. Đây là topic trong <a href="00-README.html"><code>18-distributed/</code></a> gần với công việc proxy nhất —
+nhưng vẫn vượt ngoài deliverable single-instance của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vì-sao-phải-đi-distributed">Vì sao phải đi distributed</h3>
+<p>Một cache theo từng instance trong một fleet N proxy có hai vấn đề:
+cùng một object bị cache N lần (N× bộ nhớ, N× miss origin khi cold
+start), và hit rate bị cap bởi bộ nhớ của một instance. Một distributed
+cache làm cho fleet chia sẻ một cache logic duy nhất — mỗi object sống
+trên một (hoặc vài) node, nên tổng capacity là tổng của tất cả và mỗi
+object được fetch từ origin đại khái một lần. Đây chính là bài toán
+edge-cache của CDN.</p>
+<h3 id="placement-consistent-hashing-không-phải-modulo">Placement:
+consistent hashing, không phải modulo</h3>
+<p>Node nào sở hữu một key phải ổn định khi node join và leave, nếu
+không mỗi lần thay đổi membership sẽ xáo trộn toàn bộ cache và làm
+origin bị stampede. Đây chính xác là bài toán mà <a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>
+(và <a href="../13-algorithms/maglev.html"><code>13-algorithms/maglev.md</code></a>,
+<a href="../13-algorithms/rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>)
+giải quyết: <code>hash(key)</code> map vào một điểm trên một ring, key
+thuộc về node kế tiếp theo chiều kim đồng hồ, và thêm một node chỉ
+chuyển các key trong một cung, không phải tất cả. Dùng lại thuật toán đó
+trực tiếp ở đây — distributed caching là ứng dụng tiêu biểu nhất của
+nó.</p>
+<pre class="text"><code>key &quot;GET /img/x&quot; → hash → vị trí trên ring → node sở hữu
+thêm một node → chỉ các key trong cung của nó di chuyển → ~1/N bị xáo trộn, không phải tất cả</code></pre>
+<h3 id="hai-topology">Hai topology</h3>
+<ul>
+<li><strong>Client-side sharding.</strong> Mỗi proxy biết ring và route
+một lượt tra cache thẳng tới peer sở hữu (hoặc tới một store chia sẻ như
+một pool Memcached/Redis được shard bằng consistent hash). Đơn giản,
+latency thấp, không tốn thêm một hop coordination. Đây là thiết kế proxy
+phổ biến.</li>
+<li><strong>Server-side / peer forwarding.</strong> Một proxy nhận một
+request nó không sở hữu forward nó tới owner, owner cache và serve.
+Groupcache và các setup shared-cache-cluster của Nginx hoạt động theo
+cách này.</li>
+</ul>
+<p>Gotcha: mỗi lượt tra distributed cache giờ là một thao tác
+<em>network</em>, không phải một memory read. Một remote hit tốn một
+round-trip; nếu round-trip đó gần bằng thời gian fetch từ origin,
+distributed cache không đáng làm. Câu trả lời thường gặp là hai tầng —
+một cache <em>local</em> nhỏ, nhanh (<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>)
+đứng trước cache distributed — để các object hot không bao giờ rời
+process và chỉ phần long tail đi qua network.</p>
+<h3 id="consistency-và-invalidation-là-phần-khó">Consistency và
+invalidation là phần khó</h3>
+<p>Cache trên các node trôi dần khỏi nhau. Khi một object bị purge hoặc
+update, mọi node đang giữ nó phải biết — và không có câu trả lời
+strong-consistency rẻ nào. Các công cụ thực tế: TTL ngắn để staleness tự
+lành, versioned key để một update viết một key <em>mới</em> thay vì
+mutate, và một purge broadcast (thường qua gossip, <a href="02-gossip.html"><code>18-distributed/02-gossip.md</code></a>) chấp
+nhận inconsistency trong chốc lát. Một proxy cache hầu như luôn chọn
+eventual consistency ở đây — strong consistency (<a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>) trên một
+cache ở data-path sẽ tốn nhiều hơn nó tiết kiệm được.</p>
+<h3 id="thundering-herd-trên-toàn-fleet">Thundering herd trên toàn
+fleet</h3>
+<p>Khi một object phổ biến expire, mọi proxy nhận request cho nó có thể
+hit origin đồng thời — một stampede toàn fleet còn tệ hơn nhiều phiên
+bản single-node (request coalescing của <a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>).
+Cách sửa distributed là chỉ node <em>sở hữu</em> fetch từ origin và các
+node khác coalesce vào nó, cộng với request-coalescing/single-flight
+trên owner đó. Placement (consistent hashing) chính là thứ làm cho "chỉ
+owner fetch" khả thi.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Mở rộng cache single-node từ <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a> với placement
+bằng consistent-hash (<a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>)
+trên một tập 3 node giả lập; xác nhận một key luôn resolve về cùng một
+node.</li>
+<li>Thêm một node và đo tỷ lệ key bị di chuyển — xác nhận nó là ~1/N,
+không phải tất cả, và đối chiếu với placement kiểu <code>hash % N</code>
+vốn xáo trộn tất cả.</li>
+<li>Xây mô hình hai tầng: một LRU local nhỏ đứng trước lượt tra
+distributed, và đo lượng traffic network mà tầng local hấp thụ được trên
+một workload object hot.</li>
+<li>Tái tạo một thundering herd toàn fleet khi expire, rồi sửa nó bằng
+origin fetch chỉ-owner cộng single-flight coalescing trên owner.</li>
+<li>Implement purge với versioned key và một invalidation được gossip
+(<a href="02-gossip.html"><code>18-distributed/02-gossip.md</code></a>);
+suy luận rõ ràng về khoảng staleness và vì sao eventual consistency là
+lựa chọn đúng cho một proxy cache so với <a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-leader-election.html"><code>18-distributed/03-leader-election.md</code></a>
+· <a href="00-README.html">Mục lục</a></p>
+
+</main>
+</body>
+</html>

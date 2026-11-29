@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU Scheduling Algorithms</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/22-theory/04-cpu-scheduling.html">Tiếng Việt</a></header>
+<main>
+<h1 id="cpu-scheduling-algorithms">CPU Scheduling Algorithms</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-metrics-scheduling-is-actually-judged-by">The metrics
+scheduling is actually judged by</h3>
+<p>Turnaround time (completion − arrival), waiting time (turnaround −
+service time), and response time (first response − arrival) measure
+different things, and a scheduler optimizing one can worsen another. <a href="../16-kernel/07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>'s
+practical CFS discussion assumes these metrics; this file is where
+they're defined precisely enough to compute by hand.</p>
+<h3 id="fcfs-and-the-convoy-effect">FCFS and the convoy effect</h3>
+<p>First-come-first-served is the simplest policy and the worst under
+mixed workloads: one long job ahead of many short ones makes every short
+job wait behind it — the convoy effect. It's a direct model for a very
+real proxy bug: one slow upstream request occupying a worker thread
+ahead of many fast ones (<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>'s
+blocking-thread hazard is the same shape, one level up the stack).</p>
+<h3
+id="sjfsrtf-provably-optimal-for-average-waiting-time-and-why-nobody-runs-it-as-is">SJF/SRTF:
+provably optimal for average waiting time, and why nobody runs it
+as-is</h3>
+<p>Shortest-Job-First (non-preemptive) or Shortest-Remaining-Time-First
+(preemptive) minimizes average waiting time — provably, this is the best
+achievable if you're purely optimizing that one metric. The catch: it
+requires knowing job length in advance, unavailable for most real
+workloads, and it starves long jobs indefinitely under continuous
+short-job arrival.</p>
+<h3 id="round-robin-and-the-quantum-size-tradeoff">Round-robin and the
+quantum-size tradeoff</h3>
+<p>Each process gets a fixed time slice (quantum) before being preempted
+back to the queue. A quantum too large degenerates toward FCFS, with its
+convoy effect; a quantum too small wastes time on context-switch
+overhead relative to actual work done. There is no universally correct
+quantum — it's a direct tradeoff between responsiveness and throughput,
+tuned per workload.</p>
+<pre class="text"><code>quantum too large  -&gt; behaves like FCFS, long jobs block short ones
+quantum too small  -&gt; most CPU time spent context-switching, not computing</code></pre>
+<h3
+id="multi-level-feedback-queue-mlfq-approximating-sjf-without-knowing-job-length">Multi-Level
+Feedback Queue (MLFQ): approximating SJF without knowing job length</h3>
+<p>MLFQ runs multiple queues at different priority levels with different
+quanta; a process that uses its full quantum (behaving like a long job)
+is demoted to a lower-priority, longer-quantum queue, while one that
+yields early (behaving like an I/O-bound short job) stays high-priority.
+This approximates SJF's benefit using only <em>observed</em> behavior
+instead of requiring foreknowledge — the design principle behind many
+general-purpose OS schedulers (Windows, older BSD/Solaris). Linux took a
+different route: CFS (fair share by virtual runtime) and, since kernel
+6.6, EEVDF (earliest eligible virtual deadline first) — both reward
+short, I/O-bound tasks through accounting rather than explicit priority
+queues, so the <em>goal</em> matches MLFQ's even though the mechanism
+doesn't.</p>
+<h3 id="where-this-connects-to-a-proxys-own-scheduling-problem">Where
+this connects to a proxy's own scheduling problem</h3>
+<p>A tokio runtime's work-stealing scheduler (<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>)
+and the cooperative-yield budget (<a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>'s
+coop discussion) are solving a version of this exact problem one level
+above the kernel: many tasks sharing a small number of worker threads,
+needing fairness without knowing task length in advance. The
+kernel-level theory here is the direct ancestor of tokio's own
+scheduling design.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>By hand, compute turnaround/waiting/response time for a small fixed
+set of jobs (given arrival time and burst time) under FCFS, then under
+SJF — confirm SJF's average waiting time is lower.</li>
+<li>Simulate the convoy effect: one long job followed by five short jobs
+under FCFS vs. SJF, and compute the total waiting-time difference.</li>
+<li>Implement round-robin over the same job set at two different quantum
+sizes (very small, very large) and plot context-switch count vs.
+completion time for each.</li>
+<li>Implement a minimal 3-level MLFQ (rule: full quantum used → demote;
+yields early → stay) over a mixed CPU-bound/IO-bound synthetic workload,
+and compare average waiting time against plain round-robin.</li>
+<li>Read <a href="../16-kernel/07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>
+and <a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>
+back to back and write one paragraph mapping MLFQ's core idea
+(behavior-based priority, not foreknowledge) onto tokio's cooperative
+scheduling budget.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-page-replacement.html"><code>22-theory/03-page-replacement.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="05-congestion-control-math.html"><code>22-theory/05-congestion-control-math.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

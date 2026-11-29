@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugin System</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/09-architecture/02-plugin.html">English</a></header>
+<main>
+<h1 id="plugin-system">Plugin System</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="đánh-đổi-cốt-lõi-khả-năng-mở-rộng-compile-time-vs-runtime">Đánh
+đổi cốt lõi: khả năng mở rộng compile-time vs runtime</h3>
+<p>Một "hệ thống plugin" có thể có nghĩa từ "ghép một tập cố định các
+<code>tower::Layer</code> lúc compile time" tới "load code tùy ý không
+tin cậy lúc runtime" (dylib, Lua, WASM). Càng linh hoạt ở runtime càng
+nhiều rủi ro (mismatch ABI, crash làm sập cả proxy, lỗ hổng bảo mật) và
+hiệu năng tệ hơn (dynamic dispatch, biên serialization).
+nginx/Envoy/HAProxy đều nghiêng về module đã compile hoặc sandbox thay
+vì code động tùy ý, chính vì lý do này.</p>
+<h3 id="vì-sao-hầu-hết-proxy-rust-chọn-composition-lúc-compile-time">Vì
+sao hầu hết proxy Rust chọn composition lúc compile-time</h3>
+<p>Các trait <code>tower::Service</code>/<code>Layer</code> của Rust cho
+bạn ghép hành vi xử lý request (auth, rate limit, WAF, logging — xem <a href="01-components.html"><code>09-architecture/01-components.md</code></a>)
+như các type generic, dispatch tĩnh. Compiler inline và monomorphize cả
+stack, nên không có chi phí runtime cho "plugin", và một module tồi là
+một lỗi compile hoặc một panic bị catch, không phải một crash ABI. Chi
+phí: thêm/bớt một module cần rebuild, không phải một artifact hot-swap
+được.</p>
+<pre class="rust"><code>trait Module: Send + Sync {
+    fn name(&amp;self) -&gt; &amp;&#39;static str;
+    async fn handle(&amp;self, req: Request, next: Next) -&gt; Response;
+}</code></pre>
+<p>Gotcha: monomorphization có chi phí xuất hiện ở quy mô lớn hơn là
+trong một benchmark. Một stack <code>ServiceBuilder</code> lồng sâu tạo
+ra các type cụ thể khổng lồ — thời gian compile tăng, thông báo lỗi trở
+nên không đọc được, và future được tạo ra có thể lớn tới mức việc di
+chuyển nó cũng đáng kể. <code>BoxCloneService</code> ở một hoặc hai biên
+layer xóa type và thường tốn ít hơn những gì nó tiết kiệm được.</p>
+<h3 id="căng-thẳng-thứ-tự-cấu-hình-được-đòi-hỏi-dynamic-dispatch">Căng
+thẳng: thứ tự cấu hình được đòi hỏi dynamic dispatch</h3>
+<p>Đây là ngã ba thực tế, và nó quyết định thiết kế của bạn.</p>
+<p>Một tower stack lúc compile-time có thứ tự được đóng cứng vào type
+lúc build. Nhưng một proxy thật thường muốn tập module là <em>theo từng
+route</em> và <em>cấu hình được</em> (<a href="03-config.html"><code>09-architecture/03-config.md</code></a>):
+route này cần auth và WAF, route kia không cần cái nào, và một operator
+thay đổi nó mà không rebuild. Bạn không thể diễn đạt "thứ tự đến từ một
+file TOML" trong một type đã monomorphize.</p>
+<p>Vậy câu trả lời trung thực cho một proxy cấu hình được là một
+<code>Vec&lt;Arc&lt;dyn Module&gt;&gt;</code> được xây lúc load config —
+dynamic dispatch, một lệnh gọi ảo cho mỗi module cho mỗi request, được
+giải quyết một lần khi config được parse thay vì mỗi request. Chi phí đó
+nhỏ và có thể dự đoán; sai lầm là giả vờ bạn có thể có cả thứ tự điều
+khiển-bởi-config <em>và</em> full monomorphization.</p>
+<p>Gotcha: <code>async fn</code> trong một trait mà bạn cần dùng như
+<code>dyn Module</code> là điểm gợn. <code>async fn</code> native trong
+trait nói chung không object-safe, nên các trait plugin object-safe hoặc
+dùng <code>#[async_trait]</code> (boxes future trả về — một allocation
+cho mỗi module mỗi request) hoặc trả về một
+<code>Pin&lt;Box&lt;dyn Future&gt;&gt;</code> rõ ràng, thứ cùng chi phí
+viết ra bằng tay. Dự trù cho nó, và giữ số module theo từng route ở mức
+khiêm tốn.</p>
+<h3 id="khi-nào-plugin-động-vẫn-đáng-giá">Khi nào plugin động vẫn đáng
+giá</h3>
+<p>Nếu bạn cần bên thứ ba (hoặc các team không dùng Rust) ship logic mà
+không rebuild proxy của bạn, hai lựa chọn thực tế:</p>
+<ul>
+<li><strong>WASM</strong> (qua <code>wasmtime</code>): sandbox, an toàn
+bộ nhớ ngay cả khi plugin lỗi hoặc độc hại, nhưng bạn trả chi phí biên
+serialization/host-call cho mỗi request và bề mặt API plugin có thể gọi
+bị giới hạn ở những gì bạn phơi bày.</li>
+<li><strong>Dynamic library</strong> (<code>libloading</code> + một ABI
+<code>extern "C"</code> ổn định, hoặc <code>abi_stable</code>): tốc độ
+gần-native, nhưng một crash hoặc ABI drift trong plugin có thể làm sập
+cả process — <code>dyn Trait</code>/generic của Rust không có ABI ổn
+định qua các phiên bản compiler, nên bạn bị giới hạn ở một interface
+kiểu C. Các WASM filter của Envoy là thiết kế tham chiếu nếu bạn muốn
+xem điều này được làm cho một proxy thật.</li>
+</ul>
+<h3 id="giới-hạn-một-plugin-cư-xử-tồi">Giới hạn một plugin cư xử
+tồi</h3>
+<p>An toàn bộ nhớ là nửa dễ của sandboxing. Nửa khó hơn là một plugin
+chạy trên đường đi request của bạn đơn giản là có thể <em>không trả
+về</em> — một vòng lặp vô hạn trong một WASM guest treo worker thread
+đúng như bất kỳ thao tác blocking nào khác (<a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>), kéo
+theo mọi connection multiplex trên nó cùng với request đã kích hoạt
+nó.</p>
+<p><code>wasmtime</code> cung cấp hai cơ chế cho việc này, và bạn cần
+một trong số đó:</p>
+<ul>
+<li><strong>Fuel</strong>: guest bị tính phí theo từng thao tác và trap
+khi hết. Tất định và tái tạo được, với một chi phí nhỏ theo từng
+instruction.</li>
+<li><strong>Epoch interruption</strong>: một thread nền tăng một epoch
+counter và guest trap ở lần kiểm tra tiếp theo. Rẻ hơn lúc runtime, dựa
+trên wall-clock thay vì tất định.</li>
+</ul>
+<p>Cũng giới hạn bộ nhớ của guest (<code>StoreLimits</code>), và quyết
+định một trap nghĩa là gì — đó là quyết định fail-open/fail-closed bên
+dưới, giờ có thêm hương vị plugin-độc-hại.</p>
+<p>Gotcha: vòng đời instance là một quyết định hiệu năng thật sự. Tạo
+một <code>Instance</code> mới cho mỗi request là cách cô lập sạch nhất
+và đắt nhất; pool instance (pooling allocator của wasmtime) nhanh hơn
+nhiều nhưng nghĩa là state có thể rò rỉ giữa các request trừ khi bạn
+reset nó — cùng kỷ luật như <a href="../14-memory/03-object-pool.html"><code>14-memory/03-object-pool.md</code></a>,
+với một hệ quả bảo mật nếu bạn làm sai.</p>
+<h3 id="biến-panic-của-một-plugin-native-thành-500">Biến panic của một
+plugin native thành 500</h3>
+<p>Một plugin được biên dịch sẵn mà panic sẽ unwind task nào đang poll
+nó. Trên đường xử lý request, đó là task connection của hyper, nên
+connection biến mất không có response (<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a>).
+Để trả <code>500</code> thay vào đó, hãy đặt một panic boundary quanh
+chuỗi plugin. Có hai cách dựng nó:</p>
+<ul>
+<li><strong><code>catch_unwind</code> trên future.</strong>
+<code>futures::FutureExt::catch_unwind</code> (crate
+<code>futures-util</code>) bọc một future sao cho một panic trong bất kỳ
+lần poll nào trở thành <code>Err(payload)</code> thay vì tiếp tục
+unwind. Nó đòi future phải <code>UnwindSafe</code>, mà async block
+capture reference thường không thỏa, nên nó được bọc trong
+<code>std::panic::AssertUnwindSafe</code>. Lớp bọc đó là một <em>lời
+hứa</em>, không phải một phép kiểm tra. Nó nói rằng không có thứ gì bị
+đoạn code panic để lại ở trạng thái cập nhật dở dang sẽ bị nhìn thấy sau
+đó. Lời hứa đúng nếu state của plugin là theo từng request hoặc bất
+biến. Nó sai nếu một plugin panic giữa lúc đang sửa một map dùng chung:
+request kế tiếp thấy state bị rách, hoặc một
+<code>std::sync::Mutex</code> bị poisoned (<a href="../03-rust/08-error-handling.html"><code>03-rust/08-error-handling.md</code></a>).</li>
+<li><strong>Một task riêng.</strong> <code>tokio::spawn</code> chuỗi
+plugin và await <code>JoinHandle</code>. Panic đến dưới dạng một
+<code>JoinError</code> có <code>is_panic()</code> là true. Mức cách ly
+như nhau, nhưng tốn một lần spawn mỗi request và đòi mọi thứ chuỗi đó
+đụng tới phải là <code>'static</code> và <code>Send</code>.</li>
+</ul>
+<p>Cách nào thì thông điệp panic vẫn đi qua panic hook (mặc định là
+stderr). Hãy log tên plugin cùng với <code>500</code>, nếu không bằng
+chứng duy nhất là một dòng không gắn với request nào.</p>
+<p>Gotcha: cả hai cơ chế chỉ hoạt động nếu panic được unwind. Một Cargo
+profile có <code>panic = "abort"</code>, mà một số project đặt cho bản
+release để thu nhỏ binary, biến mọi panic của plugin thành việc process
+thoát, và không <code>catch_unwind</code> nào thay đổi được điều đó.
+Kiểm tra rằng profile chạy test trùng với profile bạn phát hành.</p>
+<h3 id="luồng-dữ-liệu-và-điều-khiển-qua-biên-plugin">Luồng dữ liệu và
+điều khiển qua biên plugin</h3>
+<p>Dù bạn chọn cơ chế nào, hãy quyết định rõ ràng: một plugin có thể
+thấy toàn bộ body request/response, hay chỉ header? Nó có thể
+short-circuit (trả một response mà không gọi upstream) không? Nó có thể
+fail open (cho qua) hay phải fail closed (reject) khi plugin lỗi? Đây là
+các quyết định liên quan tới bảo mật (xem <a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>),
+không chỉ là kiến trúc.</p>
+<p>Hai điều nữa gây hại về sau nếu để ngầm:</p>
+<ul>
+<li><strong>Một plugin có thể mutate những gì các module trước đã thiết
+lập không?</strong> Nếu một plugin có thể ghi đè header identity mà auth
+đã đặt (<a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>),
+nó có thể leo thang đặc quyền. Phơi bày một view <em>chỉ đọc</em> của
+context tin cậy và một kênh riêng, hạn chế cho các mutation bạn thực sự
+định cho phép.</li>
+<li><strong>Truy cập body ép buffer.</strong> Cấp quyền truy cập body âm
+thầm tắt streaming cho mọi route dùng plugin đó (<a href="../05-http-stack/11-grpc.html"><code>05-http-stack/11-grpc.md</code></a>,
+<a href="../05-http-stack/10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>),
+với mọi hệ quả về giới hạn kích thước của <a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>.
+Làm nó opt-in theo từng plugin và hiển thị trong config, không phải một
+khả năng mọi thứ đều có.</li>
+</ul>
+<p>Gotcha: một plugin trên đường đi request là một phần trong ngân sách
+latency của bạn, và một plugin bên thứ ba là latency bạn không kiểm
+soát. Đo thời gian mỗi plugin riêng biệt như metric của chính nó (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>)
+và một span (<a href="../08-observability/03-tracing.html"><code>08-observability/03-tracing.md</code></a>)
+— "proxy bị chậm" nên quy được về một plugin cụ thể mà không cần chia
+đôi config để tìm.</p>
+<h2 id="practice">Practice</h2>
+<p>Xây theo thứ tự.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/14-plugin"><code>labs/14-plugin</code></a>, định nghĩa
+một trait <code>Module</code> và cài đặt hai module (logging + rate
+limiting) đứng sau nó. <strong>Done when</strong> mỗi cái được unit-test
+độc lập và không cái nào biết cái kia tồn tại.</li>
+<li>Xây stack từ config thay vì từ một type. <strong>Done when</strong>
+thay đổi thứ tự module trong một file TOML thay đổi thứ tự thực thi mà
+không cần rebuild, và các quy tắc thứ tự từ <a href="01-components.html"><code>09-architecture/01-components.md</code></a>
+được validate lúc load (từ chối một config đặt auth sau WAF).</li>
+<li>Đo chi phí của dynamic dispatch. <strong>Done when</strong> bạn có
+các con số chi phí theo từng request cho một stack monomorphize so với
+<code>Vec&lt;Arc&lt;dyn Module&gt;&gt;</code> với
+<code>#[async_trait]</code> — và có thể nói liệu nó có quan trọng ở
+request rate mục tiêu của bạn không.</li>
+<li>Định nghĩa và ghi lại fail-open vs fail-closed theo từng module.
+<strong>Done when</strong> một module WAF panic reject request và một
+module metrics panic thì không — xác minh bằng các test cố ý panic từng
+cái.</li>
+<li>Cho plugin một view chỉ-đọc của context tin cậy. <strong>Done
+when</strong> một plugin cố ghi đè header identity đã thiết lập bởi auth
+không thể, và một test chứng minh điều đó.</li>
+<li>Thêm metrics và span đo thời gian theo từng plugin. <strong>Done
+when</strong> một plugin cố ý chậm có thể nhận diện được theo tên chỉ từ
+dashboard.</li>
+<li>(Stretch) Load một module như một WASM guest với
+<code>wasmtime</code> — bắt đầu với việc mutate header. <strong>Done
+when</strong> nó chạy được end-to-end và bạn đã đo được latency thêm vào
+theo từng request so với phiên bản đã compile.</li>
+<li>Thêm fuel hoặc epoch interruption cộng với giới hạn bộ nhớ vào WASM
+host. <strong>Done when</strong> một guest chứa <code>loop {}</code>
+trap và trả về response thất bại đã cấu hình của bạn, trong khi các
+request đồng thời khác không thấy ảnh hưởng latency — đây là test chứng
+minh sandbox là thật.</li>
+<li>So sánh phần plumbing. <strong>Done when</strong> bạn có thể nói ra
+bao nhiêu dòng host function và serialization phiên bản WASM cần so với
+<code>Module</code> đã compile, cho cùng một hành vi.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-components.html"><code>09-architecture/01-components.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-config.html"><code>09-architecture/03-config.md</code></a> →</p>
+
+</main>
+</body>
+</html>

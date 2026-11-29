@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaos Testing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/12-testing/03-chaos.html">English</a></header>
+<main>
+<h1 id="chaos-testing">Chaos Testing</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="tiêm-fault-latency-mất-gói-thất-bại-upstream">Tiêm fault:
+latency, mất gói, thất bại upstream</h3>
+<p>Chaos testing nghĩa là cố tình phá vỡ những thứ mà proxy của bạn phụ
+thuộc vào trong khi nó đang chịu tải, thay vì chỉ test happy path. Ba
+loại fault đáng bắt đầu: thêm latency (một upstream chậm có gây ra
+queueing không giới hạn không?), mất gói/connection bị reset (phía
+client-facing có xuống cấp một cách nhẹ nhàng không?), và thất bại toàn
+bộ của upstream (proxy có thực sự failover không?). Những cái này ánh xạ
+trực tiếp tới các failure mode mà <a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>
+và <a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>
+được thiết kế để xử lý — đây là nơi bạn tìm ra liệu code đó có thực sự
+hoạt động không.</p>
+<h3 id="toxiproxy">toxiproxy</h3>
+<p><code>toxiproxy</code> (Shopify) nằm giữa proxy của bạn và các
+upstream của nó như một TCP proxy có thể lập trình: bạn có thể tiêm
+latency, giới hạn bandwidth, và reset connection trên một connection
+đang sống qua HTTP API của nó, và bật/tắt chúng giữa lúc test. Đây là
+cách dễ nhất để test circuit breaker của <a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a> mà
+không cần đụng tới công cụ ở mức kernel — trỏ config upstream của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+vào một instance toxiproxy thay vì upstream thật.</p>
+<h3 id="tc-netem">tc netem</h3>
+<p><code>tc qdisc add dev lo root netem delay 200ms loss 5%</code> tiêm
+latency/mất gói ở mức network-interface của kernel — thực tế hơn
+toxiproxy (mất gói thật, không chỉ reset connection) nhưng thô hơn (ảnh
+hưởng mọi traffic trên interface đó, khó bật/tắt theo từng connection
+giữa lúc test). Tốt cho một lượt kiểm tra cuối "cái này có sống sót qua
+một mạng tệ không" sau khi các bài chaos test ở mức unit dựa trên
+toxiproxy đã pass.</p>
+<h3 id="kiểm-chứng-hành-vi-retrycircuit-breaker-dưới-fault-thật">Kiểm
+chứng hành vi retry/circuit-breaker dưới fault thật</h3>
+<p>Điểm của chaos testing ở đây không phải là tìm bug mới một cách mù
+quáng — mà là kiểm chứng một tuyên bố cụ thể: "circuit breaker mở ra sau
+N lần thất bại và proxy dừng gửi traffic tới một upstream đã chết." Hãy
+viết chaos test như một assertion nhắm vào tuyên bố đó (ví dụ "sau khi
+kill upstream A, 95%+ request trong 2 giây được phục vụ bởi upstream
+B"), không chỉ "chạy chaos và xem chuyện gì xảy ra."</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Đặt <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+trước hai upstream được route qua <code>toxiproxy</code>; tiêm 500ms
+latency vào một cái và xác nhận load balancer/health check của bạn nhận
+ra và chuyển traffic (hoặc ít nhất p99 phản ánh điều đó nếu bạn chưa xây
+adaptive routing).</li>
+<li>Dùng toxiproxy để cắt hoàn toàn connection của một upstream giữa lúc
+load test và assert tỉ lệ lỗi phía client thấy vẫn gần 0% (retry +
+circuit breaker hấp thụ nó) thay vì tăng vọt lên ~50%.</li>
+<li>Dùng <code>tc netem</code> để thêm 5% mất gói trên <code>lo</code>
+và chạy lại cùng load test; so sánh tỉ lệ lỗi/latency với lần chỉ dùng
+toxiproxy.</li>
+<li>Kill và khởi động lại một process upstream lặp đi lặp lại trong một
+load test kéo dài ("flapping") và xác nhận hysteresis của <a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>
+ngăn proxy đảo quyết định rotation của nó mỗi giây.</li>
+<li>Gửi <code>SIGTERM</code> cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> giữa lúc chaos test và xác
+nhận graceful shutdown (<a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>)
+vẫn drain đúng các request đang xử lý dở ngay cả khi các upstream đang
+không healthy.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="02-fuzzing.html"><code>12-testing/02-fuzzing.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="04-ci-tooling.html"><code>12-testing/04-ci-tooling.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

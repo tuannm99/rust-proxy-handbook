@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eBPF</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/16-kernel/09-ebpf.html">Tiếng Việt</a></header>
+<main>
+<h1 id="ebpf">eBPF</h1>
+<p>Running your own verified code inside the kernel, without a module
+and without a reboot. The foundation for XDP packet filtering (<a href="10-xdp.html"><code>16-kernel/10-xdp.md</code></a>) and for most
+modern kernel-level observability.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="what-ebpf-actually-is">What eBPF actually is</h3>
+<p>A small RISC-like virtual machine in the kernel, with 11 registers, a
+512-byte stack, and a bytecode instruction set. You compile a restricted
+C (or Rust) program to eBPF bytecode, the kernel
+<strong>verifies</strong> it, JIT-compiles it to native instructions,
+and attaches it to a hook. From then on it runs at native speed every
+time that hook fires.</p>
+<p>The point is the safety boundary. A kernel module that crashes takes
+the machine down; an eBPF program that would crash is rejected before it
+ever loads. That is what makes it deployable on production hosts.</p>
+<h3 id="the-verifier-is-the-whole-story">The verifier is the whole
+story</h3>
+<p>Before loading, the verifier simulates every possible execution path
+and rejects anything it cannot prove safe. The rules that shape how you
+write eBPF:</p>
+<ul>
+<li><strong>Bounded execution.</strong> No unbounded loops. Early
+kernels banned loops entirely; modern ones allow bounded loops the
+verifier can unroll, plus <code>bpf_loop()</code> for a bounded
+helper-driven loop. There is a hard limit on total verified instructions
+(1M on current kernels).</li>
+<li><strong>Every memory access must be provably in bounds.</strong>
+Reading a packet requires an explicit
+<code>if (data + offset &gt; data_end) return ...</code> check
+<em>before</em> the access — and the check must be visible to the
+verifier on every path, which is why eBPF code is full of bounds checks
+that look redundant to a human.</li>
+<li><strong>No arbitrary kernel memory.</strong> Access goes through
+helper functions (<code>bpf_probe_read_kernel</code>, map operations),
+not raw pointers.</li>
+<li><strong>No unbounded stack.</strong> 512 bytes total, which is why
+anything larger lives in a map.</li>
+</ul>
+<p>Gotcha: verifier rejections are the dominant development cost, and
+the error messages describe the <em>verifier's</em> state, not your
+intent. The usual cause is a bounds check the verifier cannot connect to
+the access — restructuring the code so the check immediately precedes
+the access, on every path, is the standard fix. Expect this to be most
+of your debugging time.</p>
+<h3 id="maps-the-only-way-to-keep-state">Maps: the only way to keep
+state</h3>
+<p>eBPF programs are stateless between invocations. All persistent
+state, and all communication with user space, goes through
+<strong>maps</strong> — typed key/value stores created and managed by
+the kernel.</p>
+<p>The types that matter here: <code>HASH</code> (general key/value,
+e.g. per-IP counters), <code>ARRAY</code> (index-keyed, fast),
+<code>PERCPU_HASH</code>/<code>PERCPU_ARRAY</code> (one instance per
+CPU, no atomics needed — the right choice for counters),
+<code>LPM_TRIE</code> (longest-prefix match, which is exactly CIDR
+matching for <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>),
+and <code>RINGBUF</code> (efficient kernel-to-userspace event
+streaming).</p>
+<pre><code>// the shape: kernel side increments, user space reads, no syscall in the hot path
+PERCPU_HASH&lt;u32 /* src ip */, u64 /* packet count */&gt;</code></pre>
+<p>Gotcha: prefer per-CPU maps for counters. A shared <code>HASH</code>
+counter needs an atomic on every packet and becomes a contention point
+at multi-million-pps rates; per-CPU maps are lock-free in the kernel and
+summed in user space at read time. The trade is that you cannot read an
+exact instantaneous total from the kernel side.</p>
+<h3 id="attach-points-relevant-to-a-proxy">Attach points relevant to a
+proxy</h3>
+<ul>
+<li><strong>XDP</strong> — earliest possible, in the NIC driver before
+an <code>sk_buff</code> exists. Fastest, most restricted. See <a href="10-xdp.html"><code>16-kernel/10-xdp.md</code></a>.</li>
+<li><strong>TC (traffic control)</strong> — after <code>sk_buff</code>
+allocation; slower than XDP but sees both ingress and egress and can
+modify packets more freely.</li>
+<li><strong>Socket filters / <code>SO_ATTACH_BPF</code></strong> —
+per-socket, useful for steering.</li>
+<li><strong>kprobes / tracepoints / USDT</strong> — observability rather
+than filtering: attach to kernel functions or static tracepoints to
+measure what the kernel is doing under your proxy. This is what
+<code>bpftrace</code> compiles to, and it is the most immediately
+practical eBPF for <a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>.</li>
+</ul>
+<h3 id="the-rust-story">The Rust story</h3>
+<p>Two real options. <strong>Aya</strong> is pure Rust for both the
+kernel-side program and the user-space loader, with no libbpf/clang
+dependency — the more pleasant choice, and what <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> targets.
+<strong>libbpf-rs</strong> binds the C libbpf library and inherits its
+maturity and CO-RE support.</p>
+<p><strong>CO-RE</strong> (Compile Once, Run Everywhere) is the
+portability mechanism worth knowing: kernel struct layouts differ
+between versions, so a program hardcoding field offsets breaks on a
+different kernel. CO-RE emits relocations resolved at load time against
+the running kernel's BTF type information, so one binary works across
+kernels.</p>
+<p>Gotcha: eBPF requires root or
+<code>CAP_BPF</code>/<code>CAP_NET_ADMIN</code>. A proxy that drops
+privileges after binding its port cannot load eBPF programs afterward —
+load at startup while still privileged, or split loading into a separate
+privileged helper. This ordering constraint has to be designed in, not
+retrofitted.</p>
+<h3 id="setting-up-an-aya-project">Setting up an Aya project</h3>
+<p>An Aya project is not one crate. It is three, because the kernel
+program is compiled for a different target
+(<code>bpfel-unknown-none</code>, no <code>std</code>, no allocator)
+from the loader that runs as a normal process:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Crate</th>
+<th>Target</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>&lt;name&gt;-ebpf</code></td>
+<td><code>bpfel-unknown-none</code></td>
+<td>the XDP program (<code>#[xdp]</code> from <code>aya-ebpf</code>) and
+the map definitions</td>
+</tr>
+<tr class="even">
+<td><code>&lt;name&gt;-common</code></td>
+<td>both</td>
+<td><code>#[repr(C)]</code> types shared by both sides, such as map keys
+and values</td>
+</tr>
+<tr class="odd">
+<td><code>&lt;name&gt;</code></td>
+<td>your host</td>
+<td>the loader: loads the compiled program, attaches it to an interface,
+reads and writes maps, prints <code>aya-log</code> output</td>
+</tr>
+</tbody>
+</table>
+<p>Toolchain, once:</p>
+<ul>
+<li><code>rustup toolchain install nightly --component rust-src</code>.
+The eBPF crate builds <code>core</code> itself for the BPF target, which
+needs nightly and the standard library source.</li>
+<li><code>cargo install bpf-linker</code>, the linker that turns Rust's
+LLVM output into BPF bytecode. On x86_64 Linux it installs as is.</li>
+<li><code>cargo install cargo-generate</code>, then
+<code>cargo generate https://github.com/aya-rs/aya-template</code>.
+Choose the <code>xdp</code> program type. You get the three crates wired
+together, with a build script that compiles the eBPF crate whenever you
+build the loader.</li>
+</ul>
+<p>The template is its own Cargo workspace, and a workspace can't sit
+inside another one. For <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a>: remove
+<code>"labs/17-ebpf"</code> from the <code>members</code> list in the
+root <code>Cargo.toml</code>, add
+<code>exclude = ["labs/17-ebpf"]</code> to its <code>[workspace]</code>
+table, and generate the project into that directory in place of the
+stub. Build and run it from inside <code>labs/17-ebpf</code>.</p>
+<p>Loading needs root (<code>CAP_BPF</code> +
+<code>CAP_NET_ADMIN</code>), so the template's run command goes through
+<code>sudo</code>:
+<code>RUST_LOG=info cargo run --config 'target."cfg(all())".runner="sudo -E"' -- --iface veth0</code>.</p>
+<p><strong>A private test network.</strong> Don't attach an experimental
+drop program to your real interface. A network namespace joined by a
+<code>veth</code> pair gives you a second "host" with its own IP:</p>
+<pre class="sh"><code>sudo ip netns add attacker
+sudo ip link add veth0 type veth peer name veth1
+sudo ip link set veth1 netns attacker
+sudo ip addr add 10.10.0.1/24 dev veth0 &amp;&amp; sudo ip link set veth0 up
+sudo ip netns exec attacker ip addr add 10.10.0.2/24 dev veth1
+sudo ip netns exec attacker ip link set veth1 up
+sudo ip netns exec attacker ping -c1 10.10.0.1     # must succeed before XDP</code></pre>
+<p>Attach the program to <code>veth0</code>. Traffic from
+<code>10.10.0.2</code> (anything run under
+<code>ip netns exec attacker</code>, such as
+<code>curl http://10.10.0.1:8080/</code>) is what it sees. Run your
+proxy bound to <code>10.10.0.1</code>.
+<code>sudo ip netns del attacker</code> removes it all.</p>
+<p>Checking the attach mode doesn't need <code>bpftool</code>:
+<code>ip -details link show veth0</code> prints <code>xdp</code> for
+native mode and <code>xdpgeneric</code> for the fallback (<a href="10-xdp.html"><code>16-kernel/10-xdp.md</code></a>).
+<code>veth</code> supports native XDP. Gotcha for WSL2: distro
+<code>linux-tools</code>/<code>bpftool</code> packages are built for the
+distro's kernel, not Microsoft's, and refuse to run. If you want
+<code>bpftool</code>, build it from
+<code>github.com/libbpf/bpftool</code>. The WSL2 kernel itself ships
+with BPF, BTF and veth support, so Aya works there.</p>
+<h3 id="when-it-is-worth-it">When it is worth it</h3>
+<p>eBPF filtering pays off when you need to drop traffic <em>before</em>
+it costs anything (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>),
+or observe the kernel without instrumenting your application. It is not
+a substitute for application logic: it cannot parse HTTP meaningfully,
+cannot make decisions requiring user-space state, and every rule is
+limited by the verifier. Use it as the cheap first filter, with the
+proxy handling everything that survives.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Write a minimal Aya program in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> that counts
+received packets in a <code>PERCPU_ARRAY</code> and a user-space loader
+that prints the summed total once a second.</li>
+<li>Deliberately trigger a verifier rejection: read a packet byte
+without a preceding <code>data_end</code> bounds check. Read the error,
+then fix it — this is the loop you will spend most of your eBPF time
+in.</li>
+<li>Replace the per-CPU counter with a shared <code>HASH</code> and
+benchmark both under load; measure the contention cost.</li>
+<li>Build an <code>LPM_TRIE</code> map of blocked CIDRs, populate it
+from user space, and look up source addresses against it from the kernel
+side — the same matching <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+does in the proxy.</li>
+<li>Stream events to user space with a <code>RINGBUF</code> and compare
+its throughput against a per-event map lookup.</li>
+<li>Use <code>bpftrace</code> (no code) to histogram the latency of
+<code>tcp_sendmsg</code> while your proxy serves load, and reconcile it
+with the metrics from <a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="08-page-cache.html"><code>16-kernel/08-page-cache.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="10-xdp.html"><code>16-kernel/10-xdp.md</code></a> →</p>
+
+</main>
+</body>
+</html>

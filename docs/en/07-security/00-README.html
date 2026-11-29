@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/07-security/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="security">Security</h1>
+<p>Phase 7. A proxy is the thing standing between the internet and
+everything behind it, so most of these are about the gap between what
+<em>you</em> think a request says and what the upstream will think it
+says.</p>
+<h2 id="files">Files</h2>
+<p><strong>Identity</strong> (read <a href="../01-network/06-crypto-basics.html"><code>01-network/06-crypto-basics.md</code></a>
+first if "signature," "public key," or "certificate chain" aren't
+already precise terms — <a href="02-jwt.html"><code>02-jwt.md</code></a>
+and <a href="03-mtls.html"><code>03-mtls.md</code></a> both assume it)</p>
+<ul>
+<li><a href="01-auth.html"><code>01-auth.md</code></a> — where auth sits
+in the pipeline, propagating identity upstream, and stripping forged
+identity headers</li>
+<li><a href="02-jwt.html"><code>02-jwt.md</code></a> — signature and claim
+validation, algorithm confusion, JWKS rotation, revocation</li>
+<li><a href="03-mtls.html"><code>03-mtls.md</code></a> — client
+certificates, CA scoping, expiry as a scheduled outage</li>
+</ul>
+<p><strong>Input handling</strong></p>
+<ul>
+<li><a href="04-normalization.html"><code>04-normalization.md</code></a> —
+parser differentials: decode depth, Unicode, parameter precedence</li>
+<li><a href="05-request-smuggling.html"><code>05-request-smuggling.md</code></a>
+— CL.TE/TE.CL/TE.TE, downgrade smuggling, what an attacker actually
+gains</li>
+<li><a href="06-waf.html"><code>06-waf.md</code></a> — rule engines,
+signatures, anomaly scoring, detection-only rollout</li>
+</ul>
+<p><strong>Abuse and overload</strong></p>
+<ul>
+<li><a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> — what to
+key on, cost-based charging, distributed limiting and its failure
+modes</li>
+<li><a href="08-ip-filtering.html"><code>08-ip-filtering.md</code></a> —
+CIDR matching, IPv4-mapped IPv6, trusting <code>X-Forwarded-For</code>
+correctly</li>
+<li><a href="09-ddos.html"><code>09-ddos.md</code></a> — cost asymmetry,
+resource ceilings, accept-rate limiting, decompression bombs</li>
+<li><a href="10-slowloris.html"><code>10-slowloris.md</code></a> — the
+three slow-client variants and rate floors</li>
+<li><a href="11-load-shedding.html"><code>11-load-shedding.md</code></a> —
+shed vs queue, time-based bounds, adaptive concurrency</li>
+</ul>
+<h2 id="reading-order">Reading order</h2>
+<p><a href="04-normalization.html"><code>04-normalization.md</code></a>
+early — <code>router.md</code>, <a href="06-waf.html"><code>06-waf.md</code></a>, and <a href="05-request-smuggling.html"><code>05-request-smuggling.md</code></a>
+are all applications of it, and none of them work if it's wrong. <a href="01-auth.html"><code>01-auth.md</code></a> before <a href="02-jwt.html"><code>02-jwt.md</code></a>/<a href="03-mtls.html"><code>03-mtls.md</code></a>, since it frames what the
+mechanisms are for. <a href="09-ddos.html"><code>09-ddos.md</code></a>
+before <a href="10-slowloris.html"><code>10-slowloris.md</code></a> and <a href="11-load-shedding.html"><code>11-load-shedding.md</code></a>, which
+are its two largest sub-topics.</p>
+<p>These back <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>, <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>, and <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a>, and <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy/README.md"><code>proxy/README.md</code></a> lists most
+of this directory as required reading for the final build.</p>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-auth.html"><code>07-security/01-auth.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

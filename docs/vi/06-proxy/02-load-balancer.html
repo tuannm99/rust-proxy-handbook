@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Algorithms</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/06-proxy/02-load-balancer.html">English</a></header>
+<main>
+<h1 id="algorithms">Algorithms</h1>
+<ul>
+<li>Round Robin</li>
+<li>Least Connection</li>
+<li>Consistent Hash</li>
+</ul>
+<p>Các biến thể sâu hơn (chi tiết smooth WRR, rendezvous hashing,
+Maglev) nằm trong <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="round-robin--weighted">Round Robin (+ weighted)</h3>
+<p>Thuật toán đơn giản nhất: xoay vòng qua các upstream theo thứ tự bằng
+một atomic counter modulo kích thước pool. Weighted round robin (WRR)
+làm lệch vòng xoay sao cho một upstream weight-3 được chọn nhiều gấp 3
+lần một upstream weight-1 — cài đặt qua "smooth WRR" (thuật toán của
+nginx) để các lượt chọn được xen kẽ thay vì dồn cục (với upstream A
+weight 3 và upstream B weight 1: A,A,B,A thay vì A,A,A,B).</p>
+<pre class="rust"><code>use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct RoundRobin {
+    next: AtomicUsize,
+}
+
+impl RoundRobin {
+    fn pick&lt;&#39;a&gt;(&amp;self, upstreams: &amp;&#39;a [Upstream]) -&gt; &amp;&#39;a Upstream {
+        let i = self.next.fetch_add(1, Ordering::Relaxed) % upstreams.len();
+        &amp;upstreams[i]
+    }
+}</code></pre>
+<p>Gotcha: round robin thuần bỏ qua load — nếu một upstream chậm, nó vẫn
+nhận một phần bằng nhau trong các request mới và queue của nó chất
+đống.</p>
+<p>Gotcha: <code>fetch_add</code> trên một counter dùng chung là một
+cache line bị tranh chấp trên mọi worker thread ở mọi request (<a href="../17-performance/02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>)
+— ở request rate cao, một atomic duy nhất này trở nên đo được. Một
+counter riêng cho mỗi worker, mỗi cái bắt đầu ở một offset khác nhau,
+cho cùng phân phối mà không có traffic xuyên core nào cả, và là cách sửa
+tiêu chuẩn khi round robin xuất hiện trong một profile.</p>
+<p>Gotcha: <code>% upstreams.len()</code> trên một pool <em>đang thay
+đổi</em> âm thầm xáo trộn mọi thứ khi độ dài thay đổi dù chỉ một (<a href="07-service-discovery.html"><code>07-service-discovery.md</code></a>)
+— ổn với round robin không trạng thái, chết người nếu bất cứ thứ gì phía
+sau giả định sự ổn định. Sự khác biệt đó chính xác là lý do consistent
+hashing tồn tại.</p>
+<h3 id="least-connection">Least Connection</h3>
+<p>Chọn upstream có ít <code>active_conns</code> nhất ngay lúc này. Tốt
+hơn round robin khi chi phí request không đồng đều (một số request rẻ,
+một số đắt) vì nó phản ứng với load thực tế, không chỉ số lượng. Cần một
+counter <code>active_conns</code> chính xác, chi phí thấp cho mỗi
+upstream (xem <a href="01-upstream.html"><code>01-upstream.md</code></a>)
+— quét qua N upstream mỗi lượt chọn thì ổn với hàng chục upstream, không
+ổn với hàng nghìn (dùng một heap, <a href="../13-algorithms/heap.html"><code>13-algorithms/heap.md</code></a>,
+nếu bạn cần scale xa hơn).</p>
+<p>Gotcha: least-connection có thể gây thundering herd lên một upstream
+vừa hồi phục (0 connection trông hấp dẫn nhất) — kết hợp với slow start
+/ ramp-up connection (<a href="03-healthcheck.html"><code>03-healthcheck.md</code></a>).</p>
+<p>Gotcha, và cái này mang tính cấu trúc: <strong>số đếm connection của
+bạn là cục bộ.</strong> Với M instance proxy, mỗi instance chỉ biết
+những connection <em>chính nó</em> đã mở. Mỗi instance độc lập tính toán
+"upstream 7 đang ít tải nhất" từ góc nhìn một phần của riêng nó, và tất
+cả chúng đồng thời gửi request tiếp theo tới đó. Thuật toán được kỳ vọng
+dàn đều tải lại khiến M proxy đồng loạt dồn vào một host. Chất lượng của
+least-connection giảm khi số lượng proxy tăng, chính xác là điều ngược
+lại với những gì bạn muốn từ một câu chuyện scaling — và đó là lý do cho
+phần tiếp theo.</p>
+<h3 id="power-of-two-choices-p2c">Power of two choices (P2C)</h3>
+<p>Thay vì quét tìm minimum toàn cục, chọn <strong>hai upstream ngẫu
+nhiên</strong> và lấy cái ít tải hơn trong hai:</p>
+<pre class="rust"><code>fn pick_p2c&lt;&#39;a&gt;(upstreams: &amp;&#39;a [Upstream]) -&gt; &amp;&#39;a Upstream {
+    let (a, b) = two_distinct_random_indices(upstreams.len());
+    if upstreams[a].load() &lt;= upstreams[b].load() { &amp;upstreams[a] } else { &amp;upstreams[b] }
+}</code></pre>
+<p>Đây là thuật toán đáng biết nhất ở đây, vì hai lý do. Nó là O(1) cho
+mỗi lượt chọn bất kể kích thước pool — không quét, không heap, không cấu
+trúc sắp xếp. Và tính ngẫu nhiên chính là thứ sửa hiện tượng herd ở
+trên: hai proxy chọn độc lập hiếm khi lấy mẫu cùng một cặp, nên chúng
+không hội tụ vào cùng một host "tốt nhất" theo cách least-connection
+chính xác làm. Kết quả kinh điển ("The Power of Two Random Choices") là
+lấy mẫu hai thay vì một giảm max load từ
+<code>O(log n / log log n)</code> xuống <code>O(log log n)</code> — một
+cải thiện theo hàm mũ — trong khi lấy mẫu nhiều hơn hai gần như không
+thêm gì. Đây là mặc định trong linkerd và có sẵn trong Envoy, và nói
+chung nó cũng nên là mặc định của bạn.</p>
+<p>Gotcha: P2C chỉ tốt bằng metric tải mà bạn đem so sánh. Với
+<code>active_conns</code> nó thừa hưởng bug leak-khi-cancellation từ <a href="01-upstream.html"><code>01-upstream.md</code></a> (một counter bị
+leak làm một host khỏe mạnh trở nên vĩnh viễn kém hấp dẫn); với latency
+nó thừa hưởng vấn đề host-nguội bên dưới.</p>
+<h3 id="latency-aware-peak-ewma">Latency-aware: peak EWMA</h3>
+<p>Số lượng connection là một proxy cho load, không phải bản thân load —
+một upstream với 4 request nhanh ít tải hơn một upstream với 3 request
+chậm. Peak EWMA chấm điểm mỗi upstream bằng một exponentially-weighted
+moving average của latency phản hồi quan sát được, nhân với số request
+đang chờ, và chọn điểm thấp nhất (thường kết hợp với P2C thay vì quét
+toàn cục). Nó phản ứng với một host đã trở nên chậm mà không hề fail —
+trường hợp degradation một phần mà health check hoàn toàn bỏ lỡ (<a href="03-healthcheck.html"><code>03-healthcheck.md</code></a>).</p>
+<p>Gotcha: một host không nhận traffic thì không có mẫu latency gần đây,
+nên EWMA của nó cũ — và cũ-mà-nhanh trông giống host tốt nhất trong
+pool, gửi cho nó một đợt bùng nổ. Hãy decay average về một mặc định bi
+quan theo thời gian, hoặc coi "không có mẫu gần đây" là một trạng thái
+riêng biệt thay vì một điểm số tuyệt vời. Cùng lý luận đó áp dụng cho
+một host vừa trở lại từ trạng thái circuit-breaker mở.</p>
+<h3 id="consistent-hash">Consistent Hash</h3>
+<p>Dùng khi bạn cần cùng một client (hoặc cache key) luôn rơi vào cùng
+một upstream — session affinity, hoặc caching phía upstream. Hash
+upstream lên một ring (thường với 100+ virtual node cho mỗi upstream để
+làm mượt phân phối), hash request key, đi theo chiều kim đồng hồ tới
+node đầu tiên.</p>
+<pre class="rust"><code>fn ring_lookup(ring: &amp;std::collections::BTreeMap&lt;u64, usize&gt;, key_hash: u64) -&gt; usize {
+    ring.range(key_hash..).next()
+        .or_else(|| ring.iter().next())
+        .map(|(_, &amp;upstream_idx)| upstream_idx)
+        .expect(&quot;ring is non-empty&quot;)
+}</code></pre>
+<p>Gotcha: bỏ một upstream ra khỏi ring N-upstream chỉ remap ~1/N số key
+(đó chính là mấu chốt so với <code>hash % N</code>), nhưng <em>thêm</em>
+virtual node mà không cẩn thận vẫn có thể làm lệch phân phối — luôn
+benchmark độ cân bằng của ring, đừng giả định.</p>
+<p>Gotcha: consistent hashing phân phối đều <em>key</em>, đó không phải
+cùng một chuyện với phân phối đều <em>load</em>. Một key nóng — một tài
+khoản celebrity duy nhất, một cache entry mà ai cũng muốn — rơi hoàn
+toàn vào một upstream và không có số lượng virtual node nào giúp được,
+vì ring đang làm đúng những gì bạn yêu cầu. Cách giảm nhẹ là "consistent
+hashing with bounded loads": nếu upstream được chọn vượt quá một ngưỡng
+load, đi tới node kế tiếp trên ring thay vào đó. Bạn từ bỏ affinity
+nghiêm ngặt cho lát traffic bị quá tải, đó là đánh đổi đúng khi phương
+án còn lại là một host tan chảy.</p>
+<p>Gotcha: hash phải ổn định qua các process và các lần restart.
+<code>DefaultHasher</code> của <code>std</code> được nói rõ là không ổn
+định qua các bản Rust, và <code>SipHash</code> của <code>HashMap</code>
+được seed ngẫu nhiên theo từng process (xem <a href="../13-algorithms/hashmap.html"><code>13-algorithms/hashmap.md</code></a>)
+— hai instance proxy dùng nó sẽ xây <em>các ring khác nhau</em> từ cùng
+một config và bất đồng về mọi key. Dùng một hash fixed-seed, chỉ định rõ
+ràng (xxHash, hoặc SipHash với một key hằng số) cho bất cứ thứ gì mà kết
+quả phải khớp qua các process.</p>
+<h3 id="chọn-giữa-các-thuật-toán">Chọn giữa các thuật toán</h3>
+<p>Một hướng dẫn quyết định ngắn gọn, vì đây là câu hỏi thật sự khi bạn
+ngồi xuống viết <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>:</p>
+<ul>
+<li>Không cần affinity, chi phí request đồng đều, pool nhỏ → round
+robin. Nó rẻ và điểm yếu của nó không phát tác.</li>
+<li>Không cần affinity, chi phí request thay đổi → <strong>P2C trên một
+load metric</strong>. Đây là mặc định hợp lý cho một proxy thật.</li>
+<li>Degradation một phần là rủi ro chính của bạn (host chậm, không phải
+host chết) → P2C trên peak EWMA.</li>
+<li>Cần affinity (cache phía upstream, sticky session) → consistent
+hash, với bounded loads nếu bất kỳ key nào có thể trở nên nóng.</li>
+</ul>
+<h2 id="practice">Practice</h2>
+<p>Xây theo thứ tự — mỗi bước cần các phép đo của bước trước để đánh
+giá.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>,
+cài đặt round robin. <strong>Done when</strong> một load test cho thấy
+request được phân phối trong ±1% giữa 3 upstream giả bằng nhau.</li>
+<li>Thêm một upstream cố ý chậm (inject 200ms vào một backend) và chạy
+lại cùng test. <strong>Done when</strong> bạn có thể chỉ ra round robin
+vẫn gửi một phần ba traffic cho nó và p99 của bạn tan nát — đây là
+baseline mà mọi thuật toán sau phải vượt qua.</li>
+<li>Thêm least connection. <strong>Done when</strong> test upstream-chậm
+cho thấy traffic tới host chậm giảm rõ rệt và p99 tốt hơn bước 2, với số
+liệu ghi lại cho cả hai.</li>
+<li>Tái tạo hiện tượng herd phân tán: chạy 3 instance của balancer nhắm
+vào cùng một pool, tất cả dùng least-connection chính xác, và log
+upstream nào mỗi instance chọn cho mỗi request. <strong>Done
+when</strong> bạn có thể chỉ ra các instance hội tụ vào cùng một
+upstream đồng thời.</li>
+<li>Cài đặt P2C trên cùng counter đó. <strong>Done when</strong> chạy
+lại bước 4 cho thấy sự hội tụ biến mất, và chạy lại bước 3 cho thấy p99
+ít nhất tốt bằng least-connection chính xác — với chi phí O(1) thay vì
+O(n) mỗi lượt chọn.</li>
+<li>Cài đặt chấm điểm peak EWMA đứng sau cùng một trait và kết hợp với
+P2C. <strong>Done when</strong> một test với một upstream <em>chậm nhưng
+khỏe mạnh</em> route traffic tránh xa nó nhanh hơn cách chấm điểm dựa
+trên số connection, và một test với một upstream đang idle cho thấy nó
+không nhận một đợt bùng nổ khi lần đầu có traffic.</li>
+<li>Cài đặt consistent hash theo key từ một header. <strong>Done
+when</strong> cùng một key rơi vào cùng một upstream qua một lần restart
+toàn bộ process (chứng minh hash của bạn ổn định), và bỏ một upstream
+khỏi ring 5-host remap gần đúng 20% số key — hãy đo, đừng giả định.</li>
+<li>Thêm bounded loads vào ring. <strong>Done when</strong> một test nơi
+90% request chia sẻ một key phân tán traffic đó ra nhiều upstream thay
+vì làm tan chảy một cái, trong khi các key ít lưu lượng vẫn giữ affinity
+hoàn hảo.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-upstream.html"><code>06-proxy/01-upstream.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

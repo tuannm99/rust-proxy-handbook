@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learning Roadmap</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/00-introduction/01-learning-roadmap.html">Tiếng Việt</a></header>
+<main>
+<h1 id="learning-roadmap">Learning Roadmap</h1>
+<p>The phases below map 1:1 to the numbered directories. Each phase
+lists what you should be able to <em>do</em>, not just recite, before
+moving to the next one. How to work each phase — and how long it
+realistically takes — is in <a href="03-study-loop.html"><code>03-study-loop.md</code></a>.</p>
+<ol start="0" type="1">
+<li><strong>Prerequisites</strong> (<a href="02-prerequisites.html"><code>02-prerequisites.md</code></a>) — pass
+its self-check: write and explain basic Rust (structs, enums,
+<code>Result</code>, traits, closures, borrow errors), and describe what
+happens between <code>curl</code> and a response at the DNS/TCP/HTTP
+level. Skip this phase only if the self-check is already all yes.</li>
+<li><strong>Networking</strong> (<a href="../01-network/00-README.html"><code>01-network/</code></a>) — read a TCP or TLS
+packet capture in Wireshark and explain what's happening; explain why
+HTTP/2 needs one TCP connection where HTTP/1.1 needed six. If terms like
+"port," "packet," "handshake," or "certificate" don't already have a
+precise meaning, start with <a href="../01-network/01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>.</li>
+<li><strong>Linux</strong> (<a href="../02-linux/00-README.html"><code>02-linux/</code></a>) — explain the difference
+between level-triggered and edge-triggered epoll from having hit the
+edge-triggered EAGAIN bug yourself in the raw-epoll exercise in <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>.
+Same note as above: <a href="../02-linux/01-fundamentals.html"><code>02-linux/01-fundamentals.md</code></a>
+first if "syscall," "file descriptor," "kernel space," or "container"
+aren't already precise to you.</li>
+<li><strong>Rust</strong> (<a href="../03-rust/00-README.html"><code>03-rust/</code></a>) — explain why
+<code>Pin</code> exists without reciting the docs; know when to reach
+for <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> vs
+<code>Arc&lt;RwLock&lt;T&gt;&gt;</code> vs an atomic.</li>
+<li><strong>Async runtime</strong> (<a href="../04-runtime/00-README.html"><code>04-runtime/</code></a>) — explain what
+<code>.await</code> desugars to and what happens on the executor thread
+when a task returns <code>Poll::Pending</code>.</li>
+<li><strong>HTTP</strong> (<a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a>) — hand-parse an
+HTTP/1.1 request in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+and get the Content-Length/chunked framing right.</li>
+<li><strong>Reverse Proxy</strong> (<a href="../06-proxy/00-README.html"><code>06-proxy/</code></a>) — forward a request to
+one of N upstreams, survive one upstream going down without dropping
+client requests.</li>
+<li><strong>Security</strong> (<a href="../07-security/00-README.html"><code>07-security/</code></a>) — explain a
+request-smuggling attack well enough to defend against it, not just name
+it.</li>
+<li><strong>Observability</strong> (<a href="../08-observability/00-README.html"><code>08-observability/</code></a>) — answer
+"what's our p99 latency right now and which upstream is it coming from"
+using your own proxy's logs/metrics/traces.</li>
+<li><strong>Architecture</strong> (<a href="../09-architecture/00-README.html"><code>09-architecture/</code></a>) — reload
+config and drain connections on shutdown without dropping in-flight
+requests.</li>
+<li><strong>Production</strong> (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy/README.md"><code>proxy/README.md</code></a>) — run <a href="../12-testing/00-README.html"><code>12-testing/</code></a>'s load test and chaos
+exercises against your own proxy and survive them.</li>
+</ol>
+<h2 id="read--code-map">Read + code map</h2>
+<p>One row per <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a> crate, in
+build order: read its handbook references first, then implement it. This
+table mirrors each crate's own README — it's the one-page version so the
+whole <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a> → <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> path is visible without
+opening 18 files.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Lab</th>
+<th>Read first</th>
+<th>Then code</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a></td>
+<td><a href="../01-network/01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>,
+<a href="../02-linux/01-fundamentals.html"><code>02-linux/01-fundamentals.md</code></a>
+(if needed), <a href="../01-network/11-socket.html"><code>01-network/11-socket.md</code></a>,
+<a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a>,
+<a href="../03-rust/01-ownership.html"><code>03-rust/01-ownership.md</code></a>,
+<a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>,
+<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>,
+<a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a></td>
+<td>TCP echo server</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a></td>
+<td><a href="../01-network/16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>,
+<a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>,
+<a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a></td>
+<td>hand-written HTTP/1.1 parser, no hyper</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a></td>
+<td><a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>,
+<a href="../05-http-stack/05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>,
+<a href="../05-http-stack/03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>,
+<a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>,
+<a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>,
+<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a></td>
+<td>hyper/hyper-util plain HTTP server</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/03-router"><code>labs/03-router</code></a></td>
+<td><a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>,
+<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a></td>
+<td>method+path routing</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a></td>
+<td><a href="../05-http-stack/06-static.html"><code>05-http-stack/06-static.md</code></a>,
+<a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>,
+<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a></td>
+<td>streaming static files</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a></td>
+<td><a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>,
+<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>,
+<a href="../06-proxy/04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>,
+<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>,
+<a href="../06-proxy/06-circuit-breaker.html"><code>06-proxy/06-circuit-breaker.md</code></a>,
+<a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>,
+<a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>,
+<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a>,
+<a href="../05-http-stack/03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a></td>
+<td>hyper client forwarding to an upstream pool</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a></td>
+<td><a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>,
+<a href="../13-algorithms/smooth-wrr.html"><code>13-algorithms/smooth-wrr.md</code></a>,
+<a href="../13-algorithms/rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>,
+<a href="../13-algorithms/maglev.html"><code>13-algorithms/maglev.md</code></a></td>
+<td>RR/least-conn/consistent-hash/smooth-WRR/Maglev</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/07-tls"><code>labs/07-tls</code></a></td>
+<td><a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>, <a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a>,
+<a href="../05-http-stack/12-vhost-routing.html"><code>05-http-stack/12-vhost-routing.md</code></a></td>
+<td>tokio-rustls termination, ALPN</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/08-http2"><code>labs/08-http2</code></a></td>
+<td><a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>,
+<a href="../05-http-stack/02-hyper.html"><code>05-http-stack/02-hyper.md</code></a>,
+<a href="../12-testing/06-lab-environment.html"><code>12-testing/06-lab-environment.md</code></a></td>
+<td>multiplexing/flow-control specifics</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/09-http3"><code>labs/09-http3</code></a></td>
+<td><a href="../01-network/18-http3.html"><code>01-network/18-http3.md</code></a>,
+<a href="../19-reading-source/quinn/00-README.html"><code>19-reading-source/quinn/</code></a>,
+<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a></td>
+<td>QUIC via <code>quinn</code></td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a></td>
+<td><a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>,
+<a href="../05-http-stack/09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>,
+<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>,
+<a href="../13-algorithms/lfu.html"><code>13-algorithms/lfu.md</code></a>,
+<a href="../13-algorithms/arc.html"><code>13-algorithms/arc.md</code></a>,
+<a href="../13-algorithms/tinylfu.html"><code>13-algorithms/tinylfu.md</code></a>,
+<a href="../12-testing/06-lab-environment.html"><code>12-testing/06-lab-environment.md</code></a></td>
+<td>HTTP response caching + eviction policy</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a></td>
+<td><a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>,
+<a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>,
+<a href="../13-algorithms/token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>,
+<a href="../13-algorithms/sliding-window.html"><code>13-algorithms/sliding-window.md</code></a>,
+<a href="../13-algorithms/leaky-bucket.html"><code>13-algorithms/leaky-bucket.md</code></a></td>
+<td>token bucket / sliding window / leaky bucket</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a></td>
+<td><a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>,
+<a href="../07-security/04-normalization.html"><code>07-security/04-normalization.md</code></a>,
+<a href="../13-algorithms/aho-corasick.html"><code>13-algorithms/aho-corasick.md</code></a></td>
+<td>rule-based filtering</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a></td>
+<td><a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a></td>
+<td>config reload without dropping connections</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/14-plugin"><code>labs/14-plugin</code></a></td>
+<td><a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a></td>
+<td>request/response middleware</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/15-prometheus"><code>labs/15-prometheus</code></a></td>
+<td><a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>,
+<a href="../12-testing/06-lab-environment.html"><code>12-testing/06-lab-environment.md</code></a></td>
+<td>metrics export</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/16-opentelemetry"><code>labs/16-opentelemetry</code></a></td>
+<td><a href="../08-observability/03-tracing.html"><code>08-observability/03-tracing.md</code></a></td>
+<td>distributed tracing export</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a></td>
+<td><a href="../16-kernel/09-ebpf.html"><code>16-kernel/09-ebpf.md</code></a>, <a href="../16-kernel/10-xdp.html"><code>16-kernel/10-xdp.md</code></a>, <a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>,
+<a href="../07-security/10-slowloris.html"><code>07-security/10-slowloris.md</code></a></td>
+<td>XDP/eBPF packet filtering</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a></td>
+<td><a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>, <a href="../01-network/20-proxy-protocol.html"><code>01-network/20-proxy-protocol.md</code></a>,
+<code>07-security/*.md</code>, <code>08-observability/*.md</code>,
+<code>09-architecture/*.md</code> (see <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy/README.md"><code>proxy/README.md</code></a>)</td>
+<td>the final L7 proxy, combining every lab above</td>
+</tr>
+</tbody>
+</table>
+<p>Every numbered directory also has a <a href="00-README.html"><code>00-README.md</code></a> index listing its
+files with one-line descriptions and a suggested reading order — start
+there when you enter a phase, rather than guessing from filenames.</p>
+<p>Paths above are relative to <code>instruction/</code> unless prefixed
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a> or <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>. If a crate's own README ever
+drifts from this table, the crate's README wins — update this table to
+match, not the other way around.</p>
+<h2 id="deep-dive-layer-13-20">Deep-dive layer (13-20)</h2>
+<p><a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a> through <a href="../20-reference/00-README.html"><code>20-reference/</code></a> are not a phase
+11+ to work through in order — they're foundations pulled in
+<em>from</em> the phases above as you need them (e.g. implementing
+Maglev in phase 6 sends you to <a href="../13-algorithms/maglev.html"><code>13-algorithms/maglev.md</code></a>).
+The one exception is <a href="../19-reading-source/00-README.html"><code>19-reading-source/</code></a>, which
+is worth returning to after phase 10: reading <code>pingora</code>'s
+source once you've built your own proxy will make far more sense than
+reading it cold.</p>
+<h3
+id="if-you-want-to-read-the-deep-dive-layer-straight-through-anyway">If
+you want to read the deep-dive layer straight through anyway</h3>
+<p>The pull-it-in-when-needed order above is the default, but if you'd
+rather work through <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a> and <a href="../14-memory/00-README.html"><code>14-memory/</code></a> end to end once (most of
+it is short, and having seen it once makes the "as needed" callouts land
+faster later), this is a reasonable internal order — each row only
+depends on rows above it:</p>
+<table>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>File</th>
+<th>Depends on</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td><a href="../13-algorithms/hashmap.html"><code>13-algorithms/hashmap.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td><a href="../13-algorithms/dfa.html"><code>13-algorithms/dfa.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td><a href="../13-algorithms/fsm.html"><code>13-algorithms/fsm.md</code></a></td>
+<td><code>dfa.md</code></td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td><a href="../13-algorithms/trie.html"><code>13-algorithms/trie.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td><a href="../13-algorithms/radix-tree.html"><code>13-algorithms/radix-tree.md</code></a></td>
+<td><code>trie.md</code></td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td><a href="../13-algorithms/ring-buffer.html"><code>13-algorithms/ring-buffer.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>7</td>
+<td><a href="../13-algorithms/heap.html"><code>13-algorithms/heap.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>8</td>
+<td><a href="../13-algorithms/priority-queue.html"><code>13-algorithms/priority-queue.md</code></a></td>
+<td><code>ring-buffer.md</code>, <code>heap.md</code></td>
+</tr>
+<tr class="odd">
+<td>9</td>
+<td><a href="../13-algorithms/skiplist.html"><code>13-algorithms/skiplist.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>10</td>
+<td><a href="../13-algorithms/slab.html"><code>13-algorithms/slab.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>11</td>
+<td><a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a></td>
+<td><code>slab.md</code></td>
+</tr>
+<tr class="even">
+<td>12</td>
+<td><a href="../13-algorithms/lfu.html"><code>13-algorithms/lfu.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>13</td>
+<td><a href="../13-algorithms/arc.html"><code>13-algorithms/arc.md</code></a></td>
+<td><code>lru.md</code>, <code>lfu.md</code></td>
+</tr>
+<tr class="even">
+<td>14</td>
+<td><a href="../13-algorithms/count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>15</td>
+<td><a href="../13-algorithms/bloom-filter.html"><code>13-algorithms/bloom-filter.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>16</td>
+<td><a href="../13-algorithms/hyperloglog.html"><code>13-algorithms/hyperloglog.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>17</td>
+<td><a href="../13-algorithms/tinylfu.html"><code>13-algorithms/tinylfu.md</code></a></td>
+<td><code>count-min-sketch.md</code>, <code>bloom-filter.md</code>,
+<code>lru.md</code></td>
+</tr>
+<tr class="even">
+<td>18</td>
+<td><a href="../13-algorithms/token-bucket.html"><code>13-algorithms/token-bucket.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>19</td>
+<td><a href="../13-algorithms/sliding-window.html"><code>13-algorithms/sliding-window.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>20</td>
+<td><a href="../13-algorithms/leaky-bucket.html"><code>13-algorithms/leaky-bucket.md</code></a></td>
+<td><code>token-bucket.md</code></td>
+</tr>
+<tr class="odd">
+<td>21</td>
+<td><a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>22</td>
+<td><a href="../13-algorithms/rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a></td>
+<td><code>consistent-hash.md</code></td>
+</tr>
+<tr class="odd">
+<td>23</td>
+<td><a href="../13-algorithms/maglev.html"><code>13-algorithms/maglev.md</code></a></td>
+<td><code>consistent-hash.md</code></td>
+</tr>
+<tr class="even">
+<td>24</td>
+<td><a href="../13-algorithms/smooth-wrr.html"><code>13-algorithms/smooth-wrr.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>25</td>
+<td><a href="../13-algorithms/regex-engine.html"><code>13-algorithms/regex-engine.md</code></a></td>
+<td><code>dfa.md</code></td>
+</tr>
+<tr class="even">
+<td>26</td>
+<td><a href="../13-algorithms/aho-corasick.html"><code>13-algorithms/aho-corasick.md</code></a></td>
+<td><code>regex-engine.md</code></td>
+</tr>
+<tr class="odd">
+<td>27</td>
+<td><a href="../14-memory/01-allocator.html"><code>14-memory/01-allocator.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>28</td>
+<td><a href="../14-memory/02-arena.html"><code>14-memory/02-arena.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>29</td>
+<td><a href="../14-memory/03-object-pool.html"><code>14-memory/03-object-pool.md</code></a></td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>30</td>
+<td><a href="../14-memory/04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a></td>
+<td><code>object-pool.md</code></td>
+</tr>
+<tr class="odd">
+<td>31</td>
+<td><a href="../14-memory/05-slab-allocator.html"><code>14-memory/05-slab-allocator.md</code></a></td>
+<td><a href="../13-algorithms/slab.html"><code>13-algorithms/slab.md</code></a>,
+<code>allocator.md</code></td>
+</tr>
+<tr class="even">
+<td>32</td>
+<td><a href="../14-memory/06-fragmentation.html"><code>14-memory/06-fragmentation.md</code></a></td>
+<td><code>allocator.md</code>, <code>arena.md</code>,
+<code>object-pool.md</code></td>
+</tr>
+</tbody>
+</table>
+<p><a href="../15-parser/00-README.html"><code>15-parser/</code></a>, <a href="../16-kernel/00-README.html"><code>16-kernel/</code></a>, <a href="../17-performance/00-README.html"><code>17-performance/</code></a>, and <a href="../18-distributed/00-README.html"><code>18-distributed/</code></a> each state
+their own internal order and reading trigger in their own <a href="00-README.html"><code>00-README.md</code></a> — read those four <a href="00-README.html"><code>00-README.md</code></a>s for the same kind of
+ordering once you get there; it isn't repeated here to avoid the two
+copies drifting apart.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<p>Each phase's <em>specific</em> subtopics live in that phase's own
+directory (<a href="../01-network/14-dns.html"><code>01-network/14-dns.md</code></a>, <a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>,
+... — see <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/CLAUDE.md"><code>CLAUDE.md</code></a> for the
+full file list) rather than being duplicated here. This file is the
+one-page map; the topic files are the actual curriculum.</p>
+<h2 id="practice">Practice</h2>
+<ul>
+<li>Work through <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>
+through <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> in
+order, then <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> — each crate's
+README points back at the handbook topics it needs.</li>
+<li>Once <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+or <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> is running, do the
+exercises in <a href="../12-testing/00-README.html"><code>12-testing/</code></a>
+against it.</li>
+</ul>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>00-introduction/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-prerequisites.html"><code>00-introduction/02-prerequisites.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

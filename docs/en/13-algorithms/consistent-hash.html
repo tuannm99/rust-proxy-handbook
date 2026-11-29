@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consistent Hashing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/consistent-hash.html">Tiếng Việt</a></header>
+<main>
+<h1 id="consistent-hashing">Consistent Hashing</h1>
+<p><a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+covers the ring lookup and why removal remaps only ~1/N of keys. This
+file covers what that summary skips: virtual node sizing, the balance
+problem, and bounded loads.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="why-hashkey--n-fails">Why <code>hash(key) % N</code> fails</h3>
+<p>With N upstreams, <code>hash % N</code> assigns keys
+deterministically — until N changes. Going from 4 upstreams to 5 changes
+the modulus for <em>every</em> key: roughly 80% of keys remap. For
+session affinity that means mass session loss; for an upstream-side
+cache it means a near-total cache miss storm hitting your origins at the
+exact moment you were trying to add capacity. Consistent hashing exists
+to make that fraction 1/N instead.</p>
+<h3 id="virtual-nodes-and-the-balance-problem">Virtual nodes and the
+balance problem</h3>
+<p>Placing each upstream at a single point on the ring gives terrible
+balance: with 4 upstreams, the four arcs between them are randomly
+sized, and a 2-3x load imbalance is routine. Virtual nodes fix this by
+placing each upstream at V distinct ring positions
+(<code>hash("upstream-1#0")</code>, <code>hash("upstream-1#1")</code>,
+...), so each upstream owns V small arcs whose total length concentrates
+near the mean as V grows.</p>
+<p>The standard deviation of load falls roughly as
+<code>1/sqrt(V)</code>. That sets the practical range: V=1 is unusable,
+V=10 still shows ~30% spread, V=100-200 lands around 7-10%, and V=1000
+(~3%) buys little for 10x the memory.</p>
+<pre class="rust"><code>use std::collections::BTreeMap;
+
+struct Ring {
+    // ring position -&gt; upstream index; V entries per upstream
+    nodes: BTreeMap&lt;u64, usize&gt;,
+    vnodes_per_upstream: usize, // 100-200 typical
+}</code></pre>
+<p>Gotcha: memory and rebuild cost are <code>O(upstreams × V)</code>. At
+1000 upstreams × 200 vnodes that is 200k <code>BTreeMap</code> entries
+rebuilt on every membership change — which is when rendezvous hashing
+(<a href="rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>,
+no structure to rebuild) or Maglev (<a href="maglev.html"><code>13-algorithms/maglev.md</code></a>, O(1) lookup)
+becomes the better answer.</p>
+<h3 id="weights">Weights</h3>
+<p>Weighted consistent hashing is expressed as vnode count: a weight-3
+upstream gets 3x the virtual nodes of a weight-1 one, so it owns ~3x the
+ring. This is simple but coarse — the ratio is only as accurate as the
+vnode count allows, so a weight-1 upstream needs enough vnodes in
+absolute terms (not just relative) for its share to be stable.</p>
+<h3 id="bounded-load-consistent-hashing">Bounded-load consistent
+hashing</h3>
+<p>Plain consistent hashing is oblivious to actual load: if one key is
+extremely hot, its owning upstream is overwhelmed while the rest idle.
+Consistent hashing <em>with bounded loads</em> fixes this by capping
+each upstream at <code>c × average_load</code> (c slightly above 1, e.g.
+1.25); when the walk lands on an upstream already at its cap, it
+continues clockwise to the next one with spare capacity.</p>
+<p>This preserves affinity for the common case while degrading
+gracefully under hot keys, and it is what makes consistent hashing safe
+to use as a general-purpose balancer rather than only for cache routing.
+Envoy and HAProxy both ship a variant of it.</p>
+<p>Gotcha: the cap must be computed against <em>current</em> average
+load and recomputed as load changes, and the overflow walk must be
+bounded — a naive implementation with all upstreams at cap walks the
+entire ring on every request.</p>
+<h3 id="where-it-actually-belongs-in-a-proxy">Where it actually belongs
+in a proxy</h3>
+<p>Use consistent hashing when the upstream keeps per-key state that is
+expensive to rebuild: an upstream-side cache, a sticky session, a shard
+owner. Do <em>not</em> use it as a default balancer for stateless
+upstreams — least-connection or smooth WRR reacts to real load, and
+consistent hashing deliberately does not.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>,
+build the ring with V=1 and hash 100k keys across 5 upstreams; record
+the per-upstream percentages and the ratio between the busiest and
+idlest.</li>
+<li>Repeat at V = 10, 100, 500. Plot max/min ratio against V and confirm
+it tightens roughly as <code>1/sqrt(V)</code>; pick the V you would
+actually ship and justify it.</li>
+<li>Measure ring build time and memory at 1000 upstreams × 200 vnodes,
+then compare against the HRW implementation from <a href="rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>
+for the same pool.</li>
+<li>Implement bounded loads: cap each upstream at 1.25× average and walk
+on overflow. Send 50% of traffic to one hot key and confirm the load
+spreads instead of pinning one upstream.</li>
+<li>Verify the overflow walk terminates when every upstream is at cap —
+write the test that would have caught an unbounded walk.</li>
+</ol>
+
+</main>
+</body>
+</html>

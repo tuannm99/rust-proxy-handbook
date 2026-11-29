@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amdahl&#x27;s Law and Parallel Speedup</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/22-theory/08-amdahls-law.html">Tiếng Việt</a></header>
+<main>
+<h1 id="amdahls-law-and-parallel-speedup">Amdahl's Law and Parallel
+Speedup</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="amdahls-law-the-serial-fraction-is-the-ceiling">Amdahl's Law:
+the serial fraction is the ceiling</h3>
+<p>If a fraction <code>p</code> of a program's work can be parallelized
+and <code>(1-p)</code> must run serially, the maximum speedup from N
+processors is <code>1 / ((1-p) + p/N)</code>. As N grows without bound,
+speedup approaches <code>1/(1-p)</code> — a hard ceiling set entirely by
+the serial fraction, no matter how many cores are thrown at it.</p>
+<pre class="text"><code>speedup(N) = 1 / ((1-p) + p/N)
+p = 0.95 (95% parallelizable): speedup(unbounded N) = 1/0.05 = 20x, never more
+p = 0.50: speedup(unbounded N) = 1/0.50 = 2x — half the work being serial caps you at 2x forever</code></pre>
+<p>This is the formal backing for a very concrete proxy question: "we
+doubled <code>worker_threads</code>, why didn't throughput double?" If
+any meaningful fraction of the request path serializes — a single global
+<code>Mutex</code> on a routing table, a single-threaded metrics
+aggregator, a shared connection-pool lock under heavy contention — that
+fraction sets the ceiling long before cores run out.</p>
+<h3 id="finding-the-serial-fraction-in-practice">Finding the serial
+fraction in practice</h3>
+<p>Amdahl's Law is only useful once <code>p</code> is known, and in a
+real system that means profiling (<a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>),
+not guessing — measure wall-clock time spent inside any single-threaded
+or lock-serialized section under load, divide by total time, and that is
+<code>(1-p)</code>. A proxy with a single
+<code>Mutex&lt;Vec&lt;Upstream&gt;&gt;</code> load-balancer state hit on
+every request has a serial fraction directly proportional to how
+contended that lock is — <a href="../03-rust/04-sync.html"><code>03-rust/04-sync.md</code></a>'s
+advice to reach for <code>RwLock</code> or <code>watch</code> instead of
+a naive <code>Mutex</code> is, in Amdahl's terms, a direct attack on
+<code>(1-p)</code>.</p>
+<h3 id="gustafsons-law-the-optimistic-reframing">Gustafson's Law: the
+optimistic reframing</h3>
+<p>Amdahl's Law assumes a <em>fixed</em> problem size and asks how much
+faster it can finish; Gustafson's Law instead assumes a <em>fixed time
+budget</em> and asks how much <em>more work</em> fits in it as N grows —
+under this framing, speedup scales closer to linearly with N, because
+the serial portion doesn't grow with problem size the way the parallel
+portion does. Neither law is "more correct" — they answer different
+questions. Amdahl's is the right lens for "make this one request
+faster"; Gustafson's is the right lens for "serve more concurrent
+requests with more cores," which is the actual shape of a proxy's
+scaling problem.</p>
+<pre class="text"><code>Amdahl:    fixed work, more cores -&gt; less time (bounded speedup)
+Gustafson: fixed time, more cores -&gt; more work done (near-linear scaling)</code></pre>
+<h3
+id="why-this-favors-tokios-work-stealing-model-for-a-proxy-specifically">Why
+this favors tokio's work-stealing model for a proxy specifically</h3>
+<p>A proxy's workload — many independent requests, each mostly I/O-bound
+— has an inherently small serial fraction <em>if</em> global contention
+points are avoided, which is exactly Gustafson's regime: adding cores
+lets more concurrent connections be served, not any single request go
+faster (a single request's latency is dominated by network RTT and
+upstream time, not CPU parallelism). This is the quantitative reason <a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>'s
+work-stealing scheduler targets throughput under concurrency rather than
+parallelizing one request's own work across cores.</p>
+<h3 id="where-the-serial-fraction-actually-hides-in-a-proxy">Where the
+serial fraction actually hides in a proxy</h3>
+<p>The classic offenders: a single-threaded logger or metrics aggregator
+every request funnels through (<a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>),
+a global rate-limiter counter (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+— mitigated by sharding the counter, not by a faster lock), a config
+snapshot behind a <code>Mutex</code> instead of
+<code>ArcSwap</code>/<code>watch</code> (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>),
+and TLS session-cache contention on a single shared cache. Each is a
+small serial fraction individually, but serial fractions add: a 2%
+serial fraction alone caps speedup at 50x, while three independent 2%
+sections make <code>(1-p) = 6%</code> and cap it near 17x — far worse
+than any one of them suggests in isolation. Measure the combined effect
+instead of dismissing each as negligible.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Profile <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+under increasing <code>worker_threads</code> (1, 2, 4, 8) and plot
+throughput; fit the curve against Amdahl's formula to estimate the
+actual serial fraction <code>(1-p)</code>.</li>
+<li>Deliberately introduce a global <code>Mutex</code> on the hot path
+(wrap the upstream pool lookup in one shared lock even where
+<code>RwLock</code> would do), re-measure, and confirm the throughput
+ceiling drops in a way consistent with Amdahl's Law.</li>
+<li>Replace that <code>Mutex</code> with <code>RwLock</code> or a
+sharded/lock-free structure, re-measure, and quantify how much of the
+ceiling was recovered.</li>
+<li>Using <code>tokio::runtime::Handle::metrics()</code> (<a href="../04-runtime/03-runtime-config.html"><code>04-runtime/03-runtime-config.md</code></a>),
+find one component of <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> (or a
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a> crate) that serializes all
+requests through one point, and estimate its contribution to the overall
+serial fraction.</li>
+<li>Write one paragraph explaining, in Gustafson's terms rather than
+Amdahl's, why adding cores to a proxy host is expected to raise
+sustainable concurrent-connection count more reliably than it lowers any
+single request's latency.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="07-crypto-math.html"><code>22-theory/07-crypto-math.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="09-cap-flp.html"><code>22-theory/09-cap-flp.md</code></a> →</p>
+
+</main>
+</body>
+</html>

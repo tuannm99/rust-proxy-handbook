@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circuit Breaker</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/06-proxy/06-circuit-breaker.html">Tiếng Việt</a></header>
+<main>
+<h1 id="circuit-breaker">Circuit Breaker</h1>
+<p>Stop calling an upstream that is consistently failing, instead of
+retrying into it forever. <a href="05-retry.html"><code>06-proxy/05-retry.md</code></a> handles
+individual request failures; this is the layer above, which decides an
+upstream should not be called at all for a while.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-three-states">The three states</h3>
+<pre class="rust"><code>enum CircuitState {
+    Closed,                                 // normal, calls pass through
+    Open { until: std::time::Instant },     // failing fast, no calls made
+    HalfOpen,                               // one trial call allowed
+}</code></pre>
+<p>Transitions: <code>Closed -&gt; Open</code> after the failure
+condition trips; <code>Open -&gt; HalfOpen</code> once
+<code>until</code> elapses; <code>HalfOpen -&gt; Closed</code> on a
+successful trial call, <code>HalfOpen -&gt; Open</code> (with
+<code>until</code> reset, usually backed off further) on a failed
+one.</p>
+<p>The value is in what <code>Open</code> buys: requests fail
+<em>immediately</em> rather than after a connect timeout. For the client
+that's the difference between a fast error it can act on and a
+multi-second hang; for the upstream it's the difference between being
+left alone to recover and being held down by continuing traffic.</p>
+<h3 id="trip-on-a-failure-rate-not-a-consecutive-count">Trip on a
+failure rate, not a consecutive count</h3>
+<p>A consecutive-failure trigger is the simplest and it is noisy at low
+traffic: an upstream receiving 3 requests per minute trips on 3 unlucky
+failures spread over a minute, and one receiving 10,000 per second may
+never see 5 consecutive failures even at a 30% error rate, because
+successes keep interleaving.</p>
+<p>Use a failure <em>rate</em> over a rolling window with a
+<strong>minimum request count</strong> floor: "open only if ≥20 requests
+in the window and &gt;50% failed." The floor is the same guard that
+appears in rate-based alerting (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>)
+and canary analysis (<a href="../09-architecture/06-canary-deploy.html"><code>09-architecture/06-canary-deploy.md</code></a>)
+— below it, the correct verdict is "not enough data", not "healthy" and
+not "failing".</p>
+<p>Gotcha: decide what counts as a failure, and do not include client
+errors. A 404 or 400 means the upstream worked correctly and the request
+was bad (<a href="03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>
+makes the same point for passive health checks). Counting 4xx lets one
+client with a broken URL scheme open the circuit for everyone.</p>
+<p>Gotcha: count <em>timeouts</em> as failures, and make sure the
+timeout is shorter than the window you're measuring over — otherwise
+failures arrive too slowly to ever constitute a rate.</p>
+<h3 id="only-one-trial-call-in-halfopen">Only one trial call in
+HalfOpen</h3>
+<p>When <code>until</code> elapses, every in-flight request wants to be
+the trial call. Letting them all through sends a thundering herd at an
+upstream that has, by definition, just been failing.</p>
+<p>Gate it with a <code>compare_exchange</code> on the state or a
+semaphore of size one, so exactly one request probes and the rest
+continue to fail fast until it reports back.</p>
+<pre class="rust"><code>// only the thread that wins the CAS gets to be the trial call
+if state.compare_exchange(OPEN, HALF_OPEN, AcqRel, Acquire).is_ok() {
+    // this request probes
+} else {
+    // everyone else still fails fast
+}</code></pre>
+<p>Gotcha: a single trial call is a one-sample experiment. An upstream
+that is 50% broken has even odds of closing the circuit, at which point
+full traffic returns and it reopens — a flap. Requiring several
+consecutive successes before closing, or ramping traffic back gradually
+(the slow start in <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>),
+is what converts a coin flip into a measurement.</p>
+<h3 id="back-off-the-open-duration">Back off the open duration</h3>
+<p>A fixed 30-second open period means an upstream that is down for an
+hour gets probed 120 times, each probe costing a real request its
+latency. Back the open duration off on each failed trial (30s, 60s,
+120s, capped), and reset it after a successful close — the same
+exponential-with-a-cap shape as retry backoff (<a href="05-retry.html"><code>06-proxy/05-retry.md</code></a>).</p>
+<h3 id="scope-per-upstream-not-per-pool">Scope: per upstream, not per
+pool</h3>
+<p>A circuit breaker on the <em>pool</em> fails fast for everything the
+moment one host misbehaves, which throws away the healthy hosts you
+have. Keep the circuit per upstream instance, and let the load balancer
+(<a href="02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>)
+route around open circuits by treating them like unhealthy hosts.</p>
+<p>Gotcha: that means the panic-threshold reasoning applies here too —
+if every upstream's circuit is open, failing fast for 100% of traffic
+may be worse than trying anyway. Decide what "all circuits open" does,
+exactly as <a href="03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>
+decides what "all hosts unhealthy" does.</p>
+<p>Gotcha: circuit state is per process. With N proxy instances, an
+upstream must fail enough for <em>each</em> instance to trip
+independently, and a restarted instance starts with every circuit closed
+and re-learns by sending real traffic into a known-bad upstream (<a href="../09-architecture/05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>).</p>
+<h3 id="where-it-sits-relative-to-retries">Where it sits relative to
+retries</h3>
+<p>Retry first, circuit second: a retry handles the individual blip, and
+the circuit notices that blips have become the norm. The ordering that
+matters is that <strong>retries must respect the circuit</strong> —
+retrying into an open circuit is exactly the traffic the circuit exists
+to stop, so the retry's upstream selection must skip hosts with open
+circuits rather than treating "circuit open" as just another failure to
+retry past.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+implement <code>CircuitState</code> per upstream with a
+consecutive-failure trigger. <strong>Done when</strong> logs show
+<code>Closed -&gt; Open -&gt; HalfOpen -&gt; Closed</code> against an
+upstream you kill and restart.</li>
+<li>Show the low-traffic false trip. <strong>Done when</strong> an
+upstream receiving one request per minute opens on three scattered
+failures — then switch to a rate-based trigger with a minimum request
+count and confirm it does not.</li>
+<li>Exclude 4xx from the failure count and include timeouts.
+<strong>Done when</strong> 1000 requests for a nonexistent path leave
+the circuit closed, and an upstream that accepts connections but never
+responds opens it.</li>
+<li>Gate <code>HalfOpen</code> to a single trial call. <strong>Done
+when</strong> a concurrent load test at the moment the circuit
+half-opens shows exactly one request reaching the upstream.</li>
+<li>Require several consecutive successes to close, and back off the
+open duration on repeated failures. <strong>Done when</strong> a
+50%-broken upstream settles into a stable open state rather than
+flapping.</li>
+<li>Make retries circuit-aware. <strong>Done when</strong> a retry skips
+hosts with open circuits instead of counting them as another
+failure.</li>
+<li>Decide and implement the all-circuits-open policy. <strong>Done
+when</strong> killing every upstream produces your chosen behavior
+deliberately — fail fast, or try anyway — rather than whatever falls
+out.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="05-retry.html"><code>06-proxy/05-retry.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

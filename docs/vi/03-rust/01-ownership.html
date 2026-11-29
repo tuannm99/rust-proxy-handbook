@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/01-ownership.html">English</a></header>
+<main>
+<h1 id="ownership">Ownership</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="move-semantics">Move semantics</h3>
+<p>Mỗi giá trị trong Rust có đúng một owner. Khi bạn gán hoặc truyền một
+giá trị không phải <code>Copy</code>, nó bị move: binding cũ không dùng
+được nữa, và compiler báo lỗi ngay lúc compile. Vì vậy không tốn chi phí
+gì lúc chạy, và không thể có use-after-free do còn giữ một alias cũ. Đây
+cũng là lý do một proxy có thể chuyền một <code>Vec&lt;u8&gt;</code>
+read buffer qua nhiều lớp (parser -&gt; router -&gt; upstream writer) mà
+không phải copy lần nào.</p>
+<pre class="rust"><code>let buf: Vec&lt;u8&gt; = read_request();
+let parsed = parse(buf); // buf moved into parse; buf is no longer usable here</code></pre>
+<p>Gotcha: bạn không thể move một giá trị <em>ra khỏi</em> field của
+struct khi đang có một borrow <code>&amp;mut</code> của cả struct. Tình
+huống này hay gặp khi bạn muốn lấy ownership của read buffer trong một
+connection, trong lúc vẫn đang giữ mutable reference tới connection đó
+để cập nhật trạng thái. Cách xử lý: tách struct ra, hoặc dùng
+<code>Option::take</code>.</p>
+<h3 id="copy-vs-clone">Copy vs Clone</h3>
+<p>Các type <code>Copy</code> (integer, bool, dữ liệu nhỏ có kích thước
+cố định) được copy từng bit khi gán. Không có move nào xảy ra, nên cả
+hai binding đều còn dùng được. <code>Clone</code> thì khác: đó là deep
+copy mà bạn phải gọi rõ ràng bằng <code>.clone()</code>, và có thể rất
+tốn. Trên hot path của request, một <code>.clone()</code> vô tình trên
+header map vài KB là bug hiệu năng thật sự, không chỉ là chuyện style.
+Hãy ưu tiên <code>Arc</code> (xem <a href="04-sync.html"><code>03-rust/04-sync.md</code></a>) hoặc borrow thay
+vì clone buffer cho từng request.</p>
+<pre class="rust"><code>#[derive(Clone, Copy)]
+struct ConnId(u64); // rẻ, Copy là đúng đắn
+
+struct Headers(Vec&lt;(String, String)&gt;); // KHÔNG Copy — clone là O(n) và có allocate</code></pre>
+<h3 id="quy-tắc-borrowing">Quy tắc borrowing</h3>
+<p>Tại một thời điểm, bạn chỉ được có <strong>một
+<code>&amp;mut T</code></strong> hoặc <strong>bất kỳ số lượng
+<code>&amp;T</code></strong>, không bao giờ cả hai cùng lúc. Compiler
+kiểm tra điều này lúc compile, không tốn chi phí lúc chạy. Nhờ quy tắc
+này, zero-copy parsing không cần <code>unsafe</code> mới làm được:
+parser trả về các slice <code>&amp;[u8]</code> trỏ thẳng vào read buffer
+gốc thay vì allocate substring, vì borrow checker đảm bảo buffer còn
+sống lâu hơn các slice đó.</p>
+<pre class="rust"><code>fn parse_method(buf: &amp;[u8]) -&gt; &amp;[u8] {
+    &amp;buf[..buf.iter().position(|&amp;b| b == b&#39; &#39;).unwrap()]
+}</code></pre>
+<p>Vì sao có quy tắc này? Hai con trỏ cùng trỏ vào một vùng nhớ, trong
+đó ít nhất một con có quyền ghi, chính là công thức của mọi bug bộ nhớ
+kinh điển: use-after-free, iterator invalidation, data race. Nhiều
+<code>&amp;T</code> cùng lúc thì an toàn vì không ai có thể thay đổi thứ
+mà tất cả đang nhìn. Một <code>&amp;mut T</code> duy nhất cũng an toàn
+vì không ai khác được nhìn trong lúc nó thay đổi dữ liệu. Trộn hai loại
+với nhau thì ra đoạn code này:</p>
+<pre class="rust"><code>let first = &amp;v[0];       // shared borrow into the heap buffer v owns
+v.push(4);               // needs &amp;mut v; may reallocate and free that buffer
+println!(&quot;{first}&quot;);     // would read freed memory: compile error E0502</code></pre>
+<p>Trong C++, đoạn code tương tự vẫn compile và đôi khi chạy đúng, cho
+tới lúc <code>push</code> tình cờ phải cấp phát lại buffer. Rust từ chối
+nó ngay lúc compile. Cần phân biệt: ownership (một owner quyết định khi
+nào giá trị bị drop) và borrowing (ai được đọc hoặc sửa trong lúc owner
+đứng chờ) là hai quy tắc khác nhau. Lỗi ở trên là lỗi borrowing, không
+phải lỗi ownership.</p>
+<p>Gotcha: bạn không thể giữ một borrow qua điểm <code>.await</code> nếu
+future đó cũng phải là <code>Send</code> và dữ liệu được borrow nằm trên
+stack frame của caller (frame này có thể bị di chuyển). Đây là nguyên
+nhân gốc của rất nhiều lỗi "future cannot be sent between threads" khi
+trộn borrowed slice với async fn. Xem <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a> và <a href="05-async.html"><code>03-rust/05-async.md</code></a>.</p>
+<h3 id="drop-order-và-raii">Drop order và RAII</h3>
+<p>Các giá trị bị drop theo thứ tự khai báo ngược lại khi ra khỏi scope;
+còn các field của struct bị drop theo thứ tự khai báo. Nếu bạn bọc một
+resource thô (socket fd, vùng mmap, lock guard) trong một type có
+<code>Drop</code> để giải phóng nó, thì chuyện "quên dọn dẹp" không còn
+xảy ra nữa: việc dọn dẹp tự chạy khi giá trị ra khỏi scope, thay vì
+thành memory leak lúc chạy. <code>MutexGuard</code> và
+<code>TcpListener</code> cũng dùng đúng mẹo này.</p>
+<pre class="rust"><code>struct UpstreamConn {
+    id: u64,
+    // socket dropped automatically when UpstreamConn drops
+}</code></pre>
+<p>Gotcha: <code>std::mem::forget</code> (hoặc một panic trong lúc
+unwind với <code>catch_unwind</code>) sẽ bỏ qua <code>Drop</code>. Điều
+này quan trọng nếu bạn đưa một raw fd cho code <code>libc</code> (xem <a href="03-unsafe.html"><code>03-rust/03-unsafe.md</code></a>) và trông chờ
+<code>Drop</code> của Rust đóng nó.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Viết một hàm nhận ownership của một <code>Vec&lt;u8&gt;</code>
+request buffer, parse ra view method/path/headers dưới dạng borrowed
+slice, và trả về một struct giữ cả buffer lẫn các slice. Để ý vì sao
+việc này cần một lifetime parameter (tiếp tục ở <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a>).</li>
+<li>Chủ động gây ra rồi sửa một lỗi "use of moved value": sửa lại hàm để
+nó borrow thay vì lấy ownership.</li>
+<li>Benchmark (dùng <code>std::time::Instant</code> là đủ) việc clone
+một header map 8KB 1 triệu lần, so với bọc nó trong <code>Arc</code> rồi
+clone <code>Arc</code>. Đo xong rồi hẵng tin là sự khác biệt có
+thật.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>,
+quyết định read buffer của mỗi connection thuộc về task hay được mượn từ
+một pool, và giải thích lựa chọn đó trong một comment.</li>
+<li>Viết một type nhỏ có <code>Drop</code> tự viết, in ra khi nó chạy.
+Dự đoán thứ tự drop qua các struct lồng nhau và
+<code>Vec&lt;T&gt;</code>, rồi chạy để kiểm tra.</li>
+<li>Tái hiện ví dụ <code>first</code>/<code>push</code> ở trên. Đọc hết
+thông báo lỗi E0502, rồi viết một câu: nếu compiler cho qua thì chuyện
+gì xảy ra trong bộ nhớ? Sau đó sửa chương trình để nó compile được mà
+<em>không</em> dùng <code>.clone()</code> (gợi ý: rút ngắn thời gian
+sống của borrow, hoặc chỉ copy đúng phần tử bạn cần).</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="00-README.html"><code>03-rust/00-README.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a> →</p>
+
+</main>
+</body>
+</html>

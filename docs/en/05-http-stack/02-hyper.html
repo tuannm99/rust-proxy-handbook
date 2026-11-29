@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hyper 1.x: How the Pieces Fit</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/05-http-stack/02-hyper.html">Tiếng Việt</a></header>
+<main>
+<h1 id="hyper-1x-how-the-pieces-fit">hyper 1.x: How the Pieces Fit</h1>
+<p>Every lab from <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>
+on, and <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>, is built on
+<code>hyper</code> 1.x. hyper 1.0 is deliberately small: it implements
+the HTTP/1 and HTTP/2 state machines and nothing else, so a working
+server is assembled from five or six crates. This file is the map of
+those crates and of the behaviors that matter to a proxy, several of
+which surprise people. It names the types and methods to look for.
+docs.rs has the exact signatures, and this file tells you which ones you
+need and why. Everything here was checked against hyper 1.11 and
+hyper-util 0.1.20.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-crate-map">The crate map</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Crate</th>
+<th>What it gives you</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>http</code></td>
+<td>Plain data types: <code>Request</code>, <code>Response</code>,
+<code>HeaderMap</code>, <code>Method</code>, <code>StatusCode</code>,
+<code>Uri</code>, <code>Version</code>. No I/O.</td>
+</tr>
+<tr class="even">
+<td><code>http-body</code></td>
+<td>The <code>Body</code> trait: a body is something you <em>poll</em>
+for frames.</td>
+</tr>
+<tr class="odd">
+<td><code>http-body-util</code></td>
+<td>Ready-made bodies and helpers: <code>Full</code>,
+<code>Empty</code>, <code>StreamBody</code>, <code>Limited</code>,
+<code>BodyExt</code> (<code>.collect()</code>, <code>.boxed()</code>,
+<code>.map_err()</code>).</td>
+</tr>
+<tr class="even">
+<td><code>bytes</code></td>
+<td><code>Bytes</code>: a reference-counted byte buffer. Cloning or
+slicing it is O(1) and never copies.</td>
+</tr>
+<tr class="odd">
+<td><code>hyper</code></td>
+<td>The protocol engines:
+<code>server::conn::http1</code>/<code>http2</code>,
+<code>client::conn::http1</code>/<code>http2</code>,
+<code>body::Incoming</code>, <code>service::service_fn</code>.</td>
+</tr>
+<tr class="even">
+<td><code>hyper-util</code></td>
+<td>Glue to tokio and conveniences:
+<code>rt::{TokioIo, TokioExecutor, TokioTimer}</code>,
+<code>server::conn::auto</code> (HTTP/1 + HTTP/2 on one port),
+<code>server::graceful</code>, <code>client::legacy::Client</code> (a
+pooled client).</td>
+</tr>
+<tr class="odd">
+<td><code>h2</code></td>
+<td>The HTTP/2 implementation hyper uses internally. You configure it
+through hyper, never call it directly.</td>
+</tr>
+</tbody>
+</table>
+<p>If a name doesn't resolve, check the Cargo features first. hyper and
+hyper-util put almost everything behind features (<code>server</code>,
+<code>client</code>, <code>http1</code>, <code>http2</code>,
+<code>server-auto</code>, <code>client-legacy</code>,
+<code>server-graceful</code>, <code>tokio</code>), and a missing feature
+shows up as "no item named ... in module".</p>
+<h3 id="one-connection-is-one-future-you-drive">One connection is one
+future you drive</h3>
+<p>hyper has no accept loop and no listener type. You own the loop:
+accept a <code>TcpStream</code> from tokio, hand it to a connection
+builder together with a <em>service</em>, and get back a future that
+runs the entire connection. That means every request on it, keep-alive,
+and the protocol state. You <code>tokio::spawn</code> that future, one
+per connection, exactly like the echo server in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>. The
+future finishes when the connection closes. An <code>Err</code> from it
+means the connection ended badly (client reset, parse error, timeout).
+Log it at debug level. It is normal traffic, not a server bug.</p>
+<p>The builder doesn't take a <code>TcpStream</code> directly. hyper
+defines its own I/O traits
+(<code>hyper::rt::Read</code>/<code>Write</code>) so that it doesn't
+depend on tokio, and <code>hyper_util::rt::TokioIo::new(stream)</code>
+adapts a tokio stream to them. The error "the trait
+<code>hyper::rt::io::Read</code> is not implemented for
+<code>TcpStream</code>" always means a missing <code>TokioIo</code>
+wrapper. The same wrapper goes around a <code>tokio_rustls</code> TLS
+stream in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/07-tls"><code>labs/07-tls</code></a>.</p>
+<h3 id="a-service-turns-a-request-into-a-future-of-a-response">A service
+turns a request into a future of a response</h3>
+<p>The service is called once per request, including many times on one
+keep-alive connection. <code>hyper::service::service_fn</code> turns an
+async closure into one. It receives
+<code>Request&lt;hyper::body::Incoming&gt;</code> and returns a future
+of <code>Result&lt;Response&lt;B&gt;, E&gt;</code>. It must be
+<code>'static</code>, so shared state (route table, upstream pool,
+config) goes in an <code>Arc</code> that the closure clones.</p>
+<p>The part that trips everyone: <strong><code>Err</code> does not mean
+"send a 500".</strong> It means "this connection is broken, abort it".
+On HTTP/1.1 hyper closes the connection without writing any response. On
+HTTP/2 it resets that stream. So every application failure (handler
+error, upstream down, bad input) has to become a <code>Response</code>
+with the right status <em>inside</em> your service. Many servers make
+the error type <code>std::convert::Infallible</code> so the compiler
+forces this. That is what <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>'s
+"an error produces a <code>500</code>, not a dropped connection" item
+tests.</p>
+<p>A <strong>panic</strong> inside the service is worse. It unwinds the
+spawned connection task, so the connection vanishes with no response
+and, unless you observe the task's <code>JoinHandle</code>, no log line.
+Turning a panic into a <code>500</code> needs an explicit panic
+boundary, see <a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>.</p>
+<h3 id="bodies-are-streams-of-frames-pulled-on-demand">Bodies are
+streams of frames, pulled on demand</h3>
+<p>A body is not a <code>Vec&lt;u8&gt;</code>. It implements
+<code>http_body::Body</code>, whose one core method
+<code>poll_frame</code> yields frames one at a time: data frames
+(<code>Bytes</code>) and at most one trailers frame (a
+<code>HeaderMap</code>, used by gRPC and by chunked trailers). Two
+consequences shape every lab:</p>
+<ul>
+<li><strong>The request body is not read for you.</strong>
+<code>Incoming</code> only reads from the socket as you poll it.
+<code>BodyExt::collect()</code> reads all of it into memory, and on
+attacker-controlled input that needs a cap: wrap it in
+<code>http_body_util::Limited</code> first, or a client sends 10 GB into
+your RAM.</li>
+<li><strong>Backpressure is automatic if you stream.</strong> hyper
+polls your response body only when it can write to the socket. A slow
+client means hyper stops polling, which means your file read or upstream
+read stops too. That is the whole mechanism behind "1 GB download with
+flat memory" in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>
+and <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>.
+You lose it the moment you <code>collect()</code> a body "just to look
+at it". A proxy can pass an <code>Incoming</code> it received straight
+in as the body of the request it sends upstream, and the bytes stream
+through without ever being held whole.</li>
+</ul>
+<p>Response body types, since one handler must return one concrete type:
+<code>Full&lt;Bytes&gt;</code> for a small in-memory body,
+<code>Empty&lt;Bytes&gt;</code> for none, <code>StreamBody</code> over a
+<code>Stream</code> of <code>Result&lt;Frame&lt;Bytes&gt;, E&gt;</code>
+for streaming, for example a file through
+<code>tokio_util::io::ReaderStream</code>. When different branches
+produce different body types, <code>.boxed()</code> erases them all into
+one <code>BoxBody&lt;Bytes, E&gt;</code> (one allocation per response,
+which is fine).</p>
+<h3 id="headers-hyper-writes-for-you">Headers hyper writes for you</h3>
+<p>hyper computes framing itself. If the body knows its exact length
+(<code>Full</code> does, through <code>size_hint</code>), hyper sends
+<code>Content-Length</code>. If it doesn't, HTTP/1.1 responses go out
+chunked. It also adds <code>Date</code>, and it honors
+<code>Connection: close</code> on either side by closing after the
+response. For <code>HEAD</code> requests, and for
+<code>204</code>/<code>304</code> responses, hyper never writes a body
+to the wire, whatever your body contains. For <code>HEAD</code> you
+should still avoid <em>producing</em> one (don't open and stream a 1 GB
+file just so hyper can drop it), and <code>Content-Length</code> should
+still be the <code>GET</code> value, which is what <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>'s
+<code>HEAD</code> item checks.</p>
+<p>Gotcha: in a proxy, don't copy the upstream's
+<code>Content-Length</code> and <code>Transfer-Encoding</code> onto your
+response by hand. They describe the upstream hop's framing, not yours.
+See <a href="03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>:
+strip framing headers and let hyper regenerate them from the body you
+actually send.</p>
+<h3 id="one-port-for-http11-and-http2">One port for HTTP/1.1 and
+HTTP/2</h3>
+<p><code>hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())</code>
+serves both. It looks at the first bytes of the connection: an HTTP/2
+client always opens with the fixed 24-byte preface
+<code>PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n</code>, and anything else is
+treated as HTTP/1.1. That is why cleartext HTTP/2 works with
+<code>curl --http2-prior-knowledge</code>, where curl sends the preface
+immediately. Plain <code>curl --http2</code> over cleartext instead asks
+for an HTTP/1.1 <code>Upgrade: h2c</code>, which hyper doesn't
+implement, so it stays on HTTP/1.1. Over TLS the protocol is chosen by
+ALPN (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>),
+and the client then sends the preface, so the auto builder still does
+the right thing. The executor is required because HTTP/2 runs background
+tasks per connection.</p>
+<p><code>.http1()</code> and <code>.http2()</code> on the builder return
+sub-builders for protocol-specific settings.
+<code>serve_connection_with_upgrades</code> instead of
+<code>serve_connection</code> is needed for anything using HTTP/1.1
+<code>Upgrade</code>, such as WebSocket (<a href="10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>).</p>
+<h3 id="timeouts-nearly-all-of-them-are-yours">Timeouts: nearly all of
+them are yours</h3>
+<ul>
+<li><strong>HTTP/1 header read timeout.</strong>
+<code>http1().header_read_timeout(d)</code> closes a connection that
+doesn't finish sending request headers within <code>d</code>. It only
+works once the builder has a timer:
+<code>http1().timer(TokioTimer::new())</code>. Setting the timeout
+without a timer panics. The clock starts whenever the connection waits
+for a new request head, <em>including</em> the idle gap between
+keep-alive requests. So in hyper 1.x this setting is also your HTTP/1
+idle keep-alive timeout. Re-check this if you upgrade hyper, since it is
+behavior, not a documented contract.</li>
+<li><strong>HTTP/2 liveness.</strong>
+<code>http2().keep_alive_interval(d)</code> sends PINGs and
+<code>keep_alive_timeout(d)</code> closes the connection if they go
+unanswered (also needs a timer). This detects dead peers. It does not
+close idle but healthy connections.</li>
+<li><strong>Everything else</strong> has no timeout: the handler,
+reading the request body, writing the response, the upstream call. Wrap
+them with <code>tokio::time::timeout</code> yourself. An upstream call
+that times out is a <code>504</code> (<a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>).
+Per-read deadlines for slow senders are in <a href="../07-security/10-slowloris.html"><code>07-security/10-slowloris.md</code></a>.</li>
+</ul>
+<h3 id="http2-settings-you-will-touch">HTTP/2 settings you will
+touch</h3>
+<p>On <code>http2()</code>: <code>max_concurrent_streams</code> (the
+per-connection concurrency bound from <a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>),
+<code>initial_stream_window_size</code> and
+<code>initial_connection_window_size</code> (flow-control windows),
+<code>adaptive_window</code> (let h2 size windows from measured
+bandwidth), <code>max_header_list_size</code> (decoded header cap, your
+HPACK-bomb limit), <code>max_send_buf_size</code>, and
+<code>max_pending_accept_reset_streams</code> plus
+<code>max_local_error_reset_streams</code> (h2's built-in Rapid Reset
+limits: a client that resets streams faster than this gets its
+connection closed). These are the knobs <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/08-http2"><code>labs/08-http2</code></a> exercises.</p>
+<h3 id="graceful-shutdown">Graceful shutdown</h3>
+<p>The connection future has a <code>graceful_shutdown()</code> method.
+It takes <code>Pin&lt;&amp;mut Self&gt;</code>, so pin the future and
+keep polling it after the call. On HTTP/1.1 it finishes the in-flight
+response and then closes. On HTTP/2 it sends <code>GOAWAY</code>, lets
+open streams complete, and refuses new ones. To drain <em>all</em>
+connections, <code>hyper_util::server::graceful::GracefulShutdown</code>
+(feature <code>server-graceful</code>) wraps each connection with
+<code>.watch(conn)</code>, and <code>.shutdown().await</code> triggers
+them all and waits. The surrounding process design (stop accepting,
+drain deadline, force-close) is in <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>.</p>
+<h3 id="the-client-side-for-proxies">The client side (for proxies)</h3>
+<p><code>hyper_util::client::legacy::Client::builder(TokioExecutor::new()) .build(connector)</code>
+gives a pooled client. The connector is <code>HttpConnector</code>, or a
+TLS connector wrapping it. What a proxy needs to know:</p>
+<ul>
+<li><strong>The URI must be absolute.</strong> The client picks the pool
+and the TCP destination from the URI's scheme and authority. A request
+you received as a server has an origin-form URI (<code>/path?q</code>),
+so forwarding it unchanged fails with
+<code>UserAbsoluteUriRequired</code>. Build the upstream URI from the
+chosen upstream's address plus the original path and query, and set
+<code>Host</code> per your policy.</li>
+<li><strong>Pool settings.</strong> <code>pool_idle_timeout</code> (keep
+it below the upstream's own idle timeout, see <a href="05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>)
+and <code>pool_max_idle_per_host</code>.</li>
+<li><strong>Errors say where they happened.</strong> The client's error
+type has <code>is_connect()</code>: true means the TCP/TLS connection
+never came up, so the request was never sent and retrying on another
+upstream is safe even for <code>POST</code>. That maps to
+<code>502</code>, and to the retry rules in <a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>.
+<code>HttpConnector::set_connect_timeout</code> bounds just the connect
+step. The overall deadline is your
+<code>tokio::time::timeout</code>.</li>
+<li><strong>Owning the pool yourself.</strong>
+<code>hyper::client::conn::http1::handshake</code> gives one raw client
+connection with no pool. That is the building block if you implement the
+pool in <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+yourself instead of using the legacy client.</li>
+</ul>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>,
+get one route answering <code>curl -v</code>, then make the service
+return <code>Err</code> on purpose and watch in <code>curl -v</code>
+that the connection closes without any response. Keep that observation
+in a comment. It is why application errors must be responses.</li>
+<li>Serve one connection with
+<code>curl -v http://.../a http://.../b</code> and confirm in hyper's
+debug logs or <code>ss -tn</code> that one TCP connection carried both
+requests.</li>
+<li>Add <code>header_read_timeout</code> (with a timer) and measure with
+<code>nc</code> that an idle connection is closed on schedule, both
+before the first request and between two requests.</li>
+<li>Make a handler that returns a large streamed body, read it with
+<code>curl --limit-rate 100k</code>, and watch the server's RSS stay
+flat. Then change it to <code>collect()</code> the body first and watch
+RSS grow. <strong>Done when</strong> you can explain the difference from
+<code>poll_frame</code>.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+forward one request with the legacy client, first with the original
+origin-form URI (observe the error), then with a rebuilt absolute URI.
+Stop the upstream and confirm the error reports
+<code>is_connect()</code>.</li>
+<li>Call <code>graceful_shutdown()</code> while a slow response is in
+flight and confirm the response completes and the connection then
+closes.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="01-parser.html"><code>05-http-stack/01-parser.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Input Normalization &amp; Parser Differentials</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/07-security/04-normalization.html">Tiếng Việt</a></header>
+<main>
+<h1 id="input-normalization--parser-differentials">Input Normalization
+&amp; Parser Differentials</h1>
+<p>Two components parse the same bytes differently, and the attacker
+lives in the gap. This is the structural weakness behind WAF bypasses
+(<a href="06-waf.html"><code>07-security/06-waf.md</code></a>), path-based
+access-control bypasses (<a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>),
+and — in its purest form — request smuggling (<a href="05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>).
+Normalization is the defense, and it is a security boundary rather than
+a preprocessing detail.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-shape-of-the-problem">The shape of the problem</h3>
+<p>Any time your proxy interprets input to make a decision, and then
+forwards the <em>original</em> bytes for something else to interpret
+again, you have two parsers that must agree. They won't, unless you make
+them:</p>
+<pre><code>client bytes ──► proxy parses ──► decision (allow/block/route)
+             └─► forwarded ────► upstream parses ──► different interpretation</code></pre>
+<p>The attacker's goal is any input where those two interpretations
+differ. Your goal is to eliminate the second interpretation: normalize
+once, decide on the normalized form, and <strong>forward the normalized
+form</strong> so there is nothing left to disagree about.</p>
+<p>Gotcha: this is why "forward the request exactly as received" — which
+sounds conservative and respectful — is the dangerous choice for a
+security-enforcing proxy. Faithful byte-forwarding preserves the
+ambiguity you just resolved.</p>
+<h3 id="decode-depth">Decode depth</h3>
+<p>You URL-decode once; the attacker sends <code>%252e%252e%252f</code>,
+which decodes once to <code>%2e%2e%2f</code> (no match) and twice to
+<code>../</code>. If the upstream framework decodes twice, it sees
+traversal and you didn't.</p>
+<p>Decoding repeatedly until stable has the opposite failure: you now
+flag input the upstream treats literally, which is a false positive
+rather than a breach — usually the better error to make. Either way, the
+actual requirement is to know how many times your upstream decodes and
+match it, then document the choice where the rule set lives.</p>
+<p>Gotcha: decode depth must be consistent across <em>every</em>
+component that inspects the same input. If the router decodes once and
+the WAF decodes twice, they disagree with each other, which is the same
+bug with the attacker one hop closer.</p>
+<h3 id="case-and-unicode">Case and Unicode</h3>
+<p>Lowercasing handles <code>&lt;ScRiPt&gt;</code>. It does not
+handle:</p>
+<ul>
+<li><strong>Full-width and homoglyph characters</strong> that a
+framework may normalize into ASCII equivalents after you've inspected
+them.</li>
+<li><strong>Overlong UTF-8 encodings</strong>, where a character is
+encoded in more bytes than necessary — historically a reliable way to
+smuggle <code>/</code> or <code>.</code> past byte-comparison
+checks.</li>
+<li><strong>Unicode case folding</strong> differences: the Turkish
+dotless ı, the German ß, and characters whose uppercase form is multiple
+characters.</li>
+</ul>
+<p>Apply Unicode normalization (NFKC) before matching if any upstream in
+your fleet does, and reject input that isn't valid UTF-8 rather than
+lossy-converting it — <code>String::from_utf8_lossy</code> replaces
+invalid sequences with U+FFFD, which changes the bytes and can make a
+hostile payload look benign.</p>
+<h3 id="charset-and-content-type">Charset and content-type</h3>
+<p>A body declared <code>charset=utf-16</code> that your WAF scans as
+UTF-8 is, to your rules, meaningless noise — and to a framework honoring
+the declared charset, a clean payload. The same applies to a JSON body
+sent as <code>text/plain</code> that the upstream parses as JSON
+anyway.</p>
+<p>Gotcha: decide whether you trust the declared content-type or sniff
+it, and know which one the upstream does. If they differ, that
+difference is the bypass.</p>
+<h3 id="parameter-semantics-differ-between-frameworks">Parameter
+semantics differ between frameworks</h3>
+<p><code>?id=1&amp;id=2' OR '1'='1</code> is one request with two
+<code>id</code> values, and what "the value of <code>id</code>" means
+depends entirely on who's asking:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Framework family</th>
+<th>Takes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>PHP, Rails</td>
+<td>last</td>
+</tr>
+<tr class="even">
+<td>ASP.NET</td>
+<td>all, comma-joined</td>
+</tr>
+<tr class="odd">
+<td>Many Go/Rust routers</td>
+<td>first</td>
+</tr>
+<tr class="even">
+<td>Some parsers</td>
+<td>array of both</td>
+</tr>
+</tbody>
+</table>
+<p>A WAF that inspects only the first value misses a payload the
+upstream will execute; one that inspects only the last misses the
+reverse.</p>
+<p>The rule: inspect <strong>every occurrence of every
+parameter</strong>, and inspect the raw query string as well. The same
+applies to duplicate headers, and to JSON bodies with duplicate keys (<a href="../15-parser/00-README.html"><code>15-parser/</code></a> — parser behavior there
+varies too).</p>
+<p>Gotcha: the framing headers are the extreme case of this, where the
+disagreement gets you a whole smuggled request rather than one bad
+parameter value. <a href="05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>
+covers it; the reasoning is identical, one layer down.</p>
+<h3 id="paths-are-their-own-normalization-problem">Paths are their own
+normalization problem</h3>
+<p>Dot segments, encoded separators, duplicate slashes, trailing
+slashes, and case-insensitive filesystems all make the path you routed
+on differ from the path the upstream resolves. <a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>
+covers the variants and the canonical-form rule; it is the same
+discipline applied to the one input a proxy always parses.</p>
+<h3 id="normalize-once-early-in-one-place">Normalize once, early, in one
+place</h3>
+<p>The failure mode that survives all of the above is normalizing in
+several places with slightly different rules. Put normalization at a
+single point in the pipeline (<a href="../09-architecture/01-components.html"><code>09-architecture/01-components.md</code></a>,
+before routing), store the canonical form on the request, and have every
+later component — router, WAF, logger, upstream forwarder — read
+<em>that</em> rather than re-deriving its own.</p>
+<p>Gotcha: keep the original bytes available for logging (<a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>)
+so an investigation can see what was actually sent, but make the
+canonical form the only thing any <em>decision</em> reads. Two
+representations is fine; two decision inputs is not.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>, write
+the bypass tests before any normalization: mixed case, double
+URL-encoding, an overlong UTF-8 encoding of <code>/</code>, a payload in
+the <em>second</em> of two same-named parameters, and a body whose
+declared charset differs from its actual encoding. <strong>Done
+when</strong> every one of them gets through — this is the
+baseline.</li>
+<li>Add a single normalization stage: URL-decode to a documented depth,
+lowercase, NFKC, reject invalid UTF-8. <strong>Done when</strong> the
+first three tests are caught and you can state your decode depth and
+why.</li>
+<li>Inspect all occurrences of every parameter plus the raw query
+string. <strong>Done when</strong> the duplicate-parameter test is
+caught regardless of which position the payload is in.</li>
+<li>Determine empirically what your upstream does. <strong>Done
+when</strong> you have tested — not assumed — how many times it decodes
+and which duplicate parameter it takes, and your normalization
+matches.</li>
+<li>Make normalization single-source. <strong>Done when</strong> the
+router, the WAF, and the upstream forwarder all read one canonical form,
+and a test proves the forwarded request carries the normalized path
+rather than the original bytes.</li>
+<li>Keep the original for logs only. <strong>Done when</strong> a
+blocked request's log line shows the raw input as sent, while no
+decision path can read it.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-mtls.html"><code>07-security/03-mtls.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

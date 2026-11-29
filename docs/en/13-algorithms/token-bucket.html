@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Bucket</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/token-bucket.html">Tiếng Việt</a></header>
+<main>
+<h1 id="token-bucket">Token Bucket</h1>
+<p><a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+covers the policy question — per-client vs global, distributed limiting,
+when to use leaky bucket instead. This file covers making the counter
+itself correct and fast.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="lazy-refill-and-the-state-you-actually-need">Lazy refill and the
+state you actually need</h3>
+<p>The refill-on-read formulation in <a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+(tokens + elapsed × rate, capped at capacity) is the right one: no
+background timer per key, and state is just a token count plus a
+timestamp. Two details decide whether it is correct:</p>
+<p><strong>Cap before consuming, not after.</strong> An idle bucket must
+clamp to <code>capacity</code> on refill, or a client silent for an hour
+accumulates an hour of tokens and lands the entire backlog at once —
+which is the exact traffic spike the limiter exists to prevent.</p>
+<p><strong>Never let elapsed time go negative.</strong> If
+<code>now</code> is earlier than <code>last_refill</code>,
+<code>elapsed</code> is negative and tokens are <em>removed</em>. This
+is not hypothetical: <code>Instant</code> is monotonic and safe, but the
+moment you store <code>SystemTime</code> (to share buckets across
+processes, or to persist them) an NTP step backwards silently drains
+every bucket. Use <code>Instant</code> locally, and if the timestamp
+must cross a process boundary, clamp elapsed at zero.</p>
+<h3 id="gcra-the-same-limiter-with-one-number">GCRA: the same limiter
+with one number</h3>
+<p>The Generic Cell Rate Algorithm stores a single timestamp — the
+"theoretical arrival time" (TAT) of the next permitted request — instead
+of a float plus a timestamp:</p>
+<pre class="rust"><code>struct Gcra {
+    tat: std::time::Instant, // when the next request would be exactly on-rate
+}
+// accept if now &gt;= tat - burst_tolerance; on accept, tat = max(tat, now) + interval</code></pre>
+<p><code>interval</code> is <code>1/rate</code> and
+<code>burst_tolerance</code> is <code>capacity × interval</code>. It is
+mathematically equivalent to token bucket, but the state is one
+<code>Instant</code> (8-16 bytes) with no floating-point drift, and it
+yields the <code>Retry-After</code> value for free:
+<code>tat - burst_tolerance - now</code> is exactly how long the client
+must wait. The <code>governor</code> crate is built on it.</p>
+<p>Gotcha: floating-point token counts accumulate rounding error over
+millions of refills, so a bucket that should sit at exactly
+<code>capacity</code> drifts slightly below and rejects a request it
+should allow. GCRA's integer/duration arithmetic sidesteps this
+entirely.</p>
+<h3 id="making-it-concurrent">Making it concurrent</h3>
+<p>The naive
+<code>Mutex&lt;HashMap&lt;IpAddr, TokenBucket&gt;&gt;</code> serializes
+every request in the proxy on one lock. Two fixes, in order:</p>
+<ol type="1">
+<li><strong>Shard the map</strong> — <code>dashmap</code>, as <a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+suggests, which shards internally so different keys rarely contend.</li>
+<li><strong>Make the bucket itself lock-free</strong> — pack GCRA's TAT
+into an <code>AtomicU64</code> (nanoseconds since a fixed epoch) and
+update with a compare-and-swap loop. On CAS failure, re-read and retry;
+the loop terminates because a competing writer only ever moves TAT
+forward.</li>
+</ol>
+<p>Gotcha: a read-then-write under a <code>RwLock</code> read guard is a
+race, not an optimization. Two requests both read 1 token, both decide
+"allowed", both write 0 — the limiter leaks. Token bucket has no
+read-only path; the check and the decrement must be one atomic
+operation.</p>
+<h3 id="unbounded-key-growth">Unbounded key growth</h3>
+<p>A per-source-IP map is attacker-controlled: spoofed or distributed
+sources create an entry each, and the map is a memory-exhaustion vector
+(<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).
+Bound it, by one of:</p>
+<ul>
+<li><strong>Sweep idle entries.</strong> A bucket at full capacity
+carries no information — deleting it is equivalent to keeping it. Sweep
+anything untouched for a few refill intervals.</li>
+<li><strong>Cap the map</strong> and evict LRU (<a href="lru.html"><code>13-algorithms/lru.md</code></a>) past the cap.</li>
+<li><strong>Fixed-size approximate counting.</strong> Hash keys into a
+fixed array of buckets and accept that collisions merge two clients'
+limits — bounded memory by construction, at the cost of occasional false
+rejections. A count-min sketch (<a href="count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>)
+is the principled version.</li>
+</ul>
+<p>Gotcha: sweeping on a timer while requests concurrently touch the map
+needs the sweep and the touch to agree on what "idle" means, or you
+delete a bucket a request is mid-way through updating and hand that
+client a free reset. Check-and-remove must be atomic against the update
+path.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>,
+implement both the float token bucket and GCRA behind one trait; assert
+they accept/reject identically across a scripted request timeline
+including idle gaps.</li>
+<li>Write the idle-accumulation test: leave a bucket untouched for 60x
+the refill interval, then fire a burst — confirm at most
+<code>capacity</code> requests pass.</li>
+<li>Feed a timestamp that moves backwards and confirm your
+implementation neither drains the bucket nor grants free tokens.</li>
+<li>Make GCRA lock-free with an <code>AtomicU64</code> + CAS loop;
+hammer it from 8 tasks and assert the total accepted count never exceeds
+the mathematical maximum for the elapsed wall time.</li>
+<li>Reproduce the read-then-write race on purpose with an
+<code>RwLock</code>, observe the over-admission, then fix it.</li>
+<li>Fill the per-IP map with 1M synthetic source addresses and measure
+memory; add idle-sweeping and confirm it plateaus.</li>
+</ol>
+
+</main>
+</body>
+</html>

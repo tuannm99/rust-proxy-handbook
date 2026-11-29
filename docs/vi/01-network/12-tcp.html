@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCP: Connection, State và Teardown</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/12-tcp.html">English</a></header>
+<main>
+<h1 id="tcp-connection-state-và-teardown">TCP: Connection, State và
+Teardown</h1>
+<p>File này nói về: TCP hứa những gì, một connection ra đời và kết thúc
+như thế nào, và state machine điều khiển nó. Các cơ chế giúp lời hứa đó
+thành sự thật (retransmission, window, congestion control) nằm ở <a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>.
+Phần cài đặt trong kernel nằm ở <a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="tcp-hứa-gì-và-không-hứa-gì">TCP hứa gì, và không hứa gì</h3>
+<p>TCP cho hai process một <strong>byte stream hai chiều, tin cậy, đúng
+thứ tự</strong>, chạy trên nền packet best-effort của IP (<a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>). Mỗi byte
+gửi đi hoặc tới nơi đúng một lần và đúng thứ tự, hoặc connection báo
+lỗi. TCP cũng tự điều chỉnh tốc độ theo khả năng của bên nhận (flow
+control) và của mạng (congestion control).</p>
+<p>Những thứ TCP <strong>không</strong> cho bạn:</p>
+<ul>
+<li><strong>Ranh giới message.</strong> Hai lần <code>write</code> có
+thể tới thành một lần <code>read</code> (<a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>).</li>
+<li><strong>Giới hạn về <em>thời gian</em>.</strong> Một packet bị mất
+làm cả stream đứng lại cho đến khi packet đó được gửi lại.</li>
+<li><strong>Xác nhận dữ liệu đã tới <em>application</em>.</strong> Một
+ACK chỉ nghĩa là kernel của peer đã nhận byte, không có nghĩa code của
+peer đã xử lý chúng.</li>
+<li><strong>Bảo mật</strong> (<a href="19-tls.html"><code>19-tls.md</code></a>).</li>
+</ul>
+<p>Một <code>write()</code> thành công chỉ có nghĩa là "kernel đã nhận
+các byte này vào send buffer".</p>
+<h3 id="segment-header">Segment header</h3>
+<p>Mỗi TCP segment mang các field sau (20 byte, cộng thêm options):</p>
+<pre class="text"><code>source port | destination port
+sequence number         (32 bit: vị trí của byte payload đầu tiên)
+acknowledgment number   (32 bit: byte kế tiếp tôi mong đợi từ bạn)
+data offset | flags: SYN ACK FIN RST PSH URG | window size
+checksum | urgent pointer
+options: MSS, window scale, SACK-permitted, timestamps ...</code></pre>
+<p>Sequence number đếm <strong>byte</strong>, không đếm segment. Một
+segment có <code>seq=1000</code> và 500 byte payload bao phủ byte
+1000..1499. Bên nhận ack bằng <code>ack=1500</code>, nghĩa là "tôi đã có
+mọi thứ trước 1500, hãy gửi tiếp từ 1500". ACK có tính
+<strong>cumulative</strong>: <code>ack=1500</code> xác nhận mọi thứ dưới
+1500 cùng một lúc. <code>SYN</code> và <code>FIN</code> mỗi cái chiếm
+một sequence number, dù chúng không mang data.</p>
+<p><strong>4-tuple</strong> (src IP, src port, dst IP, dst port) định
+danh một connection. Nhờ vậy một listening port của proxy phục vụ được
+hàng nghìn client.</p>
+<h3 id="three-way-handshake-kèm-con-số">Three-way handshake, kèm con
+số</h3>
+<pre class="text"><code>client                                   server
+  SYN   seq=1000                  -&gt;       (SYN_RECV; entry trong SYN queue)
+        &lt;-  SYN+ACK seq=5000 ack=1001
+  ACK   seq=1001 ack=5001         -&gt;       (ESTABLISHED; chuyển vào accept queue)</code></pre>
+<p>Mỗi bên chọn một <strong>initial sequence number</strong> (ISN) ngẫu
+nhiên. Chọn ngẫu nhiên để packet lạc từ connection cũ, hoặc kẻ giả mạo
+đoán mò, khó có thể trùng đúng vào window đang dùng.</p>
+<p>SYN và SYN-ACK cũng trao đổi <strong>options</strong>: maximum
+segment size, có hỗ trợ SACK không, hệ số window-scale, timestamp (<a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>).
+Các option này chỉ thương lượng được ở bước này.</p>
+<p>Phía server có hai queue (<a href="11-socket.html"><code>11-socket.md</code></a>):</p>
+<ul>
+<li><strong>SYN queue</strong>: các connection half-open, đang chờ ACK
+cuối cùng.</li>
+<li><strong>Accept queue</strong>: các connection đã hoàn tất, đang chờ
+<code>accept()</code> của bạn.</li>
+</ul>
+<p>Một trận SYN flood (SYN gửi tới mà không bao giờ hoàn tất handshake)
+làm đầy queue thứ nhất. Accept loop chậm làm đầy queue thứ hai.
+<strong>SYN cookie</strong> giúp kernel chịu được SYN flood: thay vì lưu
+state, nó mã hóa state vào ISN (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).</p>
+<p>Phải mất một round trip trước khi client gửi được data (nhiều hơn nếu
+có TLS, <a href="19-tls.html"><code>19-tls.md</code></a>).
+<code>connect()</code> của client hoàn tất khi SYN-ACK tới, tức là mất 1
+RTT (<a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>).
+Connection pooling giúp tránh chi phí này (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>).</p>
+<h3 id="teardown-fin-thì-lịch-sự-rst-thì-không">Teardown: FIN thì lịch
+sự, RST thì không</h3>
+<p>Mỗi chiều của connection đóng độc lập. <code>shutdown(SHUT_WR)</code>
+(hoặc <code>close</code>) gửi <code>FIN</code> với ý "tôi không còn gì
+để gửi nữa". Peer ACK nó. Peer vẫn có thể tiếp tục gửi dữ liệu
+(<strong>half-close</strong>) cho đến khi gửi <code>FIN</code> của chính
+nó, rồi bên đóng đầu tiên ACK <code>FIN</code> đó. Một lần đóng sạch gồm
+bốn segment, dù hai segment ở giữa thường được gộp làm một.</p>
+<p><code>RST</code> là hủy bỏ: "connection này không tồn tại hoặc không
+hợp lệ, hãy quên nó đi". Bên nhận bỏ hết dữ liệu đã buffer, và
+<code>read</code>/<code>write</code> tiếp theo của nó fail với
+<code>ECONNRESET</code> (hoặc <code>EPIPE</code>). Kernel gửi RST trong
+các trường hợp:</p>
+<ul>
+<li>Segment tới một port không có ai listen (bên connect nhận
+<code>ECONNREFUSED</code>).</li>
+<li>Segment thuộc về một connection không còn tồn tại.</li>
+<li>App <code>close()</code> một socket khi buffer còn <strong>dữ liệu
+nhận về nhưng chưa đọc</strong>.</li>
+<li>App đặt <code>SO_LINGER</code> bằng 0.</li>
+</ul>
+<p>Trường hợp thứ ba là bug proxy kinh điển. Nếu bạn đóng client socket
+trước khi đọc hết request của nó, client nhận một reset, và <em>mất luôn
+response mà bạn đã gửi</em>. Cách đóng đúng là drain dữ liệu trước, hoặc
+<code>shutdown(SHUT_WR)</code> rồi đọc cho đến EOF (<a href="11-socket.html"><code>11-socket.md</code></a>).</p>
+<h3 id="state-machine">State machine</h3>
+<pre class="text"><code>            LISTEN                      CLOSED
+              | recv SYN, send SYN+ACK    | connect: send SYN
+           SYN_RECV &lt;---------------- SYN_SENT
+              | recv ACK                  | recv SYN+ACK, send ACK
+              +----------&gt; ESTABLISHED &lt;--+
+      active close | send FIN        | recv FIN, send ACK  (passive close)
+         FIN_WAIT_1                CLOSE_WAIT
+           | recv ACK                 | app gọi close(): send FIN
+         FIN_WAIT_2                 LAST_ACK
+           | recv FIN, send ACK       | recv ACK
+         TIME_WAIT --2*MSL--&gt;  CLOSED</code></pre>
+<p>Hãy đọc output của <code>ss -tan</code> đối chiếu với sơ đồ này. Các
+state quan trọng trong production:</p>
+<ul>
+<li><strong><code>ESTABLISHED</code></strong>: trạng thái bình
+thường.</li>
+<li><strong><code>CLOSE_WAIT</code></strong>: <em>peer</em> đã đóng và
+gửi <code>FIN</code>. Kernel đang chờ <strong>code của bạn</strong> nhận
+ra điều đó (một lần <code>read</code> trả về 0) rồi gọi
+<code>close()</code>. Số lượng <code>CLOSE_WAIT</code> tăng dần
+<strong>luôn là bug của application</strong>: socket hoặc file
+descriptor bị leak. Nó không bao giờ là vấn đề mạng, và cuối cùng dẫn
+đến <code>EMFILE</code> (<a href="../02-linux/20-limits-and-proc.html"><code>02-linux/20-limits-and-proc.md</code></a>).</li>
+<li><strong><code>FIN_WAIT_2</code></strong>: bạn đã đóng, peer đã ACK
+nhưng chưa đóng phía của nó. Linux có timeout
+(<code>tcp_fin_timeout</code>, 60 giây) để một peer im lặng không giữ
+socket mãi mãi.</li>
+<li><strong><code>TIME_WAIT</code></strong>: xem phần bên dưới.</li>
+<li><strong>Nhiều <code>SYN_RECV</code>/<code>SYN_SENT</code></strong>:
+có thể là SYN flood, hoặc peer mà bạn đang dial không trả lời.</li>
+</ul>
+<h3 id="time_wait-và-ephemeral-port">TIME_WAIT và ephemeral port</h3>
+<p>Bên đóng trước (<strong>active closer</strong>) kết thúc ở trạng thái
+<code>TIME_WAIT</code> trong 2×MSL (60 giây trên Linux). Có hai lý
+do:</p>
+<ul>
+<li>Segment trùng lặp bị trễ từ connection cũ không bị nhầm với
+connection mới dùng lại cùng 4-tuple.</li>
+<li>ACK cuối nếu bị mất thì có thể gửi lại được.</li>
+</ul>
+<p>Giả sử proxy của bạn dial một upstream connection mới cho mỗi request
+và là bên đóng trước. Nó sẽ tích lũy hàng nghìn socket
+<code>TIME_WAIT</code>. Mỗi socket giữ một source port, trong khi bạn
+chỉ có khoảng 28.000 port (<code>net.ipv4.ip_local_port_range</code>)
+cho mỗi cặp IP:port đích. Khi hết port, <code>connect()</code> fail với
+<code>EADDRNOTAVAIL</code>.</p>
+<p>Cách sửa chính là reuse connection (pooling, <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>).
+<code>tcp_tw_reuse</code> (chỉ áp dụng phía client) giúp thêm một chút.
+<code>SO_REUSEADDR</code> (<a href="11-socket.html"><code>11-socket.md</code></a>) cho phép một server
+<em>đang listen</em> bind lại port dù còn <code>TIME_WAIT</code>. Đừng
+bao giờ "sửa" bằng <code>tcp_tw_recycle</code>: nó đã bị gỡ khỏi kernel
+vì làm hỏng các client đứng sau NAT.</p>
+<h3 id="keepalive-phát-hiện-peer-đã-biến-mất">Keepalive: phát hiện peer
+đã biến mất</h3>
+<p>Một TCP connection không có traffic vẫn ở trạng thái
+<code>ESTABLISHED</code> mãi mãi, kể cả khi peer đã crash hoặc
+NAT/firewall đã quên mapping. Không có packet thì không có lỗi nào được
+báo.</p>
+<p>TCP keepalive (<code>SO_KEEPALIVE</code> cùng
+<code>TCP_KEEPIDLE</code>/<code>TCP_KEEPINTVL</code>/<code>TCP_KEEPCNT</code>)
+giải quyết việc này: sau một khoảng idle, nó gửi probe, và nếu không
+được trả lời thì coi peer đã chết. Giá trị mặc định là 2 giờ. Con số đó
+dài hơn nhiều so với idle timeout của hầu hết NAT (vài phút), nên proxy
+phải tự đặt lại.</p>
+<p>Đừng nhầm TCP keepalive với HTTP keep-alive (<a href="../05-http-stack/05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>).
+HTTP keep-alive nói về việc <em>reuse</em> connection.</p>
+<pre class="rust"><code>// socket2 với feature `all` được bật
+use socket2::{SockRef, TcpKeepalive};
+let ka = TcpKeepalive::new()
+    .with_time(std::time::Duration::from_secs(30))
+    .with_interval(std::time::Duration::from_secs(10));
+SockRef::from(&amp;stream).set_tcp_keepalive(&amp;ka)?;</code></pre>
+<h3 id="short-read-short-write-và-eof">Short read, short write và
+EOF</h3>
+<p>Vì TCP là stream, một lần <code>read</code> có thể trả về ít byte hơn
+lượng peer đã write. Một lần <code>write</code> cũng có thể chỉ nhận một
+phần dữ liệu bạn đưa, khi send buffer đầy.</p>
+<p><code>read</code> trả về <code>0</code> nghĩa là peer đã gửi
+<code>FIN</code> (EOF). Đây là một kết thúc <em>bình thường</em>, không
+phải lỗi. <code>ECONNRESET</code> mới là bất thường.</p>
+<p>Code tự viết phải lặp cho đến khi write hết byte
+(<code>write_all</code>), và phải coi "read trả về 0" là tín hiệu để kết
+thúc và <code>close</code>. Về mặt wire format, hệ quả là parser phải
+chịu được việc một message bị cắt ở bất kỳ vị trí byte nào (<a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Bắt toàn bộ vòng đời một connection bằng
+<code>tcpdump -i lo -n -S port &lt;p&gt;</code> (<code>-S</code> in
+sequence number tuyệt đối), trong lúc dùng <code>nc</code> gọi <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>.
+Trên giấy, kiểm chứng phép tính: <code>ack</code> = <code>seq</code> của
+peer + độ dài payload (+1 nếu là SYN/FIN).</li>
+<li>Cố tình tạo một CLOSE_WAIT leak. Trong một tokio server scratch,
+<code>read</code> một connection cho đến khi trả về 0, rồi gọi
+<code>std::mem::forget</code> trên stream thay vì drop nó. Connect bằng
+<code>nc</code>, nhấn Ctrl-D (gửi FIN), và cho thấy socket phía server
+bị kẹt ở <code>ss -tan state close-wait</code>. Sau đó bỏ
+<code>forget</code> đi và xem nó biến mất.</li>
+<li>Chạy <code>ss -tn state time-wait | wc -l</code> trong lúc dội tải
+vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+khi connection tới upstream ngắn hạn (không keep-alive). Rồi chạy lại
+khi bật reuse. So sánh số lượng và giải thích bên nào giữ
+<code>TIME_WAIT</code>.</li>
+<li>Tạo một RST. Từ client gửi một request, rồi cho server
+<code>close()</code> mà không đọc nó (một scratch server có sleep nhỏ).
+Cho thấy <code>ECONNRESET</code> ở client và cờ <code>R</code> trong
+<code>tcpdump</code>.</li>
+<li>Cấu hình TCP keepalive cho các upstream client connection trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>.
+Kiểm chứng rằng proxy cuối cùng phát hiện được peer đã chết: làm
+upstream "chết" mà không đóng socket của nó, ví dụ
+<code>sudo iptables -A INPUT -p tcp --dport &lt;p&gt; -j DROP</code> ở
+phía upstream. Đọc lịch gửi probe từ <code>tcpdump</code>.</li>
+<li>Thu hẹp <code>net.ipv4.ip_local_port_range</code> còn vài trăm port.
+Mở và đóng connection trong một vòng lặp mà không reuse, và bắt lấy lỗi
+<code>EADDRNOTAVAIL</code>. Sau đó khôi phục lại setting.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="11-socket.html"><code>01-network/11-socket.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="13-tcp-reliability.html"><code>01-network/13-tcp-reliability.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

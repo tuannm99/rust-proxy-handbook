@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing Idioms</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/03-rust/16-testing-idioms.html">Tiếng Việt</a></header>
+<main>
+<h1 id="testing-idioms">Testing Idioms</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="unit-tests-cfgtest-mod-tests">Unit tests:
+<code>#[cfg(test)] mod tests</code></h3>
+<p>The standard idiom is a <code>mod tests</code> at the bottom of the
+same file, gated <code>#[cfg(test)]</code> so it only compiles for
+<code>cargo test</code>, with access to private items in that module —
+impossible from outside the crate. This is why Rust unit tests live next
+to the code rather than in a mirrored test-file tree the way many
+languages do.</p>
+<pre class="rust"><code>fn parse_content_length(s: &amp;str) -&gt; Option&lt;u64&gt; { s.trim().parse().ok() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_negative() {
+        assert_eq!(parse_content_length(&quot;-1&quot;), None);
+    }
+}</code></pre>
+<h3 id="integration-tests-the-tests-directory">Integration tests: the
+<code>tests/</code> directory</h3>
+<p>Each file directly under <code>tests/</code> compiles as its own
+crate that links against your library's <code>pub</code> API only — it
+exercises the crate the way an external consumer would, catching
+"compiles fine inside the crate, but the public API can't actually do
+this" gaps that unit tests miss. Gotcha: shared setup code needs to live
+in a submodule (<code>tests/common/mod.rs</code>), not a top-level
+<code>tests/common.rs</code>, or cargo treats it as its own test binary
+with zero tests in it and warns.</p>
+<h3 id="doctests-examples-that-must-keep-compiling">Doctests: examples
+that must keep compiling</h3>
+<p>A fenced Rust block inside a <code>///</code> doc comment is compiled
+and run as a test by <code>cargo test</code>. This is the one kind of
+Rust test that guarantees your documentation's examples never silently
+rot — a common real bug in other languages simply doesn't compile-check
+here.</p>
+<pre class="rust"><code>/// Parses a CIDR prefix length.
+///
+/// ```
+/// assert_eq!(my_crate::prefix_len(&quot;/24&quot;), Some(24));
+/// ```
+pub fn prefix_len(s: &amp;str) -&gt; Option&lt;u8&gt; { s.strip_prefix(&#39;/&#39;)?.parse().ok() }</code></pre>
+<p>Gotcha: a doctest that "just runs" without asserting anything gives
+false confidence — write doctests that actually check a value, not ones
+that only prove the code doesn't panic.</p>
+<h3 id="mocking-via-traits-not-a-mocking-framework">Mocking via traits,
+not a mocking framework</h3>
+<p>Rust's idiomatic mock is a second, test-only implementation of the
+same trait the production code already depends on — no framework
+required, because the trait boundary already is the seam. Designing for
+testability means depending on <code>dyn UpstreamPool</code> (or a
+generic <code>P: UpstreamPool</code>) in the code under test, not a
+concrete <code>HyperUpstreamPool</code> — the same dispatch decision as
+<a href="07-traits-and-generics.html"><code>03-rust/07-traits-and-generics.md</code></a>,
+applied for a different reason.</p>
+<pre class="rust"><code>trait Clock { fn now(&amp;self) -&gt; std::time::Instant; }
+struct FixedClock(std::time::Instant);
+impl Clock for FixedClock { fn now(&amp;self) -&gt; std::time::Instant { self.0 } }
+// production code takes `impl Clock` / `Arc&lt;dyn Clock&gt;`; tests inject FixedClock</code></pre>
+<p>Gotcha: don't introduce a trait purely to make something mockable if
+it has exactly one real implementation and will never have a second —
+that's premature abstraction. Reach for it when the thing you're mocking
+is inherently non-deterministic in tests (time, network, randomness),
+not as a default pattern.</p>
+<h3 id="table-driven-tests">Table-driven tests</h3>
+<p>A list of <code>(input, expected)</code> pairs looped over in one
+<code>#[test]</code> function keeps a large case list readable and turns
+adding a new case into a one-line diff — the idiomatic Rust replacement
+for writing N nearly-identical test functions.</p>
+<pre class="rust"><code>#[test]
+fn parses_hop_by_hop_headers() {
+    let cases = [(&quot;Connection&quot;, true), (&quot;Content-Type&quot;, false)];
+    for (header, expected) in cases {
+        assert_eq!(is_hop_by_hop(header), expected, &quot;header={header}&quot;);
+    }
+}</code></pre>
+<p>Gotcha: always include the failing row's actual input in the
+assertion message (the <code>"header={header}"</code> above) — without
+it, a table-driven test failure tells you <em>that</em> something broke,
+not <em>which</em> row.</p>
+<h3 id="property-based-testing-with-proptest">Property-based testing
+with <code>proptest</code></h3>
+<p>Instead of hand-picking example inputs, <code>proptest</code>
+generates hundreds of random inputs matching a shape you describe and
+asserts an invariant holds for all of them, automatically shrinking a
+failing case down to the smallest input that still fails. This matters
+most for parsers and encoders (<a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>,
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>),
+where the interesting bugs live in inputs nobody would have thought to
+write by hand.</p>
+<pre class="rust"><code>proptest::proptest! {
+    #[test]
+    fn roundtrips_through_encode_decode(n in 0u64..u64::MAX) {
+        let encoded = encode_varint(n);
+        prop_assert_eq!(decode_varint(&amp;encoded), Some(n));
+    }
+}</code></pre>
+<h3 id="benchmarking-with-criterion">Benchmarking with
+<code>criterion</code></h3>
+<p>Nightly-only <code>#[bench]</code> isn't the practical default;
+<code>criterion</code> runs a benchmark enough times to get a
+statistically meaningful measurement and tracks regressions against the
+previous run — it's what you reach for before claiming a change is
+"faster." An ad-hoc <code>Instant::now()</code> timing wrapped around a
+loop is too noisy to trust for anything beyond a rough sanity check.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Add a <code>#[cfg(test)] mod tests</code> to a private parsing
+function in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+and write a test that exercises a private helper directly — confirm it
+wouldn't compile from outside the crate.</li>
+<li>Write an integration test in <code>tests/</code> for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/03-router"><code>labs/03-router</code></a> that only
+uses the crate's <code>pub</code> API, and deliberately try to reach a
+private field from it to confirm the compiler stops you.</li>
+<li>Write a doctest for one public function with a real
+<code>assert_eq!</code> in it, then break the function and confirm
+<code>cargo test</code> fails on the doctest.</li>
+<li>Define a <code>Clock</code> trait (or similar non-deterministic
+dependency) in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>,
+inject a <code>FixedClock</code> in tests, and write a test that would
+be flaky without it.</li>
+<li>Write a <code>proptest</code> round-trip test for one encode/decode
+pair in your workspace (a header value normalizer, a varint encoder) and
+let it find an edge case you didn't think of by hand.</li>
+<li>Set up <code>criterion</code> for one hot-path function (a routing
+lookup, a header parse) and record a baseline before making a
+performance change, so you can prove the change actually helped.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="15-memory-layout.html"><code>03-rust/15-memory-layout.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="17-cargo-workspace.html"><code>03-rust/17-cargo-workspace.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

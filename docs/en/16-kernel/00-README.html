@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kernel</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/16-kernel/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="kernel">Kernel</h1>
+<p>Deeper than <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>/<a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>'s
+application-facing treatment — what's actually happening inside the
+kernel below the syscall you called.</p>
+<h2
+id="status-written-read-02-linux14-epollmd02-linux15-io_uringmd-first">Status:
+written; read <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>/<a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>
+first</h2>
+<p>Everything below assumes you've already hit the application-facing
+version of the same mechanism (<a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>'s
+<code>EAGAIN</code> bug, <a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>'s
+basic submit/complete usage) and want to know why it behaves that way.
+If reading straight through, a reasonable order is: <a href="01-epoll-internals.html"><code>01-epoll-internals.md</code></a> → <a href="02-io_uring-internals.html"><code>02-io_uring-internals.md</code></a>
+→ <a href="03-tcp-stack.html"><code>03-tcp-stack.md</code></a> → <a href="04-interrupt.html"><code>04-interrupt.md</code></a> → <a href="05-rss.html"><code>05-rss.md</code></a> → <a href="06-rps.html"><code>06-rps.md</code></a> → <a href="07-scheduler.html"><code>07-scheduler.md</code></a> → <a href="08-page-cache.html"><code>08-page-cache.md</code></a> → <a href="09-ebpf.html"><code>09-ebpf.md</code></a> → <a href="10-xdp.html"><code>10-xdp.md</code></a> (the last two back <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> directly and are
+fine to read on their own whenever that lab comes up).</p>
+<h2 id="written">Written</h2>
+<ul>
+<li><a href="09-ebpf.html"><code>09-ebpf.md</code></a> — the eBPF VM, the
+verifier, maps, attach points, Aya; backs <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a></li>
+<li><a href="10-xdp.html"><code>10-xdp.md</code></a> — dropping packets in
+the NIC driver, attach modes, the proxy↔︎XDP feedback loop</li>
+<li><a href="08-page-cache.html"><code>08-page-cache.md</code></a> — how
+the kernel caches file data, and how that interacts with
+<code>mmap</code>/<code>sendfile</code> in <a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a></li>
+<li><a href="03-tcp-stack.html"><code>03-tcp-stack.md</code></a> — the
+kernel's TCP state machine, SYN vs accept backlog, TIME_WAIT</li>
+<li><a href="01-epoll-internals.html"><code>01-epoll-internals.md</code></a> —
+how epoll is implemented inside the kernel (red-black tree of watched
+fds, ready list)</li>
+<li><a href="02-io_uring-internals.html"><code>02-io_uring-internals.md</code></a>
+— submission/completion queue mechanics below the <code>io_uring</code>
+crate API</li>
+<li><a href="07-scheduler.html"><code>07-scheduler.md</code></a> — CPU
+scheduling basics relevant to a latency-sensitive proxy (CFS,
+priorities, <code>nice</code>)</li>
+<li><a href="04-interrupt.html"><code>04-interrupt.md</code></a> —
+hardware interrupts vs softirqs, why they matter for network-heavy
+workloads</li>
+<li><a href="05-rss.html"><code>05-rss.md</code></a> — Receive Side
+Scaling, spreading NIC interrupts across cores in hardware</li>
+<li><a href="06-rps.html"><code>06-rps.md</code></a> — Receive Packet
+Steering, the software fallback when hardware queues aren't enough</li>
+</ul>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-epoll-internals.html"><code>16-kernel/01-epoll-internals.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

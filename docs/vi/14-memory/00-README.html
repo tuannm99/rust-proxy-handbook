@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/14-memory/00-README.html">English</a></header>
+<main>
+<h1 id="memory">Memory</h1>
+<p>Quản lý bộ nhớ ở mức allocator và layout, sâu hơn một bậc so với phần
+xử lý ở mức OS của <a href="../02-linux/16-memory.html"><code>02-linux/16-memory.md</code></a>
+(virtual memory, paging). Đây là về việc process của bạn <em>làm gì</em>
+với bộ nhớ đã được cấp cho nó.</p>
+<h2
+id="trạng-thái-đã-viết-thứ-tự-hợp-lý-là-allocator--arena--object-pool--buffer-pool--slab-allocator--fragmentation">Trạng
+thái: đã viết; thứ tự hợp lý là allocator → arena → object-pool →
+buffer-pool → slab-allocator → fragmentation</h2>
+<p><a href="01-allocator.html"><code>01-allocator.md</code></a> trước
+(trường hợp tổng quát), rồi tới các chiến lược giữ allocation tổng quát
+khỏi hot path (<a href="02-arena.html"><code>02-arena.md</code></a>, <a href="03-object-pool.html"><code>03-object-pool.md</code></a>, <a href="04-buffer-pool.html"><code>04-buffer-pool.md</code></a> — file cuối
+dựa trên pattern của <a href="03-object-pool.html"><code>03-object-pool.md</code></a>), sau đó <a href="05-slab-allocator.html"><code>05-slab-allocator.md</code></a> (bổ
+sung cho <a href="../13-algorithms/slab.html"><code>13-algorithms/slab.md</code></a>),
+và <a href="06-fragmentation.html"><code>06-fragmentation.md</code></a>
+cuối cùng vì nó giải thích chính cái failure mode mà tất cả các phần
+trên tồn tại để tránh.</p>
+<h2 id="đã-viết">Đã viết</h2>
+<ul>
+<li><a href="06-fragmentation.html"><code>06-fragmentation.md</code></a> —
+vì sao process chạy lâu dài xuống cấp theo thời gian, và pooling/arena
+tránh nó thế nào</li>
+<li><a href="05-slab-allocator.html"><code>05-slab-allocator.md</code></a>
+— allocate theo size-class cố định, per-CPU cache, typed pool; bổ sung
+cho <a href="../13-algorithms/slab.html"><code>13-algorithms/slab.md</code></a></li>
+<li><a href="01-allocator.html"><code>01-allocator.md</code></a> — size
+class, thread-local arena, <code>#[global_allocator]</code>, vì sao
+default của glibc thường không phải lựa chọn đúng</li>
+<li><a href="02-arena.html"><code>02-arena.md</code></a> — bump allocation
+cho dữ liệu theo phạm vi request, giải phóng hàng loạt</li>
+<li><a href="03-object-pool.html"><code>03-object-pool.md</code></a> — tái
+sử dụng object đã allocate trên heap (buffer, connection struct) thay vì
+alloc/free mỗi request</li>
+<li><a href="04-buffer-pool.html"><code>04-buffer-pool.md</code></a> —
+pooling byte buffer riêng cho I/O, các tier theo size-class, liên kết
+với <a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a></li>
+</ul>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-allocator.html"><code>14-memory/01-allocator.md</code></a> →</p>
+
+</main>
+</body>
+</html>

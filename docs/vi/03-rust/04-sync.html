@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arc, Mutex, RwLock, Atomics</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/04-sync.html">English</a></header>
+<main>
+<h1 id="arc-mutex-rwlock-atomics">Arc, Mutex, RwLock, Atomics</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="arct-shared-ownership-giữa-các-thread"><code>Arc&lt;T&gt;</code>:
+shared ownership giữa các thread</h3>
+<p><code>Arc</code> (atomic reference count) cho phép nhiều owner cùng
+chia sẻ một vùng heap allocation giữa các thread một cách an toàn. Clone
+một <code>Arc</code> chỉ tăng một refcount, không copy <code>T</code>.
+Đây là cách chuẩn để chia sẻ upstream pool, config snapshot hay
+connection registry của proxy cho mọi task xử lý connection, mà không
+phải copy nó trên từng request.</p>
+<pre class="rust"><code>let pool: Arc&lt;UpstreamPool&gt; = Arc::new(build_pool());
+let pool2 = pool.clone(); // cheap: one atomic increment
+tokio::spawn(async move { pool2.pick_upstream(); });</code></pre>
+<p>Gotcha: bản thân <code>Arc&lt;T&gt;</code> chỉ cho quyền truy cập
+chia sẻ ở dạng <em>đọc</em> (<code>&amp;T</code>). Muốn sửa giá trị dùng
+chung, bạn cần interior mutability
+(<code>Mutex</code>/<code>RwLock</code>, hoặc atomic). Ngoài ra
+<code>Arc&lt;T&gt;</code> đòi <code>T: Send + Sync</code> thì mới đi qua
+ranh giới thread được, và compiler tự kiểm tra điều đó cho bạn.</p>
+<h3 id="mutext-vs-rwlockt"><code>Mutex&lt;T&gt;</code> vs
+<code>RwLock&lt;T&gt;</code></h3>
+<p><code>Mutex&lt;T&gt;</code> chỉ cho một thread truy cập tại một thời
+điểm, kể cả khi thread đó chỉ đọc. <code>RwLock&lt;T&gt;</code> cho phép
+nhiều reader cùng lúc, HOẶC một writer. Lấy bảng health của upstream làm
+ví dụ: nó được đọc trên mỗi request và chỉ thỉnh thoảng được một
+health-checker chạy nền ghi vào. Với <code>RwLock</code>, hàng nghìn
+task request đọc đồng thời mà không chặn nhau, đúng là kiểu truy cập bạn
+muốn. Dùng <code>Mutex</code> khi tần suất đọc và ghi gần bằng nhau,
+hoặc khi sự đơn giản quan trọng hơn việc cho nhiều reader chạy song
+song.</p>
+<pre class="rust"><code>struct HealthTable(RwLock&lt;HashMap&lt;UpstreamId, bool&gt;&gt;);
+
+impl HealthTable {
+    fn is_healthy(&amp;self, id: UpstreamId) -&gt; bool {
+        *self.0.read().unwrap().get(&amp;id).unwrap_or(&amp;false)
+    }
+}</code></pre>
+<p>Gotcha: nếu giữ một <code>std::sync::MutexGuard</code> qua một điểm
+<code>.await</code>, future sẽ thành <code>!Send</code> (guard không
+phải <code>Send</code>, mà nó vẫn còn sống qua lúc await), và
+<code>tokio::spawn</code> sẽ không nhận nó. Có hai cách xử lý: dùng
+<code>tokio::sync::Mutex</code> (giữ qua <code>.await</code> được, đổi
+lại chậm hơn ngay cả khi không có tranh chấp), hoặc tái cấu trúc code để
+guard bị drop trước khi await.</p>
+<h3 id="atomics-và-ordering">Atomics và <code>Ordering</code></h3>
+<p>Atomic (<code>AtomicU64</code>, <code>AtomicBool</code>, ...) cho
+phép đọc/ghi lock-free trên một giá trị đơn lẻ. Chúng hợp với counter
+(số connection đang hoạt động, request-per-second) trên hot path, nơi
+dùng <code>Mutex</code> là tốn không cần thiết. <code>Ordering</code>
+quy định compiler và CPU được phép sắp xếp lại các thao tác quanh thao
+tác atomic đó đến mức nào:</p>
+<ul>
+<li><code>Relaxed</code> cho các counter độc lập với nhau.</li>
+<li><code>Acquire</code>/<code>Release</code> khi thao tác atomic cần
+tạo quan hệ happens-before với vùng nhớ khác (ví dụ publish một con
+trỏ).</li>
+<li><code>SeqCst</code> khi bạn muốn thứ tự toàn cục dễ suy luận nhất,
+và chấp nhận nó chậm nhất.</li>
+</ul>
+<pre class="rust"><code>static ACTIVE_CONNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ACTIVE_CONNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);</code></pre>
+<h3 id="shared-state-vs-message-passing">Shared state vs
+message-passing</h3>
+<p>Có một câu nói nổi tiếng: "Đừng giao tiếp bằng cách chia sẻ bộ nhớ;
+hãy chia sẻ bộ nhớ bằng cách giao tiếp." Với các channel
+<code>mpsc</code>/<code>broadcast</code>/<code>watch</code> của tokio,
+bạn có thể bỏ <code>Mutex&lt;State&gt;</code> dùng chung, và thay bằng
+một task duy nhất sở hữu state, còn mọi nơi khác gửi message cho nó.
+Cách này không có lock contention và không có rủi ro deadlock do thứ tự
+lock. <code>tokio::sync::watch</code> đặc biệt hợp với dữ liệu kiểu "giá
+trị mới nhất, nhiều reader", ví dụ một config được reload trực tiếp (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>).
+Còn khi dữ liệu lớn và clone nó mỗi lần cập nhật là phí (ví dụ một
+routing table lớn), hãy dùng <code>RwLock</code>/<code>Arc</code> chia
+sẻ.</p>
+<p>Gotcha: dưới tải thật, lock contention trên một
+<code>Mutex&lt;Vec&lt;Upstream&gt;&gt;</code> dùng chung cho mọi task
+request là một nút thắt cổ chai rất hay tự gây ra. Hãy đo trước khi nhảy
+sang cấu trúc lock-free, nhưng nhớ rằng <code>RwLock</code> và
+<code>watch</code> là hai lối thoát nên thử đầu tiên.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Xây một <code>HealthTable</code> như trên với
+<code>Arc&lt;RwLock&lt;HashMap&lt;...&gt;&gt;&gt;</code>. Spawn 8 task
+đọc nó trong vòng lặp và 1 task ghi vào nó mỗi 100ms, rồi kiểm tra các
+reader không chặn nhau.</li>
+<li>Tạo ra lỗi "future cannot be sent between threads" bằng cách giữ một
+<code>std::sync::MutexGuard</code> qua một <code>.await</code>. Sửa nó
+bằng <code>tokio::sync::Mutex</code>, rồi sửa lại một lần nữa bằng cách
+tái cấu trúc để drop guard trước.</li>
+<li>Thay một counter dùng <code>Mutex&lt;u64&gt;</code> bằng
+<code>AtomicU64</code>, rồi dùng một benchmark nhanh để xác nhận nó
+nhanh hơn khi có contention.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+quyết định upstream pool của bạn là
+<code>Arc&lt;RwLock&lt;Vec&lt;Upstream&gt;&gt;&gt;</code>, hay do một
+task sở hữu và truy cập qua channel <code>tokio::sync::watch</code>.
+Implement một trong hai, và viết một câu giải thích vì sao bạn không
+chọn cái còn lại.</li>
+<li>Cố tình tạo một deadlock giữa hai lock (task A lock X rồi Y, task B
+lock Y rồi X), rồi sửa bằng cách đặt một thứ tự lock nhất quán. Muốn
+hiểu lý thuyết đằng sau vì sao cách này hiệu quả, và các bài toán kinh
+điển (producer-consumer, readers-writers) mà
+<code>Mutex</code>/<code>RwLock</code>/channel đang giải, xem <a href="../22-theory/01-deadlock.html"><code>22-theory/01-deadlock.md</code></a>
+và <a href="../22-theory/02-sync-classics.html"><code>22-theory/02-sync-classics.md</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-unsafe.html"><code>03-rust/03-unsafe.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-async.html"><code>03-rust/05-async.md</code></a> →</p>
+
+</main>
+</body>
+</html>

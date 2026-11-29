@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuzzing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/12-testing/02-fuzzing.html">English</a></header>
+<main>
+<h1 id="fuzzing">Fuzzing</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="kiến-thức-cơ-bản-về-cargo-fuzz--afl">Kiến thức cơ bản về
+cargo-fuzz / AFL</h3>
+<p><code>cargo-fuzz</code> bọc libFuzzer: nó compile code của bạn với
+sanitizer và instrumentation coverage, rồi mutate một input dạng
+byte-string, đưa nó vào một hàm
+<code>fuzz_target!(|data: &amp;[u8]| { ... })</code> bạn viết, được dẫn
+dắt bởi việc mutation nào chạm tới các nhánh code mới. AFL hoạt động
+tương tự nhưng như một công cụ instrumentation binary bên ngoài, hữu ích
+khi bạn không dễ dàng link được libFuzzer. Với handbook này,
+<code>cargo-fuzz</code> là lựa chọn idiomatic hơn vì mọi thứ đều là một
+Cargo workspace bình thường.</p>
+<h3 id="fuzz-parser-tự-viết-tay">Fuzz parser tự viết tay</h3>
+<p><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+chính xác là loại code mà fuzzing được sinh ra để dùng: input ở mức
+byte, một state machine không tầm thường (header, chunked encoding,
+Content-Length), và một lịch sử thật về các bug bảo mật (request
+smuggling) đến từ chính lớp parser này khi bất đồng với một parser khác
+về input mập mờ. Bọc entry point của parser bạn trong một
+<code>fuzz_target!(|data: &amp;[u8]| { let _ = parse_request(data); })</code>
+và để nó chạy — một parser không bao giờ được panic hay hang trên
+<em>bất kỳ</em> byte sequence nào, kể cả rác.</p>
+<h3 id="fuzzing-dựa-trên-corpus-so-với-property-testing">Fuzzing dựa
+trên corpus so với property testing</h3>
+<p>Fuzzing (cargo-fuzz/AFL) khám phá byte thô được dẫn dắt bởi feedback
+coverage và giỏi nhất trong việc tìm crash/panic/hang trên input sai
+định dạng mà bạn không nghĩ tới. Property testing
+(<code>proptest</code>) thay vào đó sinh ra các input <em>có cấu
+trúc</em> (ví dụ "một request line hợp lệ + 0-10 header hợp lệ + body
+tùy chọn") và kiểm tra một tính chất có đúng không (ví dụ
+"parse(serialize(req)) == req") — tốt hơn trong việc bắt bug logic trên
+input hợp khuôn dạng so với việc tìm crash của parser. Hãy dùng cả hai:
+proptest cho tính đúng đắn round-trip, cargo-fuzz cho "không bao giờ
+panic trên bất cứ thứ gì."</p>
+<h3 id="chạy-cargo-fuzz-thật-sự">Chạy cargo-fuzz thật sự</h3>
+<p>Những chi tiết cơ học hay làm người ta vấp lần đầu:</p>
+<ul>
+<li><strong>Toolchain nightly.</strong> libFuzzer cần các flag sanitizer
+mà chỉ nightly chấp nhận, nên mọi lệnh đều là
+<code>cargo +nightly fuzz ...</code>. Cài tool một lần bằng
+<code>cargo install cargo-fuzz</code>.</li>
+<li><strong>Code được test phải là một library.</strong> Fuzz target là
+một crate riêng <em>phụ thuộc vào</em> crate của bạn, và nó không import
+được từ <code>main.rs</code>. Nếu parser của bạn nằm trong
+<code>src/main.rs</code>, hãy chuyển nó sang <code>src/lib.rs</code> và
+giữ <code>main.rs</code> là một binary mỏng gọi tới nó.</li>
+<li><strong>Bố cục.</strong> <code>cargo fuzz init</code> (chạy bên
+trong crate) tạo ra <code>fuzz/</code> với <code>Cargo.toml</code> riêng
+và <code>fuzz/fuzz_targets/&lt;name&gt;.rs</code>.
+<code>Cargo.toml</code> đó có một bảng <code>[workspace]</code> rỗng để
+nó nằm <em>ngoài</em> workspace của repo. Cứ để nguyên, nếu không
+<code>cargo</code> sẽ phàn nàn rằng fuzz crate nằm trong một workspace
+không liệt kê nó.</li>
+<li><strong>Chạy có giới hạn thời gian.</strong> Tham số sau
+<code>--</code> được chuyển cho libFuzzer:
+<code>cargo +nightly fuzz run &lt;target&gt; -- -max_total_time=1800</code>
+chạy 30 phút. <code>-max_len=8192</code> giới hạn kích thước input, và
+<code>-timeout=5</code> khiến bất kỳ input nào chạy lâu hơn 5 giây bị
+tính là treo, và đó cũng là một phát hiện (một vòng lặp vô hạn trên một
+byte sequence nào đó).</li>
+<li><strong>Corpus và crash.</strong> Các input thú vị được tích lũy
+trong <code>fuzz/corpus/&lt;target&gt;/</code>. Đặt các file seed tự
+viết vào đó trước lần chạy đầu tiên. Một crash ghi input vào
+<code>fuzz/artifacts/&lt;target&gt;/</code>, và
+<code>cargo +nightly fuzz run &lt;target&gt; &lt;artifact-file&gt;</code>
+chạy lại đúng input đó để bạn debug.
+<code>cargo +nightly fuzz tmin &lt;target&gt; &lt;file&gt;</code> thu
+nhỏ nó về input nhỏ nhất vẫn còn crash.</li>
+<li><strong>Dictionary.</strong> Một file text chứa các token như
+<code>"Content-Length:"</code>, <code>"Transfer-Encoding:"</code>,
+<code>"chunked"</code>, <code>"\x0d\x0a"</code> (định dạng dictionary
+escape byte dưới dạng <code>\xNN</code>) truyền qua
+<code>-dict=&lt;file&gt;</code> cho phép mutator ghép các từ thật của
+protocol vào, thay vì chờ đoán chúng từng byte một.</li>
+</ul>
+<p>Gotcha: "không panic" là property yếu nhất mà một target có thể kiểm
+tra. Target cũng có thể <code>assert!</code> một bất biến trên mọi
+input, và fuzzer sẽ đi săn phản ví dụ. Với một parser, một bất biến mạnh
+là property split-point của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>:
+parse cả byte sequence một lần và parse nó thành hai mảnh tại bất kỳ
+offset nào phải cho cùng kết quả. Fuzzer chọn cả byte sequence lẫn
+offset.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Thêm một thư mục <code>fuzz/</code> vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+bằng <code>cargo fuzz init</code> và một target gọi parser của bạn trên
+byte thô.</li>
+<li>Chạy nó vài phút và sửa bất kỳ panic nào nó tìm thấy (index vượt
+giới hạn trên input bị cắt cụt là crash kinh điển đầu tiên).</li>
+<li>Seed corpus fuzz bằng các HTTP request thật đã capture (từ output
+<code>curl -v</code>) để fuzzer bắt đầu từ một cấu trúc hợp lệ thay vì
+byte ngẫu nhiên.</li>
+<li>Viết một <code>proptest</code> sinh ra một request hợp lệ (method,
+path, một vài header, body Content-Length tùy chọn) và assert parser của
+bạn trích xuất lại đúng method/path/header/body.</li>
+<li>Đưa vào parser của bạn hai input khác nhau về ngữ nghĩa nhưng giống
+nhau bề ngoài (ví dụ cả một header <code>Content-Length</code> lẫn
+<code>Transfer-Encoding: chunked</code>) và xác nhận nó chọn một cách
+xác định và từ chối sự mập mờ thay vì đoán — nối lại với <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-chaos.html"><code>12-testing/03-chaos.md</code></a> →</p>
+
+</main>
+</body>
+</html>

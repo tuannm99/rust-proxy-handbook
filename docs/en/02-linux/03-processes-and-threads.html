@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Processes and Threads</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/03-processes-and-threads.html">Tiếng Việt</a></header>
+<main>
+<h1 id="processes-and-threads">Processes and Threads</h1>
+<p>Part of the from-scratch fundamentals series — see <a href="01-fundamentals.html"><code>02-linux/01-fundamentals.md</code></a>
+for the full index.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="a-process-its-own-private-world">A process: its own private
+world</h3>
+<p>A <strong>process</strong> is a running program with its own private
+address space — its own view of memory, isolated from every other
+process, enforced by the kernel's memory-management hardware (the MMU,
+see <a href="08-memory-basics.html"><code>08-memory-basics.md</code></a>).
+Two processes cannot read or corrupt each other's memory by accident. A
+process also owns its own set of open file descriptors (<a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>),
+its own process ID, and its own resource limits.</p>
+<p>Creating a new process (<code>fork()</code> on Unix, under the hood
+of <code>std::process::Command</code> in Rust) is comparatively
+expensive: a new address space has to be set up (though Linux's
+copy-on-write makes the <em>initial</em> <code>fork()</code> itself
+cheap — the real cost shows up as the child writes to its own copies of
+pages).</p>
+<h3 id="a-thread-sharing-the-world-but-not-the-stack">A thread: sharing
+the world, but not the stack</h3>
+<p>A <strong>thread</strong> is a unit of scheduling <em>within</em> a
+process. All threads in one process <strong>share</strong> that
+process's address space — the same heap, the same global variables, the
+same open file descriptors — but each thread gets its own stack and its
+own CPU register state, so the kernel can run threads independently and
+interleave or parallelize them across cores.</p>
+<p>This is why threads are cheaper to create than processes (no new
+address space to set up, just a new stack and some kernel bookkeeping)
+and why sharing data between threads is easy-but-risky (same memory, so
+a data race is possible if two threads touch it without coordination)
+while sharing data between processes is hard-but-safe-by-default
+(separate memory; you have to explicitly opt into sharing via IPC —
+pipes, shared memory segments, sockets).</p>
+<pre class="rust"><code>// two threads sharing one process&#39;s heap via Arc&lt;Mutex&lt;_&gt;&gt; — this only
+// compiles/makes sense because threads share an address space; the
+// equivalent across two separate processes needs real IPC instead
+let counter = std::sync::Arc::new(std::sync::Mutex::new(0));
+let c2 = counter.clone();
+std::thread::spawn(move || { *c2.lock().unwrap() += 1; });</code></pre>
+<p><a href="../03-rust/04-sync.html"><code>03-rust/04-sync.md</code></a>'s
+entire subject — <code>Arc</code>, <code>Mutex</code>, atomics — exists
+because tokio runs your async tasks on a pool of OS threads sharing one
+address space, and Rust's type system is what catches the shared-memory
+risk described above at compile time instead of at 3am in
+production.</p>
+<h3 id="tokio-tasks-are-neither-cheaper-than-both">Tokio tasks are
+neither: cheaper than both</h3>
+<p>Tokio's runtime (<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>)
+is a small pool of real OS threads, each capable of running many of your
+<code>async fn</code> tasks, cooperatively switching between them. A
+tokio task is not a thread and not a process — it's much cheaper than
+either (no kernel stack, no separate scheduling entity the
+<em>kernel</em> knows about), and many of them time-share a handful of
+real OS threads. This three-level stack — processes contain threads,
+threads (in an async program) run many tasks — is worth keeping
+straight: "concurrency" (many tasks making progress in an interleaved
+way) and "parallelism" (multiple things running at the literal same
+instant, needing multiple cores) are related but distinct; tokio's
+multi-threaded runtime gives you both, a single-threaded runtime gives
+you only the first.</p>
+<h3 id="two-schedulers-stacked">Two schedulers, stacked</h3>
+<p>With more runnable threads than CPU cores — normal on any real
+machine — the kernel's scheduler decides which thread runs on which core
+for how long, switching between them (a context switch, <a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>'s
+subject). Tokio has its <em>own</em> scheduler one level up, deciding
+which of <em>your</em> tasks a given OS thread works on next. These are
+genuinely two different, independently-acting schedulers: the kernel
+doesn't know your tokio tasks exist at all, and tokio doesn't control
+which core its own worker threads land on. When you're diagnosing an
+unexpected delay (<a href="../04-runtime/02-waker.html"><code>04-runtime/02-waker.md</code></a>,
+<a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>),
+knowing which of the two layers you 're looking at is often the whole
+question.</p>
+<p>Gotcha: a tokio task that runs a long synchronous computation blocks
+the <em>OS thread</em> it's currently on — and because that thread is
+shared by tokio's own scheduler across potentially many tasks, one bad
+task stalls every other task queued on that thread, invisible to the
+kernel scheduler entirely (the OS thread looks perfectly busy; it's just
+busy on the wrong thing).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Write a tiny program that spawns 3 OS threads sharing one
+<code>Vec</code> behind a <code>Mutex</code>, and a second version using
+plain <code>Rc</code> without synchronization — confirm the second
+doesn't compile, and read the compiler error to see what it's actually
+objecting to.</li>
+<li>Run <code>ps -eLf</code> (Linux) and find a multi-threaded process
+on your machine (e.g. your browser, or a running <code>tokio</code>
+program) — count how many threads (LWPs) it has versus one for a
+single-threaded process like a shell.</li>
+<li>Spawn a <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>
+instance and, while it's handling several idle connections, check
+<code>ps -eLf | grep tcp-server</code> — confirm the number of OS
+threads is small and roughly matches your core count, not your
+connection count.</li>
+<li>Write a small program that spends 2 seconds in a tight CPU loop
+inside one <code>tokio::spawn</code>ed task on a single-threaded runtime
+(<code>#[tokio::main(flavor = "current_thread")]</code>) while another
+task tries to <code>tokio::time::sleep</code> for 100ms concurrently —
+measure how late the sleep actually fires, and explain why using the
+stacked-scheduler model above.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-hardware-basics.html"><code>02-linux/02-hardware-basics.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="04-process-lifecycle.html"><code>02-linux/04-process-lifecycle.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kernel Space, Syscalls, and File Descriptors</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/05-kernel-and-syscalls.html">Tiếng Việt</a></header>
+<main>
+<h1 id="kernel-space-syscalls-and-file-descriptors">Kernel Space,
+Syscalls, and File Descriptors</h1>
+<p>Part of the from-scratch fundamentals series — see <a href="01-fundamentals.html"><code>02-linux/01-fundamentals.md</code></a>
+for the full index.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="crossing-the-boundary">Crossing the boundary</h3>
+<p>When your program needs something only the kernel can do — read a
+file, send a packet, allocate memory, create a socket — it makes a
+<strong>syscall</strong>: a controlled, well-defined request that
+switches the CPU into kernel mode, lets the kernel do the privileged
+work, and switches back. <code>bind()</code>, <code>listen()</code>,
+<code>accept()</code>, <code>read()</code>, <code>write()</code> —
+everything in <a href="../01-network/11-socket.html"><code>01-network/11-socket.md</code></a>
+— are syscalls, or thin wrappers around them.</p>
+<pre class="rust"><code>// this innocuous-looking call is a user-space -&gt; kernel-space round trip
+let n = socket.read(&amp;mut buf).await?;</code></pre>
+<h3 id="what-a-syscall-actually-costs">What a syscall actually
+costs</h3>
+<p>Each syscall costs a <strong>mode switch</strong> — real, measurable
+CPU time spent moving from user mode into kernel mode and back,
+independent of whatever useful work the syscall does. (It is not yet a
+full <em>context switch</em>: the same thread keeps running. But a
+syscall that has to wait, such as a blocking <code>read</code>, makes
+the scheduler switch to another thread, and that is a context switch,
+see <a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>.)
+The CPU has to save your program's state, switch into a privileged mode
+with a different set of memory permissions, validate the request, do the
+work, and switch back. None of that is "free" the way a plain function
+call is, even though from Rust's point of view a syscall wrapper
+<em>looks</em> like any other function call.</p>
+<p>This is the concrete reason <a href="../01-network/11-socket.html"><code>01-network/11-socket.md</code></a>,
+<a href="18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>, and
+the vectored-I/O discussion in that file care about syscall
+<em>count</em>, not just the bytes moved — <code>writev</code> with
+three buffers costs one mode switch; three separate <code>write</code>
+calls cost three. At high request rates, syscall overhead is a real,
+measurable fraction of total CPU time, which is exactly what <a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>'s
+flamegraphs show you when a proxy's profile is dominated by syscall
+frames rather than your own logic.</p>
+<h3 id="file-descriptors-everything-is-a-number">File descriptors:
+everything is a number</h3>
+<p>Unix's unifying idea is that almost everything you can read from or
+write to — a regular file, a TCP socket, a pipe, a timer, an eventfd —
+is represented the same way to your process: a small non-negative
+integer called a <strong>file descriptor (fd)</strong>. It's an index
+into a table the kernel keeps <em>per process</em>, and each entry
+points to the kernel's real object (an open file, a socket's connection
+state, etc.) along with an offset and some flags.</p>
+<p>This uniformity is why <a href="14-epoll.html"><code>02-linux/14-epoll.md</code></a> can register a
+listening socket, a client socket, <em>and</em> a plain pipe on the same
+<code>epoll</code> instance with the same API — as far as epoll is
+concerned, they're all just fds that can become "ready." It's also why
+<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+and <a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>
+talk about fd limits (<code>ulimit -n</code>) as a hard resource
+ceiling: every open socket, in or out, consumes one entry in that
+per-process table, and the table has a configured maximum.</p>
+<p>A process starts with three fds already open by convention:
+<code>0</code> (stdin), <code>1</code> (stdout), <code>2</code> (stderr)
+— every fd your program opens afterward gets the next free number,
+reused once closed.</p>
+<pre class="rust"><code>use std::os::unix::io::AsRawFd;
+let listener = std::net::TcpListener::bind(&quot;127.0.0.1:0&quot;)?;
+println!(&quot;fd = {}&quot;, listener.as_raw_fd()); // just an integer</code></pre>
+<h3 id="kernel-objects-live-independently-of-the-fd-number">Kernel
+objects live independently of the fd number</h3>
+<p>The fd number is <em>local to your process</em> — two different
+processes can each have "fd 5" open, pointing at completely unrelated
+kernel objects. What actually matters is what the kernel object behind
+the number is and how many fds (in this or other processes, after a
+<code>fork()</code>) currently reference it — the object is only fully
+released once the last reference is closed. This is background for a
+gotcha you'll meet directly in <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>:
+dropping your handle to a socket doesn't necessarily mean the underlying
+connection tears down instantly if something else still references
+it.</p>
+<h3 id="kernel-mode-vs-a-privileged-user-root--different-axes">Kernel
+mode vs a privileged user (root) — different axes</h3>
+<p>Worth disentangling since both get called "privileged":
+<strong>kernel vs user mode</strong> is a CPU-level distinction about
+which instructions and memory are allowed — every process, including
+ones run by root, executes in user mode and must syscall into the kernel
+for privileged operations. <strong>Root vs non-root</strong> is a
+kernel-enforced <em>permission</em> distinction entirely within user
+mode — root's processes still run in user mode and still make the same
+syscalls, but the kernel's permission checks (e.g. "may this process
+bind port 443," <a href="../01-network/02-addressing.html"><code>01-network/02-addressing.md</code></a>'s
+well-known-ports note) let more of those syscalls succeed.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>ls /proc/self/fd</code> in a shell (or write a small Rust
+program, print <code>std::process::id()</code>, and inspect
+<code>/proc/&lt;pid&gt;/fd</code> from another terminal while it runs)
+and confirm fds 0/1/2 are present; open a file and a TCP connection in
+the program and watch new numbered entries appear.</li>
+<li><code>strace -c</code> a run of <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>
+handling a few requests and read the summary table — identify which
+syscalls dominate the count, and connect at least three of them back to
+lines in your code.</li>
+<li>Write a program that opens 5 files without closing any of them,
+print their fd numbers, then close the third one opened and open a new
+file — confirm the new file reuses the number that was just freed.</li>
+<li>Compare <code>strace</code> output for one <code>write()</code> of a
+3-buffer concatenated <code>Vec&lt;u8&gt;</code> against
+<code>writev</code> (vectored write, <code>IoSlice</code>) of the same
+three buffers unconcatenated — confirm the syscall count differs by
+exactly the amount the text above predicts.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="04-process-lifecycle.html"><code>02-linux/04-process-lifecycle.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="06-filesystem-and-vfs.html"><code>02-linux/06-filesystem-and-vfs.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

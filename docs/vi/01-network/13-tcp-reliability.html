@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCP Reliability: Retransmission, Flow Control, Congestion Control</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/13-tcp-reliability.html">English</a></header>
+<main>
+<h1
+id="tcp-reliability-retransmission-flow-control-congestion-control">TCP
+Reliability: Retransmission, Flow Control, Congestion Control</h1>
+<p>TCP biến một mạng packet hay mất dữ liệu thành một stream đáng tin
+cậy bằng cách nào? File này cũng nói về các tham số có thể chỉnh và các
+kiểu lỗi mà người vận hành proxy thực sự gặp. Kiến thức cần có trước: <a href="12-tcp.html"><code>12-tcp.md</code></a>. Phần toán đằng sau
+congestion control nằm ở <a href="../22-theory/05-congestion-control-math.html"><code>22-theory/05-congestion-control-math.md</code></a>.
+File này chỉ nói về cơ chế và hệ quả khi vận hành.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ba-vấn-đề-riêng-ba-cơ-chế-riêng">Ba vấn đề riêng, ba cơ chế
+riêng</h3>
+<p>TCP giải ba vấn đề độc lập nhau:</p>
+<ul>
+<li><strong>Loss</strong> (một packet biến mất): gửi lại packet đó
+(retransmit).</li>
+<li><strong>Bên nhận chậm hơn bên gửi</strong>: flow control, dùng
+receive window.</li>
+<li><strong>Mạng chậm hơn bên gửi</strong>: congestion control, dùng
+congestion window.</li>
+</ul>
+<p>Bên gửi được phép có tối đa
+<code>min(receive window, congestion window)</code> byte đang bay mà
+chưa được ack. Nhầm hai window này với nhau là hiểu lầm phổ biến nhất về
+TCP. Hãy giữ chúng tách bạch.</p>
+<h3 id="retransmission-timer-và-duplicate-ack">Retransmission: timer và
+duplicate ACK</h3>
+<p>Bên gửi giữ lại mọi segment chưa được ack. Có hai điều kiện khiến nó
+gửi lại:</p>
+<ul>
+<li><strong>Retransmission timeout (RTO).</strong> Mỗi lần nhận ACK, bên
+gửi đo round-trip time (RTT trung bình có làm mượt, cộng độ lệch), rồi
+đặt RTO cao hơn một chút. Linux có mức sàn 200 ms. Nếu ACK không tới
+kịp, bên gửi gửi lại và <strong>nhân đôi</strong> RTO (exponential
+backoff). Nó thử tối đa khoảng 15 lần (<code>tcp_retries2</code>, cỡ 15
+phút) rồi mới làm connection fail với <code>ETIMEDOUT</code>. Nếu packet
+bị mất mà phía sau không còn packet nào khác (ví dụ đuôi của một lần
+truyền), bên gửi có thể phải chờ nguyên một RTO, tức hàng trăm mili giây
+không có gì xảy ra.</li>
+<li><strong>Fast retransmit.</strong> Giả sử segment N bị mất nhưng N+1,
+N+2, N+3 vẫn tới nơi. Bên nhận cứ ACK lặp lại "tôi vẫn cần N". Đây là
+<strong>duplicate ACK</strong>. Khi gặp ba duplicate ACK, bên gửi hiểu
+rằng N đã mất chứ không chỉ chậm, và gửi lại ngay mà không chờ
+timer.</li>
+</ul>
+<p><strong>SACK</strong> (selective acknowledgment, được thương lượng
+trong SYN) cho phép bên nhận báo: "tôi đã có byte 5000–8000 và
+9000–12000, chỗ trống là 8000–9000". Nhờ vậy bên gửi chỉ gửi lại đúng
+chỗ trống, không gửi lại mọi thứ phía sau nó. Trên Linux, SACK và
+<strong>timestamp</strong> (để đo RTT chính xác và chống packet trùng
+cũ) được bật mặc định.</p>
+<pre class="text"><code>$ ss -ti dst 10.0.0.7
+... rto:204 rtt:3.2/1.1 mss:1448 cwnd:10 ssthresh:7 bytes_retrans:2896 retrans:0/2</code></pre>
+<p><code>retrans</code> và <code>bytes_retrans</code> là chỉ báo loss
+đầu tiên bạn có, theo từng connection, mà không cần bắt packet.</p>
+<h3 id="head-of-line-blocking">Head-of-line blocking</h3>
+<p>TCP giao byte <strong>đúng thứ tự</strong>. Nếu segment N bị mất, các
+byte sau N dù đã tới vẫn nằm trong receive buffer của kernel và
+<strong>bị giữ lại, chưa đưa cho application</strong>, cho đến khi N
+được gửi lại. Mọi logical stream được multiplex trên connection đó đều
+bị đứng theo.</p>
+<p>HTTP/2 thừa hưởng vấn đề này (nhiều stream, chung một TCP connection,
+<a href="17-http2.html"><code>17-http2.md</code></a>). Đó cũng là lý do
+HTTP/3 chuyển sang QUIC, nơi mỗi stream tự hồi phục độc lập (<a href="18-http3.html"><code>18-http3.md</code></a>).</p>
+<h3 id="flow-control-receive-window">Flow control: receive window</h3>
+<p>Mỗi ACK mang theo một <strong>window</strong>: bên nhận còn chỗ trong
+buffer cho bao nhiêu byte nữa. Khi application đọc không đủ nhanh,
+buffer trong kernel của bên nhận đầy dần. Window mà nó quảng bá thu nhỏ
+lại. Khi về <strong>zero window</strong>, bên gửi dừng hẳn và gửi định
+kỳ các <strong>zero-window probe</strong> để hỏi xem đã có chỗ chưa.</p>
+<p>Đây là <strong>backpressure</strong> đầu-cuối. Với proxy, một client
+chậm chỉ làm chậm việc đọc từ <em>upstream</em> nếu code của bạn ngừng
+đọc upstream khi việc write về phía client bị block (<a href="../04-runtime/00-README.html"><code>04-runtime/</code></a>). Nếu thay vào đó bạn
+buffer vô hạn, áp lực dồn vào bộ nhớ của process. Đó là cách kinh điển
+để một client chậm làm sập proxy.</p>
+<p>Field window dài 16 bit, nên bị giới hạn ở 64 KB. Mức này quá nhỏ cho
+link nhanh và dài. <strong>Window scaling</strong> (thương lượng trong
+SYN, dịch tối đa 14 bit) nâng trần lên khoảng 1 GB.</p>
+<p><strong>Bandwidth-delay product</strong> (BDP, <a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>)
+cho biết window phải lớn cỡ nào để lấp đầy đường truyền. Ví dụ: link 1
+Gbit/s với RTT 100 ms cần khoảng 12,5 MB dữ liệu đang bay. Linux tự điều
+chỉnh (autotune) buffer, tối đa đến giá trị của
+<code>tcp_rmem</code>/<code>tcp_wmem</code>. Nếu bạn tự đặt
+<code>SO_RCVBUF</code>/<code>SO_SNDBUF</code> thì autotuning của socket
+đó bị <em>tắt</em>, và thường đó là sai lầm.</p>
+<h3 id="congestion-control-dò-xem-mạng-chở-được-bao-nhiêu">Congestion
+control: dò xem mạng chở được bao nhiêu</h3>
+<p>Bên gửi duy trì một <strong>congestion window</strong>
+(<code>cwnd</code>, đơn vị là segment) và dò dung lượng của mạng bằng
+thực nghiệm:</p>
+<ol type="1">
+<li><strong>Slow start</strong>: bắt đầu từ initial window (10 segment
+trên Linux hiện đại, khoảng 14 KB) và <strong>nhân đôi <code>cwnd</code>
+mỗi RTT</strong> (mỗi ACK nhận được thì thêm một segment). Cứ thế cho
+đến khi mất packet hoặc <code>cwnd</code> chạm
+<code>ssthresh</code>.</li>
+<li><strong>Congestion avoidance</strong>: vượt qua
+<code>ssthresh</code>, <code>cwnd</code> chỉ tăng khoảng 1 segment mỗi
+RTT.</li>
+<li><strong>Khi mất packet</strong>, <code>cwnd</code> bị cắt. Reno cổ
+điển giảm một nửa. Cách làm này gọi là <strong>AIMD</strong> (additive
+increase, multiplicative decrease). Nó khiến các flow cạnh tranh nhau
+dần hội tụ về phần chia công bằng.</li>
+</ol>
+<p>Linux mặc định dùng <strong>Cubic</strong>. Tốc độ tăng của nó là hàm
+bậc ba theo thời gian kể từ lần mất packet gần nhất, và hoạt động tốt
+hơn trên link có BDP cao. <strong>BBR</strong> làm khác: nó <em>mô hình
+hóa</em> bandwidth và RTT, và không dùng loss làm tín hiệu chính. BBR
+làm tốt hơn trên đường hay mất packet hoặc bị bufferbloat. Dùng
+<code>sysctl net.ipv4.tcp_congestion_control</code> để xem và đặt thuật
+toán.</p>
+<p>Vì sao proxy cần quan tâm:</p>
+<ul>
+<li><strong>Connection mới bắt đầu rất nhỏ.</strong> Một connection
+upstream mới chỉ gửi được khoảng 14 KB trong RTT đầu tiên, dù link nhanh
+đến đâu. Một response lớn cần vài RTT để tăng tốc. Đây là một lý do về
+throughput để reuse connection, ngoài lý do về latency (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>).</li>
+<li><strong>Slow-start after idle.</strong> Mặc định, Linux thu nhỏ
+<code>cwnd</code> lại sau một khoảng idle
+(<code>net.ipv4.tcp_slow_start_after_idle=1</code>). Một pooled
+connection nằm yên vài giây sẽ <em>phải tăng tốc lại từ đầu</em>. Proxy
+có throughput cao thường tắt tùy chọn này.</li>
+<li><strong>Bufferbloat.</strong> Queue quá lớn trong router có thể giữ
+hàng giây dữ liệu. Các thuật toán dựa trên loss làm đầy những queue đó,
+và cộng thêm latency rất lớn mà không có loss nào. Dấu hiệu nhận biết
+là: khi tải cao, RTT tăng vọt trong lúc throughput đi ngang.</li>
+</ul>
+<h3 id="nagles-algorithm-delayed-ack-và-tcp_nodelay">Nagle's algorithm,
+delayed ACK và TCP_NODELAY</h3>
+<p>Đây là hai tối ưu hóa đều hợp lý, nhưng khi kết hợp lại thì gây rắc
+rối.</p>
+<ul>
+<li><strong>Nagle</strong>: nếu còn dữ liệu chưa được ack đang bay, giữ
+các write nhỏ lại và gộp chúng, cho đến khi ACK tới hoặc gom đủ một
+segment. Mục đích là giảm số packet nhỏ.</li>
+<li><strong>Delayed ACK</strong>: bên nhận chờ (tối đa khoảng 40 ms) với
+hy vọng ACK có thể đi kèm một reply, hoặc ACK được hai segment cùng
+lúc.</li>
+</ul>
+<p>Kết hợp hai thứ này: client write một request thành hai mảnh nhỏ.
+Mảnh thứ hai phải chờ ACK của mảnh thứ nhất. Nhưng server đang trì hoãn
+ACK đó vì còn chờ nốt phần còn lại của request. Kết quả là mỗi request
+bị đứng khoảng 40 ms.</p>
+<p><code>TCP_NODELAY</code> tắt Nagle. Proxy và RPC server thường bật
+nó, vì chúng đã tự đóng gói (framing) các write. Công cụ ngược lại là
+<code>TCP_CORK</code>/<code>MSG_MORE</code>, nghĩa là "giữ lại cho đến
+khi tôi bảo gửi". Chúng dùng để ghép header và body của
+<code>sendfile</code> thành packet đầy (<a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>).
+Cách sửa tốt hơn vẫn là dùng <em>một</em> <code>write</code> (hoặc một
+vectored write) cho mỗi message, thay vì nhiều write nhỏ.</p>
+<pre class="rust"><code>stream.set_nodelay(true)?;</code></pre>
+<h3 id="gotcha-nghĩa-địa-sysctl">Gotcha: nghĩa địa sysctl</h3>
+<p>Trên internet có rất nhiều danh sách sysctl "TCP tuning" được copy từ
+server này sang server khác. Hầu hết đã lỗi thời hoặc có hại:
+<code>tcp_tw_recycle</code>, <code>tcp_sack=0</code>, hay đặt
+<code>tcp_rmem</code> max rất lớn trên máy có hàng nghìn connection (bộ
+nhớ mỗi connection nhân lên theo số connection).</p>
+<p>Chỉ tune khi có số đo:</p>
+<ul>
+<li><code>ss -ti</code> cho
+<code>retrans</code>/<code>cwnd</code>/<code>rtt</code>.</li>
+<li><code>nstat -az | grep -i retrans</code> cho counter toàn hệ
+thống.</li>
+<li>Một load test trước và sau khi chỉnh (<a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>).</li>
+</ul>
+<p>Cơ chế bên trong kernel (autotuning, queue) nằm ở <a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Thêm delay vào loopback:
+<code>sudo tc qdisc add dev lo root netem delay 50ms</code> (50 ms mỗi
+chiều, tức RTT khoảng 100 ms). Tải một response 1 MB từ một server local
+bằng <code>curl -sS -o /dev/null -w '%{time_total}\n'</code> và ghi lại
+thời gian. Trong lúc truyền, dùng <code>ss -ti</code> để xem
+<code>cwnd</code> tăng. Gỡ delay bằng
+<code>sudo tc qdisc del dev lo root</code>.</li>
+<li>Thêm loss: <code>sudo tc qdisc add dev lo root netem loss 2%</code>.
+Tải lại như trên. Quan sát <code>retrans</code> trong
+<code>ss -ti</code>, và tìm một fast retransmit trong
+<code>tcpdump -n -S</code> (cùng một <code>seq</code> được gửi hai lần
+sau ba duplicate ACK). So sánh thời gian truyền với trường hợp 0%
+loss.</li>
+<li>Đọc <code>wscale</code> và <code>sackOK</code> từ một gói SYN trong
+<code>tcpdump -n</code>. Tính window tối đa mà nó cho phép (65535
+&lt;&lt; wscale). Tính BDP của đường 1 Gbit/s, 50 ms, rồi so với mức tối
+đa của <code>net.ipv4.tcp_rmem</code>.</li>
+<li>Tái hiện stall do Nagle + delayed ACK. Viết một client scratch gửi
+<code>"GET /"</code> và <code>" HTTP/1.1\r\n\r\n"</code> bằng hai lần
+<code>write</code> riêng, tới một server chỉ reply sau khi nhận đủ
+request. Chạy hai lần, có và không có <code>set_nodelay(true)</code>, và
+đo round trip. Sau đó sửa theo cách thứ hai: ghép request thành một lần
+write duy nhất.</li>
+<li>Tạo backpressure có chủ đích. Cho một client connect tới <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> và
+gửi liên tục, trong khi handler phía server sleep trước mỗi lần read.
+Cho thấy window rơi về 0 trong <code>tcpdump -n</code>
+(<code>win 0</code>) và <code>write</code> của client bị block. Sau đó
+xác nhận bộ nhớ của server không tăng.</li>
+<li>So sánh Cubic với BBR
+(<code>sudo sysctl -w net.ipv4.tcp_congestion_control=bbr</code>, nếu
+<code>modprobe tcp_bbr</code> chạy được trên kernel của bạn) trên
+loopback <code>netem</code> có delay và loss. Ghi lại throughput của
+từng thuật toán và giải thích sự khác biệt dựa trên tín hiệu congestion
+mà mỗi thuật toán sử dụng.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="12-tcp.html"><code>01-network/12-tcp.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="14-dns.html"><code>01-network/14-dns.md</code></a> →</p>
+
+</main>
+</body>
+</html>

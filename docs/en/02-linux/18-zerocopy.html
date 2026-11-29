@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zero-copy</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/18-zerocopy.html">Tiếng Việt</a></header>
+<main>
+<h1 id="zero-copy">Zero-copy</h1>
+<p>sendfile, splice, mmap.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-copy-youre-trying-to-avoid">The copy you're trying to
+avoid</h3>
+<p>A naive "serve a file over a socket" does: read() copies file data
+from kernel page cache into a userspace buffer, then write() copies it
+back from userspace into the kernel's socket buffer. That's two copies
+and two context-switch round trips for data your process never actually
+needed to touch. Zero-copy syscalls let the kernel move data
+page-cache-to-socket directly.</p>
+<h3 id="sendfile">sendfile</h3>
+<pre class="rust"><code>// libc::sendfile(out_fd, in_fd, offset, count)
+// out_fd must be a socket (or similar); in_fd must be a regular file.
+let sent = unsafe { libc::sendfile(sock_fd, file_fd, std::ptr::null_mut(), len) };</code></pre>
+<p>This is the classic zero-copy primitive for "serve a static file" and
+is exactly what <a href="../05-http-stack/06-static.html"><code>05-http-stack/06-static.md</code></a>
+should reach for on the happy path. Gotcha: <code>sendfile</code>
+requires the source to be a <em>file</em> — you cannot
+<code>sendfile</code> socket-to-socket, which matters for a reverse
+proxy relaying upstream responses.</p>
+<h3 id="splice-and-vectored-io">splice and vectored I/O</h3>
+<p><code>splice(2)</code> moves data between two fds <em>where at least
+one is a pipe</em>, without copying through userspace — this is how you
+get zero-copy socket-to-socket relaying (client-socket -&gt; pipe -&gt;
+upstream-socket) for a proxy, unlike <code>sendfile</code>.
+<code>writev</code>/<code>readv</code> (vectored I/O, exposed in Rust
+via <code>IoSlice</code>/<code>IoSliceMut</code> and
+<code>AsyncWrite::poly_write_vectored</code>) let you write multiple
+non-contiguous buffers (e.g. a header you built plus a body you're
+streaming) in one syscall instead of concatenating them into one buffer
+first.</p>
+<h3 id="mmap">mmap</h3>
+<p><code>mmap</code>-ing a file maps its pages directly into your
+address space backed by the page cache — reads fault pages in lazily,
+and the OS handles caching for you. Useful for large static assets
+you'll access randomly (not strictly sequentially), but gotcha: a
+<code>mmap</code>'d file that gets truncated or modified out from under
+you while mapped can <code>SIGBUS</code> your process on the next access
+— dangerous for a long-running proxy serving user-uploaded or
+frequently-rewritten files; <code>sendfile</code> doesn't have this
+failure mode.</p>
+<h3 id="why-zero-copy-is-hard-with-tls">Why zero-copy is hard with
+TLS</h3>
+<p>None of these syscalls know anything about TLS —
+<code>sendfile</code>/<code>splice</code> move
+<em>ciphertext-oblivious</em> bytes, but TLS requires encrypting data in
+userspace before it hits the wire, which means the data has to pass
+through a userspace buffer for encryption anyway. Kernel TLS
+(<code>kTLS</code>, <code>setsockopt</code> with <code>SOL_TLS</code>)
+pushes the encrypt/decrypt step itself into the kernel so
+<code>sendfile</code> can work again even with TLS, but it's a newer,
+narrower-support feature (needs kernel + often specific NIC offload
+support) and Rust ecosystem support (<code>ktls</code>, ties into
+<code>rustls</code>) is much less mature than plain <code>rustls</code>.
+In practice: <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> terminating
+TLS (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>)
+will do a userspace copy-and-encrypt on the response path unless you
+deliberately reach for kTLS, and that's a normal, acceptable default —
+don't treat losing zero-copy under TLS as a bug.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Write a tiny static file server using raw
+<code>libc::sendfile</code> and benchmark it against a naive read+write
+loop with <code>wrk</code> for a large file.</li>
+<li>Implement socket-to-socket relaying via <code>splice</code> for a
+bare TCP proxy and confirm (via <code>strace</code>) that no userspace
+buffer copy occurs.</li>
+<li><code>mmap</code> a file, read from the mapping, then truncate the
+file from another process and observe the <code>SIGBUS</code>.</li>
+<li>Use vectored writes (<code>IoSlice</code>) in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>
+to write a response header and body in one syscall instead of
+concatenating buffers.</li>
+<li>Read up on kTLS support in <code>rustls</code>/the <code>ktls</code>
+crate and write a short note on whether it's worth pursuing for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="17-signals.html"><code>02-linux/17-signals.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="19-netfilter-and-linux-networking.html"><code>02-linux/19-netfilter-and-linux-networking.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

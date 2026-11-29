@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Object Pools</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/14-memory/03-object-pool.html">Tiếng Việt</a></header>
+<main>
+<h1 id="object-pools">Object Pools</h1>
+<p><a href="02-arena.html"><code>14-memory/02-arena.md</code></a> frees a
+whole request's allocations at once but starts fresh next request. An
+object pool is for the opposite pattern: the <em>same-shaped</em>
+object, reused across many requests, so it's never freed at all — just
+checked out and returned.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="checkoutreturn-usually-via-raii">Checkout/return, usually via
+RAII</h3>
+<p>A pool holds a set of pre-constructed objects (connection structs,
+I/O buffers) in a free list; a caller checks one out, uses it, and
+returns it when done. Returning it manually is easy to forget on an
+error path, so the idiomatic Rust version wraps the checkout in a guard
+whose <code>Drop</code> returns it to the pool automatically:</p>
+<pre class="rust"><code>struct PooledBuffer&lt;&#39;a&gt; {
+    buf: Vec&lt;u8&gt;,
+    pool: &amp;&#39;a Pool,
+}
+impl Drop for PooledBuffer&lt;&#39;_&gt; {
+    fn drop(&amp;mut self) {
+        self.buf.clear();                 // reset before returning
+        self.pool.push(std::mem::take(&amp;mut self.buf));
+    }
+}</code></pre>
+<p>The <code>Drop</code> impl is what makes this safe under early
+returns and panics — the object goes back to the pool (or is dropped for
+real, if the pool is gone) no matter how the checkout's scope ends.</p>
+<h3
+id="object-pool-vs-arena-reuse-across-requests-vs-bulk-free-within-one">Object
+pool vs arena: reuse across requests vs bulk-free within one</h3>
+<p>The distinction that matters: an arena's contents all die with the
+request that allocated them and the arena itself is typically short-
+lived (one per request, or reused after a full reset). A pool's objects
+outlive any single request — a connection struct or buffer is checked
+out, used for one request, returned, and checked out again by a
+completely different request later. Reach for a pool when the object's
+<em>identity</em> needs to persist and be reused (a
+<code>Vec&lt;u8&gt;</code> whose backing allocation you want to keep);
+reach for an arena when you just want many small allocations to die
+together.</p>
+<h3 id="gotcha-reset-state-before-reuse-every-time">Gotcha: reset state
+before reuse, every time</h3>
+<p>The pool's entire benefit — skipping alloc/free — becomes a
+correctness and potentially a security bug if a returned object isn't
+reset before its next checkout. A buffer returned with a stale length or
+stale bytes from the previous request's data, then partially overwritten
+by a shorter next request, can leak the previous caller's bytes into the
+current one's response if the code trusts the buffer's old length
+instead of the new write's actual length. Reset (clear, zero, or at
+minimum truncate to the new content's real length) in the
+<code>Drop</code> impl or at checkout time — pick one place, and make it
+impossible to skip.</p>
+<h3 id="gotcha-an-unbounded-pool-is-a-pool-shaped-memory-leak">Gotcha:
+an unbounded pool is a pool-shaped memory leak</h3>
+<p>A pool that only ever grows (checked out more than returned, or
+growing to serve a traffic spike and never shrinking) reaches the same
+uncontrolled high-water mark <a href="06-fragmentation.html"><code>06-fragmentation.md</code></a>
+describes for the allocator itself — except now it's your code holding
+the memory instead of the allocator. Cap the pool's maximum size, and
+when at capacity, either block the checkout, fall back to a real
+allocation, or reject — decide which, deliberately, rather than growing
+without bound by default.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement an RAII-guarded pool of reusable
+<code>Vec&lt;u8&gt;</code> I/O buffers for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>'s
+per-connection copy path.</li>
+<li>Add a test that a buffer, once returned to the pool and checked out
+again, never contains bytes from its previous use.</li>
+<li>Benchmark alloc-per-request vs pooled buffers under concurrent load;
+measure both throughput and allocator pressure (allocation count).</li>
+<li>Cap the pool size and add a load test that drives more concurrent
+checkouts than the cap; confirm your chosen overflow behavior (block,
+fall back to fresh allocation, or reject) is what actually happens.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-arena.html"><code>14-memory/02-arena.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

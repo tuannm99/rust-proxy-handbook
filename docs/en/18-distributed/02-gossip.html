@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gossip</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/18-distributed/02-gossip.html">Tiếng Việt</a></header>
+<main>
+<h1 id="gossip">Gossip</h1>
+<p>Epidemic-style state propagation — how a large fleet learns
+membership and health without any central coordinator. Optional/advanced
+relative to <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>; relevant if
+you run many proxy instances that need to know about each other.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-idea-and-how-it-differs-from-consensus">The idea, and how it
+differs from consensus</h3>
+<p>In a gossip protocol each node periodically picks a few random peers
+and exchanges state; information spreads like an infection, reaching the
+whole fleet in <code>O(log N)</code> rounds. Crucially it provides
+<em>eventual</em> consistency, not the strong agreement of Raft (<a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>) — nodes
+may briefly disagree, and that is the deliberate trade for scale and
+partition-tolerance. Consensus is for state that must never diverge;
+gossip is for state where "everyone converges within a few seconds" is
+fine, which is exactly right for membership and health.</p>
+<h3 id="what-it-is-used-for">What it is used for</h3>
+<p>The canonical use is cluster membership and failure detection — which
+nodes exist and which are alive. This is what Consul, Serf, and
+Cassandra use (Consul and Serf are built on SWIM; Cassandra has its own
+gossip protocol with a phi-accrual failure detector). For a proxy fleet
+the payoff is decentralized health awareness: instead of every proxy
+independently polling every backend (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>),
+nodes gossip health observations, so the fleet converges on "backend X
+is down" with far less total probe traffic.</p>
+<h3 id="swim-the-failure-detector-worth-knowing">SWIM: the failure
+detector worth knowing</h3>
+<p>SWIM (Scalable Weakly-consistent Infection-style Membership) is the
+modern standard because it separates two concerns naive gossip
+conflates:</p>
+<ul>
+<li><strong>Failure detection</strong> by direct ping, with
+<em>indirect</em> probing as a second chance — if A cannot reach B, A
+asks a few other nodes to ping B on its behalf before declaring B dead.
+This is what suppresses false positives from a single bad link.</li>
+<li><strong>Dissemination</strong> of membership changes piggybacked on
+those ping messages, so detection and propagation share traffic.</li>
+</ul>
+<pre class="text"><code>A ──ping──▶ B      (no reply)
+A ──&quot;ping B for me&quot;──▶ C, D   (indirect probe before declaring B dead)</code></pre>
+<p>Gotcha: the indirect-probe step is the whole reason SWIM is usable in
+production. Without it, one flaky network path between two nodes marks a
+healthy node dead and the misinformation gossips fleet-wide. Any gossip
+system you build or configure must have this second-opinion mechanism,
+or it will flap.</p>
+<h3 id="anti-entropy-vs-rumor-mongering">Anti-entropy vs
+rumor-mongering</h3>
+<p>Two propagation styles, usually combined: <em>rumor-mongering</em>
+spreads a new fact aggressively for a while then stops (fast, but a node
+that missed it stays stale), and <em>anti-entropy</em> periodically
+reconciles full state between peers (slow, but guarantees eventual
+convergence and repairs missed rumors). Production systems run both —
+rumors for speed, anti-entropy as the backstop.</p>
+<h3 id="the-cost-model">The cost model</h3>
+<p>Gossip trades latency and consistency for scalability and resilience:
+no single point of failure, load spread evenly, but convergence takes
+several rounds and nodes are transiently inconsistent. Tune the fanout
+(peers per round) and period against fleet size — too aggressive wastes
+bandwidth, too lazy slows convergence and failure detection.</p>
+<h3 id="do-not-hand-roll-it">Do not hand-roll it</h3>
+<p>Like Raft, correct gossip is subtle (false-positive suppression,
+message amplification, incarnation numbers to resolve stale-vs-fresh
+state). Use <code>memberlist</code> (Go, via Serf) as the reference, or
+a Rust SWIM crate, rather than inventing your own. Understanding it
+tells you when decentralized health beats centralized polling — which
+for a small proxy fleet it often does not.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Simulate rumor spread: N nodes, each round every "infected" node
+tells <code>k</code> random peers; measure rounds to full coverage and
+confirm the <code>O(log N)</code> shape as you scale N.</li>
+<li>Add a flaky link between two nodes and show naive direct-only
+detection produces a false "dead" verdict; then add SWIM-style indirect
+probing and show it suppresses the false positive.</li>
+<li>Compare total probe traffic for fleet health two ways: every proxy
+polling every backend (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>)
+vs gossiped health observations, as fleet and backend counts grow.</li>
+<li>Reason about convergence vs consistency: construct a moment where
+two proxies disagree on a backend's health and decide whether that
+transient disagreement is acceptable for <em>your</em> traffic (it
+usually is for load-balancing, not for billing).</li>
+<li>Only if you run a multi-instance fleet: wire a SWIM library into <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> for instance membership and
+observe a killed instance being detected and removed — do not implement
+the protocol yourself.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="01-raft.html"><code>18-distributed/01-raft.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="03-leader-election.html"><code>18-distributed/03-leader-election.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

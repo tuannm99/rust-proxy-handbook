@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaky Bucket</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/leaky-bucket.html">Tiếng Việt</a></header>
+<main>
+<h1 id="leaky-bucket">Leaky Bucket</h1>
+<p><a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+introduces leaky bucket as "a queue that drains at a constant rate."
+This file covers the two ways that sentence actually gets implemented,
+because they behave very differently under load.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="as-a-meter-leaky-bucket-is-token-bucket-upside-down">As a meter:
+leaky bucket is token bucket upside down</h3>
+<p>The "leaky bucket algorithm as meter" formulation tracks a water
+level that fills on each request and drains (leaks) at a constant rate;
+a request is rejected if it would overflow the bucket's capacity.</p>
+<pre class="rust"><code>struct LeakyBucketMeter {
+    level: f64,       // current &quot;water&quot; level
+    capacity: f64,
+    leak_rate: f64,   // units drained per second
+    last_leak: std::time::Instant,
+}
+
+impl LeakyBucketMeter {
+    fn try_add(&amp;mut self, now: std::time::Instant, cost: f64) -&gt; bool {
+        let elapsed = now.duration_since(self.last_leak).as_secs_f64();
+        self.level = (self.level - elapsed * self.leak_rate).max(0.0);
+        self.last_leak = now;
+        if self.level + cost &lt;= self.capacity {
+            self.level += cost;
+            true
+        } else {
+            false
+        }
+    }
+}</code></pre>
+<p>This is mathematically the mirror image of token bucket (fill vs
+drain, reject-on-full vs reject-on-empty) and produces the <em>same</em>
+accept/reject decisions as token bucket for the same capacity and rate —
+see <a href="token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>'s
+GCRA. If you already have a correct token bucket, you don't need to
+separately implement this form; it exists mostly because vendor docs
+(AWS, GCP quota docs, some API gateways) describe their limiter this
+way.</p>
+<h3 id="as-a-queue-leaky-bucket-is-a-rate-limited-buffer-not-a-meter">As
+a queue: leaky bucket is a rate-limited buffer, not a meter</h3>
+<p>The other formulation is a literal bounded FIFO queue that a
+background process drains at a fixed rate, one request at a time:</p>
+<pre class="rust"><code>struct LeakyBucketQueue&lt;T&gt; {
+    queue: std::collections::VecDeque&lt;T&gt;,
+    capacity: usize,
+    drain_interval: std::time::Duration,
+}
+// enqueue: reject if queue.len() == capacity, else push_back
+// a task on a fixed interval pops one item and forwards it downstream</code></pre>
+<p>This is a fundamentally different guarantee from the meter form: it
+<strong>smooths output to a strictly constant rate</strong> — downstream
+never sees more than one request per <code>drain_interval</code>, no
+matter how bursty the input, as long as the queue has room. Token bucket
+and the meter form of leaky bucket both <em>allow</em> a burst through
+immediately up to capacity; the queue form never does. Reach for it
+specifically when the thing being protected genuinely cannot absorb a
+burst (a fixed-capacity legacy backend, a hardware device with a single
+in-flight request) rather than for "fair API usage," where bursts are
+usually fine.</p>
+<h3 id="the-queue-forms-real-failure-mode-latency-not-rejection">The
+queue form's real failure mode: latency, not rejection</h3>
+<p>A full meter/token-bucket rejects immediately with a 429. A full
+leaky bucket <em>queue</em> can be configured to either reject when full
+(bounded queue) or block the caller until there's room — and the
+blocking version turns a rate-limit problem into a latency problem: at
+<code>capacity = 1000</code> and <code>drain_rate = 10/sec</code>, a
+request that finds the queue full waits up to 100 seconds before being
+served or timing out. This is often worse for the caller than an
+immediate 429, because the caller's own timeout may fire first, and it
+now holds a connection/thread open for the whole wait.</p>
+<p>Gotcha: an <em>unbounded</em> queue removes the rejection case
+entirely and turns sustained overload into unbounded memory growth
+<em>and</em> unbounded latency simultaneously — the queue is not
+"leaking" fast enough to keep up, and nothing stops it from growing.
+Always bound the queue, and prefer rejecting on a full queue over
+blocking the caller in a proxy context, where every blocked task holds
+resources (a connection, a task) for the wait.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>,
+implement the meter form and confirm, on a scripted request timeline,
+that it accepts/rejects identically to your <a href="token-bucket.html"><code>token-bucket.md</code></a> implementation
+at matching capacity/rate.</li>
+<li>Implement the queue form with a bounded <code>VecDeque</code> and a
+background task draining at a fixed interval; add a
+<code>try_enqueue</code> that rejects immediately when full.</li>
+<li>Demonstrate the smoothing difference directly: fire a burst of
+<code>2 * capacity</code> requests at both your token bucket and your
+leaky-bucket queue, and plot (or just print, timestamped) when each one
+lets requests through — token bucket admits the first
+<code>capacity</code> instantly, the queue trickles all of them out at
+<code>drain_rate</code>.</li>
+<li>Change the queue form to block-until-room instead of reject-on-full,
+measure the worst-case wait at your chosen capacity/rate, and write down
+why you would or wouldn't ship that behavior in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>.</li>
+</ol>
+
+</main>
+</body>
+</html>

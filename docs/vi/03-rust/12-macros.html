@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Macros</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/12-macros.html">English</a></header>
+<main>
+<h1 id="macros">Macros</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="declarative-macro-macro_rules">Declarative macro:
+<code>macro_rules!</code></h3>
+<p><code>macro_rules!</code> so khớp pattern trên token stream tại chỗ
+gọi, rồi expand thành một template cố định. Nó hữu ích khi thứ lặp đi
+lặp lại là cú pháp (lặp lại <em>dạng</em> của code), chứ không phải
+logic (lặp lại <em>hành vi</em>, thứ mà một hàm hay generic bình thường
+đã lo được). Hãy thử hàm hoặc generic trước. Chỉ dùng macro khi chúng
+thật sự không diễn đạt được điều bạn cần.</p>
+<pre class="rust"><code>macro_rules! metric_counter {
+    ($name:ident) =&gt; {
+        static $name: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    };
+}
+metric_counter!(REQUESTS_TOTAL);
+metric_counter!(ERRORS_TOTAL);</code></pre>
+<h3 id="hygiene">Hygiene</h3>
+<p>Các identifier do macro sinh ra không vô tình bắt hay đụng tên với
+identifier tại chỗ gọi: macro của Rust có hygiene, khác với
+<code>#define</code> thay chữ thuần túy của C. Vì thế chúng an toàn hơn
+preprocessor macro rất nhiều. Cũng vì thế chúng khó debug hơn: bạn không
+thể chỉ thay chữ trong đầu để đoán kết quả expand.
+<code>cargo expand</code> (một subcommand cài thêm) là công cụ để thật
+sự thấy macro đã sinh ra gì.</p>
+<h3 id="proc-macro-xuất-hiện-ở-đâu-trong-dự-án-này">Proc-macro xuất hiện
+ở đâu trong dự án này</h3>
+<p>Bạn sẽ dùng derive macro và attribute macro liên tục mà không cần tự
+viết cái nào: <code>#[derive(Serialize, Deserialize)]</code> (serde,
+parse config, <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>),
+<code>#[derive(thiserror::Error)]</code> (<a href="08-error-handling.html"><code>03-rust/08-error-handling.md</code></a>),
+<code>#[tokio::main]</code>/<code>#[tokio::test]</code> (attribute macro
+viết lại <code>fn main()</code> thành phần thiết lập runtime cộng với
+thân hàm của bạn). Tự viết một proc-macro từ đầu (một loại crate riêng,
+dùng <code>syn</code>/<code>quote</code> để parse và sinh lại token
+stream) là một kỹ năng có thật nhưng hiếm: phần lớn kỹ sư, kể cả senior,
+làm cả năm không viết cái nào. Trong công việc hằng ngày, quan trọng hơn
+nhiều là biết một derive/attribute macro expand ra cái gì.</p>
+<pre class="rust"><code>#[tokio::main] // attribute macro: expands to runtime setup + calls your async body
+async fn main() { /* ... */ }</code></pre>
+<h3 id="khi-nào-không-nên-dùng-macro">Khi nào không nên dùng macro</h3>
+<p>Nếu một hàm generic, một trait hoặc một builder (<a href="13-api-design-and-modules.html"><code>03-rust/13-api-design-and-modules.md</code></a>)
+diễn đạt được điều bạn muốn, hãy chọn chúng. IDE xử lý macro kém hơn xử
+lý generics (autocomplete yếu hơn, lỗi compiler trỏ vào chỗ expand thay
+vì source của bạn). Macro cũng khó đọc hơn một lời gọi hàm có tên, cho
+cả người đọc sau này, kể cả chính bạn.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Cài <code>cargo expand</code> và chạy nó trên một struct nhỏ có
+<code>#[derive(Serialize, Deserialize)]</code>. Đọc <code>impl</code>
+được sinh ra và nói đại khái derive của serde đã tạo ra những gì.</li>
+<li>Viết một <code>macro_rules!</code> sinh ra một hàm kiểm tra boolean
+cho mỗi variant của một enum (ví dụ <code>is_502!(status)</code>). Sau
+đó viết lại đúng thứ đó dưới dạng hàm hoặc trait method thường, và quyết
+định bản nào dễ đọc hơn.</li>
+<li>Chủ động đặt một tên biến trùng với biến ở chỗ gọi, bên trong một
+expansion <code>macro_rules!</code>. Dùng <code>cargo expand</code> hoặc
+một test nhanh để xác nhận chúng không đụng nhau. Đó chính là hygiene
+đang làm việc.</li>
+<li>Tìm một attribute macro có sẵn trong workspace này
+(<code>#[tokio::main]</code> trong bất kỳ
+<code>labs/*/src/main.rs</code> nào) và chạy
+<code>cargo expand --bin &lt;name&gt;</code> để xem đoạn khởi tạo
+runtime nó sinh ra.</li>
+<li>Viết ra, bằng lời của bạn, vì sao bạn sẽ không dùng proc-macro để
+giải quyết một vấn đề boilerplate trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> trước khi đã loại trừ các lời
+giải bằng <code>macro_rules!</code>, generic hoặc trait.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="11-concurrency-patterns.html"><code>03-rust/11-concurrency-patterns.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="13-api-design-and-modules.html"><code>03-rust/13-api-design-and-modules.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

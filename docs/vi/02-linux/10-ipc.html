@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inter-Process Communication: Pipe, Unix Socket, Shared Memory, futex</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/02-linux/10-ipc.html">English</a></header>
+<main>
+<h1
+id="inter-process-communication-pipe-unix-socket-shared-memory-futex">Inter-Process
+Communication: Pipe, Unix Socket, Shared Memory, futex</h1>
+<p>File này nói về cách các process riêng biệt, và các thread, nói
+chuyện và đồng bộ với nhau trên cùng một máy. Nó quan trọng với proxy
+vì:</p>
+<ul>
+<li>Hot restart trao một listening socket giữa các process.</li>
+<li>Control plane nói chuyện với proxy qua Unix socket.</li>
+<li>Mọi <code>Mutex</code> cuối cùng đều dựa vào một primitive của
+kernel được giải thích ở đây.</li>
+</ul>
+<p>File dựa trên <a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a>
+và <a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vì-sao-cần-ipc-mặc-định-các-process-bị-cách-ly">Vì sao cần IPC:
+mặc định các process bị cách ly</h3>
+<p>Mỗi process có bộ nhớ riêng (<a href="08-memory-basics.html"><code>08-memory-basics.md</code></a>), nên
+process này không đọc được biến của process kia. Muốn hợp tác, chúng
+phải nhờ kernel cung cấp một kênh chung.</p>
+<p>Mỗi cơ chế dưới đây là một sự đánh đổi giữa tốc độ (shared memory:
+không phải copy), cấu trúc (message hay byte stream) và sự tiện lợi. Tất
+cả, trừ shared memory thô, đều là <strong>file descriptor</strong>, nên
+cắm được vào <code>epoll</code> giống như socket (<a href="14-epoll.html"><code>14-epoll.md</code></a>).</p>
+<h3
+id="pipe-một-byte-queue-của-kernel-giữa-các-process-có-quan-hệ">Pipe:
+một byte queue của kernel giữa các process có quan hệ</h3>
+<p><code>pipe()</code> trả về hai fd: một đầu write và một đầu read.
+Phía sau là một kernel buffer có kích thước cố định (mặc định 64 KiB).
+Byte ghi vào sẽ ra theo đúng thứ tự.</p>
+<ul>
+<li>Đọc một pipe rỗng thì <strong>block</strong> (hoặc trả
+<code>EAGAIN</code> nếu non-blocking).</li>
+<li>Ghi vào pipe đầy cũng block. Đây là <strong>backpressure</strong> ở
+dạng thuần túy nhất (ý tưởng giống hệt qua mạng ở <a href="../01-network/13-tcp-reliability.html"><code>01-network/13-tcp-reliability.md</code></a>).</li>
+<li>Khi mọi đầu write đã đóng, <code>read</code> trả về 0 (EOF).</li>
+<li>Ghi vào pipe không còn reader thì phát ra
+<code>SIGPIPE</code>/<code>EPIPE</code>.</li>
+</ul>
+<p><code>a | b</code> của shell chỉ là một pipe nối stdout của
+<code>a</code> với stdin của <code>b</code>. Một lần write có kích thước
+≤ <code>PIPE_BUF</code> (4096) byte là atomic, nghĩa là không bị xen kẽ
+với dữ liệu của writer khác.</p>
+<p><strong>Named pipe (FIFO)</strong> cho pipe một path, để các process
+không liên quan cũng mở được. Pipe là một chiều và hướng byte, không có
+ranh giới message (<a href="../01-network/03-byte-streams.html"><code>01-network/03-byte-streams.md</code></a>).</p>
+<h3 id="unix-domain-socket-socket-không-đi-qua-mạng">Unix domain socket:
+socket không đi qua mạng</h3>
+<p><strong>Unix domain socket</strong> có cùng API với TCP
+(<code>socket</code>, <code>bind</code>, <code>listen</code>,
+<code>accept</code>, <code>connect</code>, <a href="../01-network/11-socket.html"><code>01-network/11-socket.md</code></a>).
+Khác biệt là địa chỉ của nó là một <strong>path trong
+filesystem</strong> (hoặc một tên abstract trên Linux), và mọi thứ diễn
+ra bên trong kernel: không có IP, không có TCP, không có checksum.
+Latency và chi phí CPU thấp hơn nhiều so với TCP loopback.</p>
+<p>Các loại: <code>SOCK_STREAM</code> (giống TCP) và
+<code>SOCK_DGRAM</code>/<code>SOCK_SEQPACKET</code> (giữ ranh giới
+message).</p>
+<p>Kiểm soát truy cập chỉ là <strong>permission của file</strong> tại
+path socket (<a href="07-users-permissions-capabilities.html"><code>07-users-permissions-capabilities.md</code></a>).
+Server còn có thể hỏi xem ai đã connect, qua <code>SO_PEERCRED</code>
+(PID/UID của peer, do kernel đảm bảo).</p>
+<p>Proxy dùng Unix socket cho admin/control API, cho backend fastcgi
+hoặc upstream local, và (đây là lý do nó nằm trong file này) để truyền
+fd.</p>
+<pre class="rust"><code>let l = tokio::net::UnixListener::bind(&quot;/run/proxy/admin.sock&quot;)?;
+let (stream, _addr) = l.accept().await?;   // cùng dạng với TcpListener</code></pre>
+<p><strong>Gotcha:</strong> <code>bind</code> fail với
+<code>EADDRINUSE</code> nếu socket file còn sót lại từ lần chạy bị
+crash. Hãy xóa file cũ lúc khởi động (hoặc dùng abstract socket). Đồng
+thời hãy đặt permission cho directory chứa nó, vì <em>ai mở được path
+thì connect được</em>.</p>
+<h3 id="truyền-file-descriptor-scm_rights">Truyền file descriptor:
+SCM_RIGHTS</h3>
+<p>Một Unix socket có thể mang <strong>fd như một ancillary
+data</strong> (<code>sendmsg</code> với <code>SCM_RIGHTS</code>). Kernel
+sẽ cài một bản sao của open file description của bên gửi vào bảng fd của
+bên nhận.</p>
+<p>Đây là cách <strong>hot restart</strong> không downtime hoạt động.
+Proxy cũ gửi listening socket của nó (và có thể cả các connection đang
+sống) cho binary mới qua một Unix socket. Nhờ vậy port không bao giờ bị
+đóng và client không bao giờ bị từ chối (<a href="../09-architecture/05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>).
+Hot restart của Envoy và nhiều thiết lập socket-activation (<a href="21-systemd-and-services.html"><code>21-systemd-and-services.md</code></a>)
+đều dựa vào cơ chế này.</p>
+<p><em>Số</em> fd ở bên nhận sẽ khác, nhưng kernel object bên dưới thì
+giống nhau (<a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>).
+Trong Rust, dùng <code>sendmsg</code>/<code>recvmsg</code> qua
+<code>nix</code>, hoặc các crate như <code>sendfd</code>.</p>
+<h3 id="shared-memory-và-mmap-nhanh-nhất-nhưng-bạn-tự-lo-đồng-bộ">Shared
+memory và mmap: nhanh nhất, nhưng bạn tự lo đồng bộ</h3>
+<p>Hai process có thể map <strong>cùng các physical page</strong> vào
+address space của mình (<code>shm_open</code> +
+<code>mmap(MAP_SHARED)</code>, hoặc <code>mmap</code> một file, hoặc
+file tmpfs trong <code>/dev/shm</code>). Khi đó đọc và ghi không tốn
+syscall hay copy nào. Đây là IPC nhanh nhất có thể. Nhưng kernel
+<strong>không đảm bảo thứ tự và không cung cấp lock</strong>. Bạn phải
+tự dùng atomic, một lock đặt trong vùng chia sẻ, hoặc một lock-free ring
+buffer. Nếu một writer crash, nó có thể để lại cấu trúc dữ liệu cập nhật
+dở.</p>
+<p>Dùng shared memory cho các cache lớn dùng chung (một cache chia sẻ
+giữa các <em>process</em> worker, <a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>)
+và metrics counter. Một proxy theo mô hình nhiều process cần shared
+memory cho mọi state, ví dụ counter của rate limit (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>)
+hay cache index. Trong khi đó, các thread trong cùng một process chỉ cần
+chia sẻ bằng <code>Arc</code>.</p>
+<p>Đừng bao giờ đặt <code>Vec</code>, <code>String</code> hay pointer
+vào shared memory. Một pointer chỉ có nghĩa trong address space đã ghi
+ra nó.</p>
+<h3 id="eventfd-signalfd-timerfd-event-ở-dạng-file-descriptor">eventfd,
+signalfd, timerfd: event ở dạng file descriptor</h3>
+<p>Một số event của kernel được phơi ra dưới dạng fd, để một vòng
+<code>epoll</code> có thể chờ tất cả cùng lúc.</p>
+<ul>
+<li><strong><code>eventfd</code></strong> là một bộ đếm mà bạn ghi vào
+để wake up bên đang chờ. Đây là cách rẻ để "wake up event loop" từ
+thread khác, và runtime dùng nó bên trong (<a href="../04-runtime/02-waker.html"><code>04-runtime/02-waker.md</code></a>).</li>
+<li><strong><code>signalfd</code></strong> biến signal thành dữ liệu đọc
+được (<a href="17-signals.html"><code>17-signals.md</code></a>).</li>
+<li><strong><code>timerfd</code></strong> giao các lần timer expire (<a href="11-time-and-timers.html"><code>11-time-and-timers.md</code></a>).</li>
+</ul>
+<p>Bài học thiết kế: nếu bạn biến được một event thành fd, event loop
+của bạn chỉ cần đúng một cơ chế chờ.</p>
+<h3 id="futex-một-mutex-thực-sự-chờ-như-thế-nào">futex: một Mutex thực
+sự chờ như thế nào</h3>
+<p>Trong một process (hoặc giữa các process, nếu dùng shared memory),
+<code>Mutex</code>, <code>Condvar</code>, channel và parking đều được
+xây trên syscall <strong>futex</strong> ("fast userspace mutex").</p>
+<p>Đường nhanh <strong>chỉ là một phép atomic compare-and-swap trong
+user space</strong>, không tốn syscall khi không có tranh chấp. Chỉ khi
+có tranh chấp, thread mới gọi <code>futex(WAIT)</code> để sleep cho đến
+khi thread khác gọi <code>futex(WAKE)</code> trên cùng địa chỉ.</p>
+<p>Vì vậy một lock không bị tranh chấp tốn vài nano giây, còn một lock
+bị tranh chấp tốn cỡ micro giây (một syscall cộng một context switch, <a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>).
+<code>std::sync::Mutex</code> của Rust trên Linux chính là cơ chế này
+(các file sync trong <a href="../03-rust/00-README.html"><code>03-rust/</code></a>).
+Nếu <code>strace -f</code> hiện ra hàng loạt lời gọi <code>futex</code>,
+nghĩa là đang có tranh chấp lock.</p>
+<h3
+id="sysvposix-message-queue-semaphore-và-d-bus-ở-đây-phần-lớn-là-legacy">SysV/POSIX
+message queue, semaphore và D-Bus: ở đây phần lớn là legacy</h3>
+<p>IPC kiểu SysV cũ hơn (<code>shmget</code>, <code>msgget</code>,
+<code>semget</code>) và POSIX message queue vẫn còn tồn tại, và bạn sẽ
+gặp chúng trong code legacy. Với công việc proxy mới, hãy ưu tiên Unix
+socket (có cấu trúc, có kiểm soát truy cập, thân thiện với epoll) và
+shared memory <code>mmap</code> (tốc độ). Một network socket tới host
+khác cũng là IPC, và đó là chủ đề của phần còn lại của handbook này.</p>
+<h3 id="cách-chọn">Cách chọn</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Nhu cầu</th>
+<th>Dùng</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>byte stream parent ↔︎ child</td>
+<td>pipe</td>
+</tr>
+<tr class="even">
+<td>control/admin API local, backend local</td>
+<td>Unix domain socket</td>
+</tr>
+<tr class="odd">
+<td>trao một listener/connection cho process khác</td>
+<td>Unix socket + <code>SCM_RIGHTS</code></td>
+</tr>
+<tr class="even">
+<td>state chia sẻ lớn, latency thấp nhất</td>
+<td>shared memory <code>mmap</code> + atomic</td>
+</tr>
+<tr class="odd">
+<td>wake up event loop từ thread khác</td>
+<td><code>eventfd</code> (hoặc <code>Notify</code> của runtime)</td>
+</tr>
+<tr class="even">
+<td>một thread chờ thread khác</td>
+<td>mutex/condvar/channel dựa trên <code>futex</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chạy <code>yes | head -c 1G | wc -c</code> dưới
+<code>strace -c -f</code> và đọc số lần
+<code>read</code>/<code>write</code> để thấy pipe chia dữ liệu thành
+từng khúc. Đọc kích thước pipe buffer bằng
+<code>python3 -c 'import fcntl,os; r,w=os.pipe(); print(fcntl.fcntl(w,1032))'</code>
+(<code>F_GETPIPE_SZ</code>, 1032).</li>
+<li>Cho thấy pipe backpressure và EPIPE. Viết một chương trình Rust
+scratch ghi vào một pipe không ai đọc, quan sát writer bị block sau
+khoảng 64 KiB. Sau đó đóng đầu read và bắt
+<code>EPIPE</code>/<code>SIGPIPE</code>.</li>
+<li>Chạy một Unix-socket echo bằng
+<code>socat UNIX-LISTEN:/tmp/s.sock,fork EXEC:cat</code> và connect bằng
+<code>socat - UNIX-CONNECT:/tmp/s.sock</code>. Xem
+<code>ls -l /tmp/s.sock</code> (type <code>s</code>). Sau đó benchmark
+TCP loopback với Unix socket bằng cùng một chương trình scratch nhỏ và
+so sánh throughput.</li>
+<li>Thêm một admin endpoint trên Unix socket vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+của bạn (ví dụ "in số upstream"), và giới hạn nó bằng file mode để user
+khác không connect được. Cho thấy <code>connect</code> fail với
+<code>EACCES</code>.</li>
+<li>Truyền một fd giữa hai process scratch bằng <code>SCM_RIGHTS</code>
+(qua <code>nix::sys::socket::sendmsg</code>/<code>recvmsg</code>).
+Process A bind một listener rồi gửi cho B, A thoát, và B vẫn accept
+connection trên cùng port mà không có khoảng hở. Đây là lõi của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a> ở
+mức process.</li>
+<li>Map một file chia sẻ trong <code>/dev/shm</code> từ hai process và
+mỗi bên tăng một <code>AtomicU64</code> trong đó 1.000.000 lần. Xác minh
+tổng chính xác. Sau đó thay atomic bằng một phép read-modify-write
+thường và quan sát việc mất cập nhật. Riêng ra, chạy
+<code>strace -f -e trace=futex</code> trên một chương trình tokio
+multi-threaded, một lần có một <code>Mutex</code> bị tranh chấp nhiều và
+một lần không. Giải thích sự khác nhau về số lời gọi
+<code>futex</code>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="09-blocking-io-and-signals.html"><code>02-linux/09-blocking-io-and-signals.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="11-time-and-timers.html"><code>02-linux/11-time-and-timers.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

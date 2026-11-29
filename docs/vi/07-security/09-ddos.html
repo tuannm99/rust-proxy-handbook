@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDoS &amp; Giảm thiểu tấn công Volumetric</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/07-security/09-ddos.html">English</a></header>
+<main>
+<h1 id="ddos--giảm-thiểu-tấn-công-volumetric">DDoS &amp; Giảm thiểu tấn
+công Volumetric</h1>
+<p>Lớp nằm dưới <a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> và <a href="06-waf.html"><code>06-waf.md</code></a>: các cuộc tấn công cố gắng
+làm cạn connection hoặc bandwidth trước khi bất kỳ request nào được
+parse.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ý-tưởng-nền-tảng-sự-bất-cân-xứng-về-chi-phí">Ý tưởng nền tảng:
+sự bất cân xứng về chi phí</h3>
+<p>Mọi biện pháp phòng thủ trong file này là câu trả lời cho một câu hỏi
+— <em>request này tốn của attacker bao nhiêu, và tốn của tôi bao
+nhiêu?</em> Một cuộc tấn công có hiệu quả khi tỷ lệ đó lệch hẳn: một SYN
+tốn attacker một packet và tốn bạn một socket; một gzip bomb tốn họ 10
+KB upload và tốn bạn 10 GB RAM; một search query tốn họ một URL và tốn
+bạn một full table scan.</p>
+<p>Đọc mọi biện pháp dưới đây như một cách khôi phục lại sự đối xứng —
+bằng cách làm cho việc reject rẻ (drop ở kernel, reject trước khi parse)
+hoặc làm cho con đường đắt đỏ không khả dụng cho tới khi client chứng
+minh được điều gì đó. Khi bạn tự đánh giá một biện pháp phòng thủ, hãy
+tính chi phí cả hai phía trước khi quyết định nó có tác dụng.</p>
+<h3 id="khác-biệt-với-rate-limiting-và-waf">Khác biệt với rate limiting
+và WAF</h3>
+<p><a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> và <a href="06-waf.html"><code>06-waf.md</code></a> hoạt động trên các HTTP
+request đã được parse — chúng giả định connection đã được accept và
+proxy đang đọc byte từ đó. Một cuộc tấn công volumetric hoặc làm cạn
+connection (SYN flood, một flood các connection attempt trông hợp lệ,
+tấn công slow-client) cố gắng thắng <em>trước</em> điểm đó, bằng cách
+làm cạn file descriptor, bộ nhớ, hoặc CPU ngay trên accept path. Các
+biện pháp phòng thủ ở đây phải rẻ hơn trên mỗi lần thử so với một rate
+limiter ở tầng HTTP, vì bạn không thể parse đầy đủ một request chỉ để
+reject nó.</p>
+<h3 id="syn-flood-thường-không-phải-việc-proxy-phải-giải-quyết">SYN
+flood thường không phải việc proxy phải giải quyết</h3>
+<p>Một SYN flood được trả lời bằng cơ chế SYN cookie của kernel
+(<code>net.ipv4.tcp_syncookies</code>) hoặc bởi hạ tầng đứng trước proxy
+(dịch vụ scrubbing DDoS L3/L4 của cloud provider, một anycast edge). Một
+process Rust đơn lẻ không thể scale vượt một cuộc flood volumetric thật
+— cố xử lý nó hoàn toàn trong code ứng dụng là chiến đấu ở lớp sai. Việc
+của proxy là defense-in-depth cho những gì thực sự đến được nó dưới dạng
+một connection đã established, không phải thay thế một lớp
+scrubbing.</p>
+<p>Vẫn nên biết cơ chế này, vì nó giải thích ranh giới: SYN cookie cho
+phép kernel ngừng cấp state cho các connection half-open bằng cách
+encode các tham số connection ngay vào sequence number, nên SYN backlog
+(<a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>)
+không thể bị làm cạn. Chi phí là các TCP option được negotiate trong SYN
+bị mất một phần — đó là lý do nó là một fallback được kích hoạt dưới áp
+lực chứ không phải mặc định.</p>
+<h3 id="biết-trần-tài-nguyên-thật-của-bạn">Biết trần tài nguyên thật của
+bạn</h3>
+<p>"Cạn kiệt" là một con số cụ thể, và bạn nên biết con số của mình
+trước khi attacker tìm ra nó thay bạn. Trên mỗi connection, một proxy
+tốn: một file descriptor (<code>ulimit -n</code>, thường vẫn là 1024
+theo mặc định trong container — kiểm tra, đừng giả định), kernel socket
+buffer ở cả gửi và nhận (<a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>:
+hàng chục KB mỗi cái, và <em>không</em> được tính vào RSS của process
+bạn), buffer đọc/viết của riêng bạn (<a href="../14-memory/04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a>),
+và một task với state machine của nó.</p>
+<p>Ở 100k connection đồng thời, chỉ 64 KB kernel buffer mỗi connection
+đã là 6.4 GB bộ nhớ kernel. Hãy tự làm phép nhân này cho config của bạn,
+rồi set connection cap dưới đây thành một số bạn đã thực sự chứng minh
+mình giữ được — một cap đặt cao hơn trần thật của bạn không phải là một
+cap.</p>
+<h3
+id="accept-rate-limiting-tuyến-phòng-thủ-thật-sự-của-proxy">Accept-rate
+limiting: tuyến phòng thủ thật sự của proxy</h3>
+<p>Điều proxy <em>có thể</em> kiểm soát rẻ: tốc độ nó accept connection
+mới và số connection nó giữ đồng thời, độc lập với bất kỳ rate limit
+HTTP theo client nào. Một semaphore quanh accept loop cap số connection
+đồng thời đang xử lý; một token bucket ngay trên <code>accept()</code>
+cap tốc độ connection mới, reject (đóng ngay) khi chạm một trong hai
+giới hạn — rẻ hơn nhiều so với đọc bất kỳ byte nào từ client trước.</p>
+<pre class="rust"><code>use tokio::sync::Semaphore;
+use std::sync::Arc;
+
+async fn accept_loop(listener: tokio::net::TcpListener, max_inflight: usize) {
+    let permits = Arc::new(Semaphore::new(max_inflight));
+    loop {
+        let (socket, _addr) = match listener.accept().await {
+            Ok(pair) =&gt; pair,
+            Err(_) =&gt; continue,
+        };
+        let permits = permits.clone();
+        match permits.clone().try_acquire_owned() {
+            Ok(permit) =&gt; {
+                tokio::spawn(async move {
+                    let _permit = permit; // giữ tới khi connection task kết thúc
+                    handle_connection(socket).await;
+                });
+            }
+            Err(_) =&gt; drop(socket), // vượt capacity: reject ngay, không queue
+        }
+    }
+}</code></pre>
+<p>Gotcha: reject bằng cách drop socket ngay là có chủ đích — queue các
+connection bị reject (hoặc tệ hơn, parse gì đó trước khi reject) chỉ
+chuyển điểm cạn kiệt từ file descriptor sang bất kỳ resource nào queue
+đó tiêu tốn.</p>
+<p>Gotcha: <code>listener.accept()</code> trả về <code>Err</code> đáng
+được chăm sóc hơn là chỉ <code>continue</code>.
+<code>EMFILE</code>/<code>ENFILE</code> (hết file descriptor) là <em>dai
+dẳng</em> — lần <code>accept()</code> kế tiếp cũng fail ngay, và loop
+này quay ở 100% CPU mà không tạo ra gì, biến việc cạn fd thành một cú
+stall CPU toàn phần. Match theo loại lỗi: back off ngắn khi gặp
+<code>EMFILE</code>, và xem xét giữ sẵn một fd "hy sinh" mà bạn có thể
+đóng để accept-rồi-reject-ngay một connection, kỹ thuật kinh điển để
+degrade nhẹ nhàng thay vì quay vòng vô ích.</p>
+<p>Gotcha: khi bạn ngừng accept, các connection nằm chờ trong accept
+backlog của kernel rồi bị refuse — đó là hành vi đúng, không phải bug
+cần che đi. Đẩy backpressure vào kernel chính là mục đích; accept các
+connection bạn không thể serve chỉ dời chỗ thất bại vào bộ nhớ của chính
+bạn.</p>
+<h3 id="tấn-công-slow-client">Tấn công slow-client</h3>
+<p>Một attacker gửi một byte mỗi 10 giây có thể giữ một connection mở vô
+hạn dưới một chính sách "không có total timeout" ngây thơ, với chi phí
+gần như bằng 0 cho chính họ — sự bất cân xứng chi phí tệ nhất trong file
+này. Họ có ba biến thể (slow header, slow body, slow read), và biện pháp
+phòng thủ là một <em>rate</em> dữ liệu tối thiểu mỗi phase thay vì một
+deadline tổng mà một attacker biết tính toán chỉ cần chờ qua.</p>
+<p>Xem <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a> cho
+ba biến thể và thiết kế rate floor.</p>
+<h3 id="layer-7-flood-vào-endpoint-đắt-đỏ">Layer 7: flood vào endpoint
+đắt đỏ</h3>
+<p>Cuộc tấn công hiệu quả nhất thường không hề volumetric — nó là tìm ra
+endpoint mà một request rẻ tốn bạn nhiều nhất. Một search query không có
+index, một endpoint render report, một regex trên input lớn (<a href="../13-algorithms/regex-engine.html"><code>13-algorithms/regex-engine.md</code></a>),
+một image resize. Vài trăm request mỗi giây — thấp hơn hẳn bất kỳ rate
+limit hợp lý nào — làm bão hòa upstream mà vẫn trông như traffic bình
+thường.</p>
+<p>Biện pháp phòng thủ là theo từng endpoint chứ không toàn cục. Đặt
+rate limit riêng, chặt hơn, cho các route đắt đỏ (<a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> key theo route,
+không chỉ theo client). Giới hạn concurrency theo route để một endpoint
+không tiêu hết cả upstream pool. Và cách sửa mang tính cấu trúc: coi
+"endpoint nào đắt đỏ" là thứ bạn <em>đo</em> (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>
+latency theo route và thời gian upstream), thay vì đoán.</p>
+<h3 id="decompression-bomb">Decompression bomb</h3>
+<p>Nếu proxy nhận <code>Content-Encoding: gzip</code> trên request body
+và decompress nó để inspect (<a href="06-waf.html"><code>06-waf.md</code></a>) hoặc transform, thì một
+upload 10 KB có thể phình ra 10 GB. Tỷ lệ compression là leverage của
+attacker và nó cực lớn — đây là sự bất cân xứng chi phí tệ nhất có ở
+layer 7.</p>
+<p>Cách sửa là cap <em>output</em>, không phải input: decompress qua một
+reader bị cap ở một kích thước decompressed tối đa và abort ngay khi
+vượt, thay vì decompress vào một <code>Vec</code> rồi mới check sau (lúc
+đó bạn đã allocate nó rồi).</p>
+<pre class="rust"><code>// cap thứ bạn sẵn sàng materialize, trước khi materialize nó
+let mut limited = decoder.take(MAX_DECOMPRESSED_BYTES);
+let n = limited.read_to_end(&amp;mut buf)?;   // dừng ở cap, không dừng ở kích thước bomb</code></pre>
+<p>Gotcha: cũng cap <em>tỷ lệ</em>, không chỉ kích thước tuyệt đối. Một
+body phình ra 1000:1 là thù địch dù nó có nằm dưới cap của bạn, và tỷ lệ
+là một tín hiệu tốt hơn nhiều so với kích thước đơn thuần để phân biệt
+một cuộc tấn công với một upload lớn hợp lệ. Xem <a href="../05-http-stack/07-compression.html"><code>05-http-stack/07-compression.md</code></a>
+cho mặt gương phía response của vấn đề này.</p>
+<h3 id="load-shedding-thắng-queueing">Load shedding thắng queueing</h3>
+<p>Khi công việc đến vượt capacity, queue phần dư biến một overload
+thành một death spiral về latency — đến lúc một request được queue được
+serve, client của nó đã timeout và retry rồi. Reject ngay, rẻ, và càng
+sớm càng tốt trong pipeline là điều giữ throughput hữu ích khỏi sụp
+đổ.</p>
+<p>Xem <a href="11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+cho lập luận shed-so-với-queue, các giới hạn dựa trên thời gian,
+priority shedding, và adaptive concurrency limit.</p>
+<h3 id="đẩy-quyết-định-xuống-thấp-hơn-trong-stack">Đẩy quyết định xuống
+thấp hơn trong stack</h3>
+<p>Mọi thứ ở trên chạy sau một handshake TCP (và thường cả TLS) mà bạn
+đã trả tiền rồi. Khi đã <em>xác định</em> được một attacker, nơi rẻ để
+drop họ nằm thấp hơn nhiều: một entry
+<code>nftables</code>/<code>ipset</code>, hoặc XDP ở driver (<a href="../16-kernel/10-xdp.html"><code>16-kernel/10-xdp.md</code></a>), nơi
+một packet chết trước khi một socket tồn tại.</p>
+<p>Đây là feedback loop mà <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> xây dựng: proxy
+có context ứng dụng để quyết định ai là kẻ lạm dụng, kernel có vị trí để
+drop họ miễn phí. Giữ quyết định ở proxy và enforcement càng thấp càng
+tốt.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Tính trần của bạn trước. <strong>Done when</strong> bạn đã viết ra,
+cho config của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>:
+<code>ulimit -n</code>, kích thước kernel socket buffer mỗi connection,
+allocation buffer của riêng bạn mỗi connection, và số connection tối đa
+suy ra — và đã xác minh con số đó bằng cách thực sự giữ mở đúng số
+connection idle đó.</li>
+<li>Thêm bộ giới hạn accept-rate/concurrency, với metrics riêng khỏi 429
+ở tầng application (<a href="07-ratelimit.html"><code>07-ratelimit.md</code></a>). <strong>Done
+when</strong> vượt cap đóng connection mới ngay và số lượng reject hiển
+thị như một metric riêng.</li>
+<li>Xử lý <code>EMFILE</code> đúng cách trong accept loop. <strong>Done
+when</strong> hạ <code>ulimit -n</code> xuống một số nhỏ và làm ngập
+connection tạo ra backoff và reject sạch sẽ thay vì một cú spin 100% CPU
+— xem <code>top</code> để xác nhận.</li>
+<li>Làm các bài tập trong <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a>.
+<strong>Done when</strong> cả ba biến thể slow-client bị shed và một
+client chậm nhưng hợp lệ thì không.</li>
+<li>Thêm một giới hạn decompression trên request body với cả cap tuyệt
+đối và cap tỷ lệ. <strong>Done when</strong> một gzip bomb bị reject mà
+chỉ allocate tới cap của bạn (đo RSS trong lúc test để chứng minh), và
+một body 50 MB compress hợp lệ vẫn hoạt động.</li>
+<li>Làm các bài tập trong <a href="11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>.
+<strong>Done when</strong> overload một route đắt đỏ trả 503 nhanh thay
+vì queue, và các route khác vẫn serve bình thường.</li>
+<li>Viết ra, trong README của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>, những nhóm tấn công nào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> tự giảm thiểu so với những
+nhóm cần hạ tầng đứng trước nó. <strong>Done when</strong> ranh giới đó
+rõ ràng — đây là quyết định thiết kế thật sự, không phải một chi tiết để
+bỏ qua.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

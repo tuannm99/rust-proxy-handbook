@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AST</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/15-parser/03-ast.html">Tiếng Việt</a></header>
+<main>
+<h1 id="ast">AST</h1>
+<p>The tree a parser produces, and the question of whether you need one
+at all. Follows <a href="02-parser.html"><code>15-parser/02-parser.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="what-an-ast-is-and-what-it-deliberately-omits">What an AST is,
+and what it deliberately omits</h3>
+<p>An Abstract Syntax Tree represents the <em>structure</em> of parsed
+input, stripped of syntax that carried no meaning: parentheses, commas,
+whitespace, the exact spelling of a keyword. <code>(a + b)</code> and
+<code>a + b</code> produce the same AST because the parentheses only
+guided parsing; the tree already encodes the grouping.</p>
+<pre class="rust"><code>enum Expr {
+    Number(u64),
+    Ident(String),
+    Binary { op: BinOp, lhs: Box&lt;Expr&gt;, rhs: Box&lt;Expr&gt; },
+}</code></pre>
+<p>Gotcha: the recursive <code>Box&lt;Expr&gt;</code> is unavoidable for
+a tree of unknown depth, but it means every node is a separate heap
+allocation. For a config parsed once at startup this is irrelevant; for
+anything parsed per-request it is a reason to consider the arena
+representation below.</p>
+<h3 id="parse-straight-to-your-type-or-build-a-tree-first">Parse
+straight to your type, or build a tree first?</h3>
+<p>The central decision. Two valid answers:</p>
+<ul>
+<li><strong>Parse directly into the target struct.</strong> The parser's
+actions build your <code>Config</code>/<code>Request</code> as it goes;
+there is no intermediate tree. This is what <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+does — a parsed HTTP request <em>is</em> the useful structure, and
+interposing an AST would be pure overhead. Choose this when the parsed
+form is the form you use.</li>
+<li><strong>Build an AST first, then process it.</strong> Choose this
+when the same parsed input feeds <em>several</em> consumers, or needs
+multiple passes: validate, then resolve references, then lower to a
+runtime form. A config that supports <code>include</code> directives,
+variable interpolation, or defaults inherited from a parent block is far
+cleaner as a tree you walk (see <a href="04-visitor.html"><code>15-parser/04-visitor.md</code></a>) than as
+something assembled in one pass.</li>
+</ul>
+<p>The failure mode is building an AST reflexively because tutorials do.
+If there is exactly one consumer and one pass, the AST is a layer of
+indirection that buys nothing.</p>
+<h3 id="arena-trees-the-rust-idiomatic-shape">Arena trees: the
+Rust-idiomatic shape</h3>
+<p>A tree of <code>Box</code>ed nodes with parent pointers fights the
+borrow checker (<a href="../03-rust/01-ownership.html"><code>03-rust/01-ownership.md</code></a>)
+and fragments the heap. The idiomatic answer, identical to the trick in
+<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>,
+is to store all nodes in one <code>Vec</code> and link them by
+<code>usize</code> index:</p>
+<pre class="rust"><code>struct Ast { nodes: Vec&lt;Node&gt; }
+struct Node { kind: NodeKind, children: Vec&lt;u32&gt; } // indices, not Box</code></pre>
+<p>This makes the whole tree one allocation, cache-friendly to walk,
+trivially <code>Clone</code>, and free of lifetime puzzles. Downside:
+indices are not type-checked the way references are, so a stale index is
+a logic bug the compiler will not catch — bound their lifetime to the
+arena's.</p>
+<h3 id="spans-keep-the-source-location-on-every-node">Spans: keep the
+source location on every node</h3>
+<p>Attach the byte range each node came from. Semantic errors found
+<em>after</em> parsing ("upstream <code>web</code> referenced here was
+never defined") can then point at the exact line, just like the lexer's
+errors (<a href="01-lexer.html"><code>15-parser/01-lexer.md</code></a>). A
+tree without spans forces every later error to say only "somewhere in
+your config."</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>For the config grammar from <a href="02-parser.html"><code>15-parser/02-parser.md</code></a>, decide
+explicitly whether to parse straight into your <code>Config</code>
+struct or via an AST — write down the reason. If the format has no
+includes or interpolation, the honest answer is usually "no AST."</li>
+<li>Add one feature that forces the tree:
+<code>include "other.conf"</code> or <code>$var</code> interpolation.
+Now build the AST and observe why a single-pass parse could not have
+handled it cleanly.</li>
+<li>Represent that AST as an arena (<code>Vec</code> + <code>u32</code>
+indices), not <code>Box</code>ed nodes, and walk it to confirm no
+lifetime friction.</li>
+<li>Attach a source span to every node and produce one post-parse
+semantic error ("duplicate <code>listen</code> directive") that points
+at the offending line.</li>
+<li>Contrast this with <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>:
+articulate why an HTTP request is parsed directly into a struct with no
+AST, and what would have to change about the problem for a tree to be
+worth it.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-parser.html"><code>15-parser/02-parser.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="04-visitor.html"><code>15-parser/04-visitor.md</code></a> →</p>
+
+</main>
+</body>
+</html>

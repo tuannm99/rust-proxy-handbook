@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP Parser</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/05-http-stack/01-parser.html">Tiếng Việt</a></header>
+<main>
+<h1 id="http-parser">HTTP Parser</h1>
+<p>How to turn the HTTP/1.1 grammar into a parser that survives a real
+socket. The grammar itself (every byte class, the request line, header
+rules, the body-length rules, the full chunked format, which status to
+answer) is in <a href="../01-network/16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>.
+Read that first. This file assumes it and focuses on what the grammar
+doesn't tell you: incremental input, buffers, limits, and types.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="requeststatus-line">Request/status line</h3>
+<p>An HTTP/1.1 request line is
+<code>METHOD SP request-target SP HTTP-version CRLF</code> (RFC 9112 §3,
+spelled out in <a href="../01-network/16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>).
+The RFC allows some leniency here (splitting on any whitespace,
+accepting a bare <code>\n</code>), and every leniency is a place where
+your parser and the next one can disagree about the same bytes. Treat
+each one as a decision you make on purpose and write down, not a default
+you inherit from whatever <code>split</code> does.</p>
+<h3 id="header-parsing">Header parsing</h3>
+<p>Headers are <code>name: value CRLF</code> lines until an empty line.
+Naive parsers get bitten by: header name matching being
+case-insensitive, leading/trailing whitespace in values, duplicate
+headers (some must be rejected outright, e.g. duplicate
+<code>Content-Length</code>), and obsolete line folding (a continuation
+line starting with whitespace) which modern parsers should simply
+reject.</p>
+<pre class="rust"><code>// sketch: split a raw header line into (name, value), reject folding
+fn parse_header_line(line: &amp;str) -&gt; Option&lt;(&amp;str, &amp;str)&gt; {
+    let (name, value) = line.split_once(&#39;:&#39;)?;
+    if name.is_empty() || name.contains(&#39; &#39;) {
+        return None; // no whitespace before the colon, per RFC 9112 §5.1
+    }
+    Some((name, value.trim()))
+}</code></pre>
+<p>This sketch shows the shape only. It works on <code>&amp;str</code>
+and checks for a space, while the real rule is "the name is one or more
+<code>tchar</code> bytes" and the input is <code>&amp;[u8]</code> (see
+"Bytes, not <code>String</code>" below and the character-class table in
+<a href="../01-network/16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>).</p>
+<h3 id="body-framing-the-part-that-actually-matters">Body framing: the
+part that actually matters</h3>
+<p>The body's length comes from exactly one of:
+<code>Content-Length</code>, <code>Transfer-Encoding: chunked</code>, or
+"read until connection close" (responses only). If a message has
+<em>both</em> <code>Content-Length</code> and
+<code>Transfer-Encoding</code>, or multiple conflicting
+<code>Content-Length</code> values, the message is ambiguous. For
+conflicting <code>Content-Length</code> values RFC 9112 §6.3 requires
+rejection. For CL + TE it says TE wins, that the message "ought to be
+handled as an error", and that a server may reject it and must close the
+connection either way. Rejecting both cases is the stricter policy this
+handbook recommends, and the full ordered rule list is in <a href="../01-network/16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>.
+Getting this wrong is exactly how request smuggling happens (see <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>).</p>
+<h3 id="chunked-transfer-encoding">Chunked transfer-encoding</h3>
+<p>Each chunk is
+<code>&lt;hex-size&gt;[;extensions]CRLF&lt;data&gt;CRLF</code>,
+terminated by a <code>0</code>-size chunk, optional trailers, and an
+empty line (full grammar and a byte-by-byte example in <a href="../01-network/16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>).
+A correct parser must cap chunk-size digits and total decoded size (an
+attacker can claim an enormous chunk size to exhaust memory), and must
+not treat trailer headers as equivalent to headers sent before the
+body.</p>
+<h3
+id="incremental-parsing-the-constraint-that-shapes-everything">Incremental
+parsing: the constraint that shapes everything</h3>
+<p>A parser reading from a socket does <strong>not</strong> get a
+complete request. It gets whatever <code>read()</code> returned — half a
+header line, two and a half requests, or three bytes. A parser written
+as "take a <code>&amp;str</code>, return a <code>Request</code>" is
+untestable against reality and has to be rewritten the moment it meets a
+real socket.</p>
+<p>The shape that works returns how much it consumed, or asks for
+more:</p>
+<pre class="rust"><code>enum ParseStatus&lt;T&gt; {
+    Complete { value: T, consumed: usize },
+    Partial, // need more bytes; caller must preserve what it has
+}</code></pre>
+<p>This is <code>httparse</code>'s API and hyper's internal contract,
+and it forces the two properties you need: the parser never blocks on
+I/O, and the caller owns the buffer. On <code>Partial</code>, the caller
+reads more into the <em>same</em> buffer and re-parses from the start —
+no state is carried between calls.</p>
+<p>Gotcha: re-parsing from the start on every read is O(n²) if an
+attacker feeds one byte at a time (n reads × n bytes rescanned). For a
+learning parser that is acceptable and worth measuring; production
+parsers either cap header size tightly enough that n² is bounded, or
+keep an explicit state machine with a resume offset. Note the
+interaction with <a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>:
+the byte-at-a-time feed <em>is</em> the Slowloris attack, so the
+read-side data-rate floor and this parser bound defend the same hole
+from two sides.</p>
+<h3 id="buffer-management-across-reads">Buffer management across
+reads</h3>
+<p>The caller's loop must distinguish four cases: parsed a complete
+message (consume those bytes, keep the remainder — it may hold the
+<em>next</em> pipelined request), needs more data (read again), buffer
+full without a complete message (reject — this is your header size limit
+doing its job), and EOF mid-message (reject; a truncated request is not
+a valid request).</p>
+<p>That last one matters: EOF with a partial request is an error, but
+EOF at a clean message boundary is a normal connection close. Conflating
+them either leaks a half-request into your handler or logs an error on
+every well-behaved client disconnect.</p>
+<p>Gotcha: after <code>Complete { consumed }</code>, the leftover bytes
+must be moved to the front of the buffer (or tracked with a read cursor)
+before the next read. Forgetting this is the classic pipelining bug —
+the second request on a keep-alive connection (<a href="05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>)
+is parsed from a buffer still containing the first one's tail.</p>
+<h3 id="limits-are-part-of-the-parser-not-a-wrapper-around-it">Limits
+are part of the parser, not a wrapper around it</h3>
+<p>Every unbounded quantity is a memory-exhaustion vector, and the
+parser is the only place with enough context to bound them. At minimum,
+enforce: max request line length, max header count, max single header
+size, max total header block size, max chunk size, max total body size.
+Enforce them <em>while parsing</em> — checking after accumulating is
+checking after the attacker already won.</p>
+<p>Real defaults for calibration: nginx allows 8k request lines and 8k
+header buffers; hyper caps headers at 100 by default. Pick numbers,
+write them down, and make exceeding them a clean rejection with the
+right status (<code>431 Request Header Fields Too Large</code>,
+<code>413 Content Too Large</code>) rather than a panic or a
+truncation.</p>
+<h3 id="bytes-not-string">Bytes, not <code>String</code></h3>
+<p>HTTP is a byte protocol. Header values may legally contain bytes that
+are not valid UTF-8, and a URI is bytes until you decide otherwise — so
+a parser built on <code>&amp;str</code> either rejects valid traffic or
+hides an unchecked conversion. Work on <code>&amp;[u8]</code>, validate
+explicitly against the RFC's character classes (token, VCHAR, obs-text),
+and convert only where you have established the bytes are ASCII.</p>
+<p>Gotcha: header names are case-insensitive, so comparison must be too,
+but <code>to_lowercase()</code> per header per request allocates on the
+hot path. Compare with <code>eq_ignore_ascii_case</code> against a
+static, and note that <code>str::to_lowercase</code> does full Unicode
+case folding — wrong <em>and</em> slow for what is defined as an ASCII
+token. This is where <a href="../03-rust/01-ownership.html"><code>03-rust/01-ownership.md</code></a>'s
+borrow-don't-clone discipline pays off: a parsed request should borrow
+slices of the input buffer, not own copies of every field.</p>
+<h3 id="why-production-code-uses-hyper-instead-of-a-hand-parser">Why
+production code uses hyper instead of a hand parser</h3>
+<p><code>hyper</code>'s HTTP/1 codec (<code>h1</code>) has absorbed
+years of interop and security fixes for exactly the ambiguities above.
+Hand-rolling a parser is valuable for learning what those ambiguities
+<em>are</em>, but shipping one in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a> or
+later would mean re-discovering every smuggling CVE hyper already
+fixed.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>,
+parse the request line and headers from a raw <code>&amp;[u8]</code>
+buffer into a struct that <em>borrows</em> from it; reject malformed
+input rather than best-effort recovering.</li>
+<li>Make the entry point return <code>ParseStatus</code> (complete +
+consumed count, or partial). Test it by feeding a request one byte at a
+time and asserting it returns <code>Partial</code> until the final
+byte.</li>
+<li>Add body framing: support <code>Content-Length</code>, then
+<code>Transfer-Encoding: chunked</code>, and explicitly reject a request
+that specifies both.</li>
+<li>Write the buffer loop around it: handle leftover bytes after a
+complete message, and prove pipelining works by parsing two requests out
+of one buffer in a single read. Then assert EOF mid-request is an error
+while EOF at a message boundary is not.</li>
+<li>Enforce the limits from above (header count, sizes, chunk size) and
+write one rejection test per limit, asserting the correct status code
+rather than just "an error".</li>
+<li>Feed your parser adversarial inputs (duplicate
+<code>Content-Length</code> with different values, folded headers, a
+bare <code>\n</code>, a chunk size of <code>0x</code> followed by
+garbage, a header name with a trailing space) and confirm it rejects
+each one rather than parsing "something."</li>
+<li>Fuzz <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+(see <a href="../12-testing/02-fuzzing.html"><code>12-testing/02-fuzzing.md</code></a>)
+against a corpus of real HTTP/1.1 traffic captures and fix any
+panics.</li>
+<li>Once you've done this by hand, read <code>httparse</code>'s API and
+<code>hyper</code>'s <code>h1</code> codec for the same cases, and note
+what they do differently from your implementation.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>05-http-stack/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-hyper.html"><code>05-http-stack/02-hyper.md</code></a> →</p>
+
+</main>
+</body>
+</html>

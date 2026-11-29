@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NUMA</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/17-performance/03-numa.html">Tiếng Việt</a></header>
+<main>
+<h1 id="numa">NUMA</h1>
+<p>Non-uniform memory access — on a multi-socket machine, memory
+attached to another socket is slower to reach, and ignoring that can
+halve throughput. Relevant only on multi-socket hardware; skip on a
+single-socket box.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="what-numa-is">What NUMA is</h3>
+<p>On a multi-socket server each CPU socket has its own memory
+controller and its own bank of RAM (a "NUMA node"). A core can read any
+node's memory, but reaching a <em>remote</em> node crosses the
+inter-socket interconnect (UPI/QPI) — typically 1.5–2× the latency and
+lower bandwidth than local memory. On a single-socket machine there is
+one node and none of this applies, which is most deployments; this
+matters on the big 2- and 4-socket boxes a high-traffic proxy sometimes
+runs on.</p>
+<h3 id="the-default-allocation-policy-and-its-trap">The default
+allocation policy and its trap</h3>
+<p>Linux uses first-touch: a page is placed on the node of the core that
+first <em>writes</em> it, not the one that allocated it. So if a startup
+thread initializes a big buffer pool and worker threads on other sockets
+then use it, every access is remote. The pool "belongs" to the wrong
+node for its whole life. This is the most common NUMA mistake and it is
+invisible in code — the allocation looks perfectly normal.</p>
+<h3 id="the-fix-pin-and-touch-locally">The fix: pin, and touch
+locally</h3>
+<p>The strategy is to keep each worker's memory on the worker's
+node:</p>
+<ul>
+<li>Pin worker threads to specific cores
+(<code>sched_setaffinity</code>, or the <code>core_affinity</code>
+crate) so a worker stays on one socket.</li>
+<li>Have each worker allocate and first-touch its <em>own</em> buffers,
+so first-touch places them locally, rather than sharing one global pool
+initialized elsewhere.</li>
+<li>This turns the whole proxy into a shared-nothing, per-core design —
+which is what pingora and the DPDK-style data planes do, and it composes
+with the per-core counters in <a href="02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>
+and the per-core caches in <a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>.</li>
+</ul>
+<pre class="text"><code>run per socket:  ./proxy  →  numactl --cpunodebind=0 --membind=0 ./proxy (inst A)
+                             numactl --cpunodebind=1 --membind=1 ./proxy (inst B)</code></pre>
+<p>Gotcha: the blunt-but-effective production answer is often not to
+make one process NUMA-aware at all, but to run <em>one proxy instance
+per socket</em>, each pinned with <code>numactl</code>, behind a load
+balancer. Two shared-nothing instances sidestep every cross-node
+question that a single process would have to solve carefully.</p>
+<h3 id="interrupts-and-nics-are-part-of-the-picture">Interrupts and NICs
+are part of the picture</h3>
+<p>A NIC's interrupts land on some node; if packets are DMA'd into node
+0's memory but processed by a worker on node 1, you pay the remote cost
+per packet before your code even runs. Aligning NIC IRQ affinity (and
+RSS/RPS, <a href="../16-kernel/00-README.html"><code>16-kernel/</code></a>) with the
+workers that process those packets is the other half of NUMA tuning, and
+often matters more than where your heap lives.</p>
+<h3 id="measuring-it">Measuring it</h3>
+<p><code>numastat</code> shows per-node allocation and, crucially,
+<code>numa_miss</code> / <code>numa_foreign</code> counts — remote
+accesses that wanted to be local. <code>perf</code> can attribute
+remote-memory stalls. As with the rest of <a href="00-README.html"><code>17-performance/</code></a>, do not tune speculatively:
+confirm you are actually NUMA-bound (throughput scales poorly across
+sockets, high remote-access counts) before pinning anything, because on
+a single-socket box this is all wasted effort.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Check whether it even applies: <code>numactl --hardware</code> and
+<code>lscpu</code> to see node count. On a single-socket dev box, note
+that this folder is a no-op there and move on.</li>
+<li>On a multi-socket machine (or a cloud instance that exposes NUMA),
+reproduce the first-touch trap: init a large buffer in one thread, use
+it from threads pinned to another node, and read <code>numastat</code>'s
+<code>numa_foreign</code>.</li>
+<li>Fix it by having each pinned worker first-touch its own buffers;
+re-measure <code>numa_miss</code>/<code>numa_foreign</code> and
+throughput.</li>
+<li>Compare the two deployment shapes for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>: one NUMA-aware process vs two
+<code>numactl</code>-pinned instances behind a balancer, under <a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>
+load.</li>
+<li>Align NIC IRQ affinity with your worker sockets and measure whether
+per-packet remote cost drops — connect this to RSS/RPS in <a href="../16-kernel/00-README.html"><code>16-kernel/</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="04-memory-layout.html"><code>17-performance/04-memory-layout.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP Stack</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/05-http-stack/00-README.html">English</a></header>
+<main>
+<h1 id="http-stack">HTTP Stack</h1>
+<p>Phase 5. Mọi thứ proxy làm với một HTTP message trước khi quyết định
+gửi nó đi đâu — parse nó, route nó, và các hành vi riêng theo từng
+protocol khiến một proxy khác với một HTTP server thông thường.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-parser.html"><code>01-parser.md</code></a> — tự viết một
+HTTP/1.1 parser: incremental parsing, framing, các giới hạn</li>
+<li><a href="02-hyper.html"><code>02-hyper.md</code></a> — bản đồ hyper
+1.x: các crate, connection future, service và vì sao <code>Err</code>
+không phải là 500, streaming body và backpressure, timeout, client có
+pool</li>
+<li><a href="03-hop-by-hop-headers.html"><code>03-hop-by-hop-headers.md</code></a>
+— những header nào không bao giờ được forward, và vì sao forward các
+header framing tạo ra bug smuggling</li>
+<li><a href="04-router.html"><code>04-router.md</code></a> — match method
+và path, precedence, và path normalization như một security
+boundary</li>
+<li><a href="05-keepalive.html"><code>05-keepalive.md</code></a> —
+persistent connection, vòng đời pooling, giới hạn tuổi thọ connection,
+cuộc đua close/request</li>
+<li><a href="06-static.html"><code>06-static.md</code></a> — streaming
+file, range request, conditional request, path traversal</li>
+<li><a href="07-compression.html"><code>07-compression.md</code></a> —
+negotiation gzip/brotli/zstd, streaming compression, BREACH</li>
+<li><a href="08-cache.html"><code>08-cache.md</code></a> — semantics
+caching của proxy: directive, key, <code>Vary</code>, poisoning</li>
+<li><a href="09-cache-stampede.html"><code>09-cache-stampede.md</code></a>
+— single-flight coalescing, stale-while-revalidate, TTL jitter</li>
+<li><a href="10-websocket.html"><code>10-websocket.md</code></a> — upgrade
+handshake, kiểm tra Origin, framing, backpressure</li>
+<li><a href="11-grpc.html"><code>11-grpc.md</code></a> — trailer, các dạng
+streaming, load balancing theo từng RPC, lỗi kiểu gRPC</li>
+<li><a href="12-vhost-routing.html"><code>12-vhost-routing.md</code></a> —
+routing theo Host/SNI, certificate multi-tenant, cách ly tenant</li>
+</ul>
+<h2 id="thứ-tự-đọc">Thứ tự đọc</h2>
+<p><a href="01-parser.html"><code>01-parser.md</code></a> trước tiên (nó
+là nền tảng cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>,
+mà các phần sau giả định bạn đã làm), rồi <a href="02-hyper.html"><code>02-hyper.md</code></a> trước <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>
+(mọi lab sau đó đều xây trên hyper), rồi tới <a href="03-hop-by-hop-headers.html"><code>03-hop-by-hop-headers.md</code></a>
+và <a href="04-router.html"><code>04-router.md</code></a> — hai file đó
+định nghĩa proxy được phép forward cái gì và quyết định gửi đi đâu như
+thế nào. Các file còn lại độc lập với nhau và ánh xạ tới lab riêng của
+chúng: <a href="06-static.html"><code>06-static.md</code></a> → <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>,
+<a href="08-cache.html"><code>08-cache.md</code></a> + <a href="09-cache-stampede.html"><code>09-cache-stampede.md</code></a> → <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>, v.v.</p>
+<p>Các thuật toán eviction nằm ở <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>; kỷ luật
+normalization mà <a href="04-router.html"><code>04-router.md</code></a> và
+<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>
+cùng chia sẻ nằm ở <a href="../07-security/04-normalization.html"><code>07-security/04-normalization.md</code></a>.</p>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-parser.html"><code>05-http-stack/01-parser.md</code></a> →</p>
+
+</main>
+</body>
+</html>

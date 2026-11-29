@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU Scheduling trong thực tế: Run Queue, Priority, Affinity và CFS Throttling</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/02-linux/12-cpu-scheduling.html">English</a></header>
+<main>
+<h1
+id="cpu-scheduling-trong-thực-tế-run-queue-priority-affinity-và-cfs-throttling">CPU
+Scheduling trong thực tế: Run Queue, Priority, Affinity và CFS
+Throttling</h1>
+<p>File này trả lời: kernel quyết định thread nào chạy trên core nào như
+thế nào, và điều đó ảnh hưởng gì đến tail latency, giới hạn CPU trong
+container và số lượng thread. Đây là phần thực hành. Các thuật toán lý
+thuyết (FCFS, round-robin, MLFQ, chứng minh tính công bằng) nằm ở <a href="../22-theory/04-cpu-scheduling.html"><code>22-theory/04-cpu-scheduling.md</code></a>,
+còn phần bên trong của Linux nằm ở <a href="../16-kernel/07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="thread-xếp-hàng-chờ-scheduler-chọn">Thread xếp hàng chờ,
+scheduler chọn</h3>
+<p>Tại mọi thời điểm, số thread runnable nhiều hơn số core rất nhiều.
+Mỗi core có một <strong>run queue</strong> chứa các thread đã sẵn sàng.
+Kernel scheduler chọn một thread, cho nó chạy trong một
+<strong>timeslice</strong> (hoặc cho đến khi nó bị block, hoặc bị timer
+interrupt preempt, <a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>),
+rồi chọn lại.</p>
+<p>Một thread ở một trong các state sau:</p>
+<ul>
+<li><strong>running</strong>: đang chạy trên một core.</li>
+<li><strong>runnable</strong>: đang chờ một core (<code>R</code> trong
+<code>ps</code>).</li>
+<li><strong>sleeping</strong>: bị block ở I/O, một lock hoặc một timer
+(<code>S</code>), hoặc <code>D</code> (uninterruptible) cho một số lần
+chờ disk.</li>
+<li>stopped hoặc zombie (<a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a>).</li>
+</ul>
+<p>Một <code>read</code> blocking (<a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a>)
+chuyển thread từ runnable sang sleeping và nhả core ra. Khi dữ liệu tới,
+nó quay lại runnable.</p>
+<p><strong>Thời gian từ lúc "sẵn sàng" đến lúc "thực sự chạy" là thời
+gian chờ trong run queue.</strong> Đây là một phần của tail latency mà
+code hiệu quả đến mấy cũng không sửa được.</p>
+<h3 id="cfs-công-bằng-dựa-trên-virtual-runtime">CFS: công bằng dựa trên
+virtual runtime</h3>
+<p>Scheduler mặc định của Linux cho thread thường là CFS (và EEVDF,
+người kế nhiệm của nó trong các kernel gần đây). Mục tiêu là
+<strong>chia CPU công bằng</strong>. Nó theo dõi mỗi thread đã nhận bao
+nhiêu CPU (gọi là <strong>virtual runtime</strong>,
+<code>vruntime</code>) và luôn chạy thread đã nhận ít nhất. Nhờ vậy mọi
+thread runnable nhận được phần CPU gần bằng nhau theo thời gian.</p>
+<p>Một thread sleep nhiều (ví dụ proxy worker thiên về I/O) tích lũy ít
+vruntime. Khi I/O của nó xong, nó được ưu tiên và chạy sớm. Vì vậy
+<strong>các task tương tác và thiên về I/O tự nhiên có latency
+tốt</strong> so với các thread ngốn CPU.</p>
+<p>Một thread <strong>CPU-bound</strong> dùng hết slice và bị preempt.
+Timeslice co giãn theo số thread đang tranh nhau. Càng nhiều thread
+runnable trên mỗi core, mỗi thread có slice càng ngắn và phải chờ lâu
+hơn giữa các lượt chạy.</p>
+<h3 id="priority-nice-real-time-và-điều-không-nên-làm">Priority: nice,
+real-time, và điều không nên làm</h3>
+<p>Trọng số cho sự công bằng đến từ giá trị <strong>nice</strong> (-20
+đến +19; nice càng cao thì phần CPU càng ít).
+<code>nice -n 10 ./batch</code> và <code>renice</code> dùng để điều
+chỉnh. Hạ nice xuống dưới 0 cần đặc quyền (<code>CAP_SYS_NICE</code>, <a href="07-users-permissions-capabilities.html"><code>07-users-permissions-capabilities.md</code></a>).</p>
+<p>Tách biệt với nice là các policy <strong>real-time</strong>
+(<code>SCHED_FIFO</code>, <code>SCHED_RR</code>). Chúng luôn chạy trước
+mọi thread thường, với priority cố định. Nếu một thread real-time chạy
+vòng lặp mãi, nó làm đói mọi thứ khác, kể cả công việc dọn dẹp của chính
+kernel, và có thể làm treo cả máy. Với proxy, đây hầu như không bao giờ
+là công cụ đúng. Hãy giải quyết sự tranh chấp thay vì dùng nó (<a href="../17-performance/00-README.html"><code>17-performance/</code></a>).
+<code>chrt -p &lt;pid&gt;</code> hiện policy của một thread.</p>
+<h3 id="affinity-và-migration-chạy-trên-core-nào">Affinity và migration:
+chạy trên core nào?</h3>
+<p>Mặc định một thread có thể chạy trên bất kỳ core nào, và scheduler
+<strong>migrate</strong> (chuyển) thread giữa các core để cân bằng tải.
+Mỗi lần migrate làm mất cache đã nóng: dữ liệu của thread đang nằm trong
+L1/L2 của core <em>cũ</em> (<a href="../17-performance/00-README.html"><code>17-performance/</code></a>).</p>
+<p><strong>CPU affinity</strong> gắn cố định một thread/process vào các
+core được chọn trước (<code>taskset -c 0-3 ./proxy</code>,
+<code>sched_setaffinity</code>). Nó có ích trong:</p>
+<ul>
+<li>Thiết kế thread-per-core: mỗi core một worker, không bao giờ bị
+migrate, không chia sẻ gì. Đây là kiến trúc của nginx worker, và là một
+lý do để cân nhắc <code>glommio</code> thay cho work-stealing của tokio
+khi cần throughput cực đại.</li>
+<li>Giữ proxy trên cùng các core đang xử lý NIC queue của nó (<a href="../16-kernel/05-rss.html"><code>16-kernel/05-rss.md</code></a>),
+hoặc trên một <strong>NUMA</strong> node duy nhất (<a href="16-memory.html"><code>16-memory.md</code></a>).</li>
+</ul>
+<p>Nếu pin cẩu thả, nó gây hại: hai worker bận phải chia nhau một core
+trong khi các core khác nằm rảnh. <code>isolcpus</code> hoặc cgroup
+<code>cpuset</code> dành riêng một số core cho công việc nhạy
+latency.</p>
+<h3 id="load-average-và-bận-nghĩa-là-gì">Load average và "bận" nghĩa là
+gì</h3>
+<p>Ba con số <strong>load average</strong> của <code>uptime</code>
+(1/5/15 phút) đếm các thread <em>runnable hoặc đang uninterruptible
+sleep</em>. Đó không phải phần trăm CPU.</p>
+<ul>
+<li>Load 8 trên máy 8 core nghĩa là bão hòa.</li>
+<li>Load 8 trên máy 32 core nghĩa là phần lớn còn rảnh.</li>
+<li>Load cao nhưng CPU <em>thấp</em> nghĩa là các thread đang kẹt ở
+state <code>D</code> (đĩa hoặc NFS chậm), chứ không phải đang tính
+toán.</li>
+</ul>
+<p>Hãy đối chiếu với <code>top</code>/<code>vmstat</code>
+(<code>r</code> = runnable, <code>b</code> = blocked) và phép chia CPU
+<code>us</code>/<code>sy</code>/<code>si</code>/<code>wa</code>/<code>st</code>
+(<a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>).</p>
+<p><strong>Pressure Stall Information</strong>
+(<code>/proc/pressure/cpu</code>, hoặc <code>cpu.pressure</code> theo
+từng cgroup) cho biết trực tiếp tỷ lệ thời gian mà các task runnable
+không được chạy. Đây là tín hiệu rõ nhất cho biết "tôi đang bị thiếu
+CPU".</p>
+<h3
+id="giới-hạn-cpu-của-cgroup-và-throttling-điều-bất-ngờ-trong-container">Giới
+hạn CPU của cgroup và throttling: điều bất ngờ trong container</h3>
+<p>Trong container (<a href="13-containers.html"><code>13-containers.md</code></a>), một
+<strong>limit</strong> CPU (<code>cpu.max</code>, hoặc
+<code>limits.cpu</code> của Kubernetes) là một <em>quota cho mỗi chu
+kỳ</em>. Ví dụ: 200 ms CPU time cho mỗi chu kỳ 100 ms, tương đương 2
+core.</p>
+<p>Một process multi-threaded có thể đốt hết quota ngay đầu chu kỳ bằng
+cách dùng nhiều core song song. Sau đó <strong>mọi thread của nó bị đóng
+băng (throttle) cho đến chu kỳ kế tiếp</strong>. Mỗi request trong
+khoảng thời gian đó bị thêm hàng chục mili giây latency, dù mức dùng CPU
+trung bình trông thấp.</p>
+<p><code>cpu.stat</code> hiện <code>nr_throttled</code> và
+<code>throttled_usec</code>. Nếu hai số này khác 0 và tăng dần, đó là
+chẩn đoán. Có hai cái bẫy làm tình hình tệ hơn:</p>
+<ul>
+<li>Runtime tính số worker thread từ số core của host
+(<code>nproc</code>, thường là 64), không phải từ quota của container.
+Sáu mươi bốn tokio worker chia nhau quota 2 core sẽ <em>tự throttle
+chính mình</em>. Hãy đặt số worker thread rõ ràng cho khớp với limit (<a href="../04-runtime/03-runtime-config.html"><code>04-runtime/03-runtime-config.md</code></a>).</li>
+<li>Một <code>request</code> (trọng số tương đối) khác với một
+<code>limit</code> (trần cứng). Request quyết định ai thắng khi có tranh
+chấp. Limit thì throttle ngay cả khi máy đang rảnh. Nhiều team nhạy
+latency đặt request mà không đặt CPU limit.</li>
+</ul>
+<h3 id="thread-và-core-chọn-kích-thước-runtime">Thread và core: chọn
+kích thước runtime</h3>
+<p>Với code async không bao giờ block, dùng khoảng một worker cho mỗi
+core. Nhiều hơn chỉ thêm context switch và làm cache bị xáo trộn (<a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>).</p>
+<p>Với công việc <em>blocking</em> (file I/O qua <code>tokio::fs</code>,
+DNS qua <code>getaddrinfo</code>, nén nặng CPU), hãy chuyển sang
+<code>spawn_blocking</code> (một pool riêng, lớn hơn). Nhờ vậy nó không
+làm đói các async worker. Nếu không, chỉ vài task chậm là giữ hết mọi
+worker, và <strong>mọi connection bị đứng cùng một lúc</strong>. Triệu
+chứng là "mọi latency tăng vọt cùng một lúc" (<a href="../01-network/14-dns.html"><code>01-network/14-dns.md</code></a>).</p>
+<p>Việc lấy mẫu xem thread nào đang runnable, thread nào đang chờ là
+việc của <code>perf</code> và <code>tokio-console</code> (<a href="../12-testing/05-debugging.html"><code>12-testing/05-debugging.md</code></a>).</p>
+<h3 id="gotcha-hàng-xóm-ồn-ào-và-steal-time">Gotcha: hàng xóm ồn ào và
+steal time</h3>
+<p>Trên một VM, <code>st</code> (steal) là thời gian hypervisor chạy
+<em>người khác</em> trong khi vCPU của bạn đang runnable. Trên host dùng
+chung, khi tenant khác tăng tải đột ngột, p99 của bạn nhảy vọt dù code
+của bạn không đổi. Bạn không sửa được điều này từ bên trong máy. Bạn chỉ
+phát hiện được nó (xem <code>st</code> trong
+<code>top</code>/<code>vmstat</code>) để khỏi mất công đuổi theo một lỗi
+không có thật trong code.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chạy <code>top -H -p &lt;pid&gt;</code> (xem thread) và
+<code>ps -eLo pid,tid,psr,stat,pcpu,comm</code> lên proxy tokio của bạn
+khi đang có tải. Xác định mỗi worker thread gần đây chạy trên core nào
+(<code>psr</code>), nó di chuyển thường xuyên đến đâu, và thread nào
+đang <code>R</code>, thread nào đang <code>S</code>.</li>
+<li>Chạy một CPU hog (<code>yes &gt; /dev/null</code>) được pin bằng
+<code>taskset -c 0</code>. Chạy <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> có
+và không có affinity vào core 0. Đo latency request
+(<code>wrk</code>/<code>hey</code>, <a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>)
+trong mỗi trường hợp. Sau đó <code>nice -n 19</code> cho cái hog và so
+sánh lại.</li>
+<li>Đọc <code>/proc/loadavg</code>, <code>vmstat 1</code>
+(<code>r</code>, <code>b</code>) và <code>cat /proc/pressure/cpu</code>
+khi hog và một load test chạy cùng nhau. Liên hệ từng con số với số
+lượng thread "runnable".</li>
+<li>Trong một container với <code>--cpus=2</code> trên một host nhiều
+core, chạy một chương trình tokio dùng số worker mặc định cùng một
+request handler CPU-bound. Xem <code>cat /sys/fs/cgroup/cpu.stat</code>
+(<code>nr_throttled</code>) và histogram latency. Sau đó đặt
+<code>worker_threads(2)</code> rõ ràng và so sánh p99.</li>
+<li>Chạy <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+với <code>taskset -c 0-1</code>, lần lượt dùng 4 worker rồi 2 worker.
+Load test và giải thích sự khác biệt bằng thời gian chờ trong run
+queue.</li>
+<li>Chuyển một bước nặng CPU (ví dụ gzip một body lớn) từ chạy trực tiếp
+trong handler sang <code>spawn_blocking</code>. Dùng một probe latency
+gửi các request nhỏ chạy đồng thời để cho thấy chúng không còn bị
+đứng.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="11-time-and-timers.html"><code>02-linux/11-time-and-timers.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="13-containers.html"><code>02-linux/13-containers.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Congestion Control: Phần toán đằng sau tham số</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/22-theory/05-congestion-control-math.html">English</a></header>
+<main>
+<h1 id="congestion-control-phần-toán-đằng-sau-tham-số">Congestion
+Control: Phần toán đằng sau tham số</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="congestion-window-như-biến-state-thật">Congestion window như
+biến state thật</h3>
+<p>Congestion window (<code>cwnd</code>) của TCP cap số byte chưa được
+ack có thể đang bay; throughput xấp xỉ <code>cwnd / RTT</code>. Mỗi giải
+thuật congestion control, về mặt cơ chế, là một quy tắc tăng và giảm
+<code>cwnd</code> phản ứng với các tín hiệu — loss, delay, explicit
+congestion notification. Phần xử lý thực dụng của <a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a> gọi
+tên cái này; file này suy ra phần toán tăng/giảm thật.</p>
+<h3 id="slow-start-theo-cấp-số-có-chủ-đích">Slow start: theo cấp số, có
+chủ đích</h3>
+<p><code>cwnd</code> bắt đầu ở một giá trị nhỏ (trước đây 1-2 segment;
+RFC 6928 nâng mặc định thường gặp lên khoảng 10) và gấp đôi mỗi RTT tới
+khi loss đầu tiên hoặc chạm một threshold — tăng theo cấp số, vì tăng
+tuyến tính từ một window khởi đầu nhỏ sẽ tốn quá nhiều round trip để đạt
+capacity thật của một đường truyền.</p>
+<pre class="text"><code>RTT 1: cwnd = 10 segment
+RTT 2: cwnd = 20
+RTT 3: cwnd = 40
+... tiếp tục gấp đôi tới khi loss hoặc ssthresh</code></pre>
+<p>Cú tăng theo cấp số này là lý do cụ thể, định lượng được, khiến một
+connection TCP hoàn toàn mới chậm hơn một connection được tái sử dụng,
+dù mạng không hề congestion. Luận điểm tái sử dụng connection của <a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a> có
+dạng chính xác ở đây.</p>
+<h3
+id="congestion-avoidance-aimd-additive-increase-multiplicative-decrease">Congestion
+avoidance: AIMD (additive increase, multiplicative decrease)</h3>
+<p>Sau slow start, <code>cwnd</code> tăng khoảng một segment mỗi RTT
+(additive increase) và giảm một nửa khi có loss (multiplicative
+decrease) — AIMD kiểu Reno kinh điển. AIMD chứng minh được là công bằng
+giữa các flow cạnh tranh ở trạng thái ổn định (nó converge về phần chia
+bằng nhau của bandwidth bottleneck), chính xác là lý do nó được chọn hơn
+các lựa chọn converge nhanh hơn nhưng kém công bằng hơn.</p>
+<pre class="text"><code>additive increase:      cwnd += 1 segment mỗi RTT (không loss)
+multiplicative decrease: cwnd = cwnd / 2 (khi loss)</code></pre>
+<h3 id="công-thức-throughput-và-nó-nói-gì-về-long-fat-network">Công thức
+throughput, và nó nói gì về long fat network</h3>
+<p>Với AIMD dựa trên loss, throughput ở trạng thái ổn định xấp xỉ tỷ lệ
+với <code>MSS / (RTT * sqrt(loss_rate))</code> — "công thức căn bậc
+hai." Hệ quả trực tiếp, khó chịu: trên một đường truyền RTT cao, loss
+thấp, throughput tỷ lệ với <code>1/RTT</code>, nên cùng một tỷ lệ loss
+không đáng kể trên một connection nội bộ datacenter có thể cap cứng
+throughput trên một connection xuyên lục địa — một lý do định lượng vì
+sao latency upstream-tới-origin của một proxy quan trọng cho throughput,
+không chỉ cho tail latency.</p>
+<h3
+id="vì-sao-cubic-và-bbr-tồn-tại-hai-phê-bình-khác-nhau-về-toán-của-aimd">Vì
+sao Cubic và BBR tồn tại: hai phê bình khác nhau về toán của AIMD</h3>
+<p><strong>Cubic</strong> (mặc định của Linux) tăng <code>cwnd</code>
+như một hàm bậc ba theo thời gian từ lần loss cuối thay vì tuyến tính,
+dành nhiều thời gian gần ceiling trước đó hơn trước khi dò lên cao hơn —
+phù hợp hơn với mạng bandwidth cao, RTT cao ("long fat") nơi cú leo
+additive chậm của AIMD lãng phí capacity. <strong>BBR</strong> từ bỏ
+hoàn toàn loss như tín hiệu chính và thay vào đó mô hình hóa trực tiếp
+bandwidth bottleneck thật và RTT tối thiểu của đường truyền, phản ứng
+với delay đo được thay vì chờ một router drop một packet — phản ứng trực
+tiếp với quan sát rằng control dựa trên loss lấp đầy buffer
+(bufferbloat) rất lâu trước khi nó báo hiệu congestion.</p>
+<h3
+id="vì-sao-một-proxy-không-tự-implement-cái-này--nhưng-vẫn-nên-biết-nó">Vì
+sao một proxy không tự implement cái này — nhưng vẫn nên biết nó</h3>
+<p>Đây hoàn toàn là việc của TCP stack của kernel (<a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a> đã
+nói vậy); giá trị của phần toán ở đây là khả năng suy luận định lượng về
+một câu hỏi production thật — "vì sao throughput tới vùng này giảm mà
+không có gì phía chúng ta thay đổi" — thay vì chỉ suy luận định
+tính.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Tính tay <code>cwnd</code> sau mỗi 6 RTT đầu của slow start bắt đầu
+từ <code>cwnd = 10</code>, rồi tính nó cho 6 RTT tiếp theo của additive
+increase AIMD sau một lần loss giảm nó một nửa.</li>
+<li>Dùng công thức throughput căn bậc hai, tính sự khác biệt throughput
+giữa một đường truyền RTT 1ms/loss 0.01% và một đường truyền RTT
+150ms/loss 0.01% cho cùng MSS — định lượng riêng RTT tốn của bạn bao
+nhiêu.</li>
+<li>Capture một lần transfer file thật bằng <code>tcpdump</code> hoặc
+<code>ss -i</code> và xác định phase slow-start (tăng <code>cwnd</code>
+theo cấp số) chuyển sang congestion avoidance (tăng tuyến tính) từ đường
+cong throughput quan sát được.</li>
+<li>Check <code>sysctl net.ipv4.tcp_congestion_control</code> trên một
+máy Linux bạn kiểm soát, đổi giữa <code>cubic</code> và <code>bbr</code>
+(nếu có), và so sánh throughput/latency trên một đường truyền giả lập cố
+tình lossy hoặc RTT cao (<code>tc netem</code>).</li>
+<li>Viết một đoạn nối phần toán của file này với tuyên bố của <a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a>
+rằng tái sử dụng connection quan trọng cho throughput "không chỉ
+latency" — chỉ ra lý do định lượng vì sao slow start của một connection
+mới thực sự tốn của bạn.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="04-cpu-scheduling.html"><code>22-theory/04-cpu-scheduling.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="06-queueing-theory.html"><code>22-theory/06-queueing-theory.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

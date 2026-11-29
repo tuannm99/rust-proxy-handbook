@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vòng đời Process: fork, exec, wait, Zombie và PID 1</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/02-linux/04-process-lifecycle.html">English</a></header>
+<main>
+<h1 id="vòng-đời-process-fork-exec-wait-zombie-và-pid-1">Vòng đời
+Process: fork, exec, wait, Zombie và PID 1</h1>
+<p>File này nói về cách một process được sinh ra, bị thay thế, được giám
+sát và được dọn dẹp (reap). Nó cũng giải thích vì sao hành vi của proxy
+phụ thuộc vào việc nó là con của shell, của systemd hay của container
+runtime. File dựa trên <a href="03-processes-and-threads.html"><code>03-processes-and-threads.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="fork-nhân-bản-một-process">fork: nhân bản một process</h3>
+<p><code>fork()</code> tạo ra một <strong>child</strong> gần như giống
+hệt caller:</p>
+<ul>
+<li>Cùng code.</li>
+<li>Cùng nội dung bộ nhớ. Bộ nhớ được copy theo kiểu copy-on-write, nên
+việc copy diễn ra lười và rất rẻ (<a href="16-memory.html"><code>16-memory.md</code></a>).</li>
+<li>Cùng các <strong>file descriptor đang mở</strong>. Cả hai process
+giờ trỏ vào <em>cùng</em> các kernel object (<a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>).</li>
+</ul>
+<p><code>fork</code> trả về <strong>hai lần</strong>: ở parent nó trả về
+PID của child, ở child nó trả về <code>0</code>. Từ đó hai process đi
+hai hướng khác nhau.</p>
+<p>Chi tiết về việc chia sẻ fd rất quan trọng. Một listening socket được
+thừa kế qua <code>fork</code> là cách cổ điển nhất để chạy nhiều worker
+trên cùng một port. Nó cũng giải thích vì sao một socket "đã đóng" vẫn
+có thể còn mở: một child bị bỏ quên vẫn đang giữ nó.</p>
+<pre class="rust"><code>// dạng thô, qua libc (code scratch, không thuộc workspace)
+let pid = unsafe { libc::fork() };
+match pid {
+    -1 =&gt; /* lỗi */ {},
+    0  =&gt; /* child: pid là 0 ở đây */ {},
+    _  =&gt; /* parent: pid là id của child */ {},
+}</code></pre>
+<p>Trong một process multi-threaded (mọi chương trình tokio), bạn không
+được <code>fork</code> rồi tiếp tục chạy code Rust trong child. Ở child
+chỉ có thread gọi fork còn sống. Những lock mà thread khác đang giữ sẽ
+bị khóa vĩnh viễn. Vì vậy mới cần lời gọi tiếp theo.</p>
+<h3 id="exec-thay-chương-trình">exec: thay chương trình</h3>
+<p><code>execve(path, argv, envp)</code> <strong>thay thế</strong>
+process image hiện tại bằng một chương trình mới. PID giữ nguyên, các fd
+đang mở cũng giữ nguyên (trừ fd được đánh dấu
+<strong>close-on-exec</strong>), còn bộ nhớ thì hoàn toàn mới.</p>
+<p><code>fork</code> + <code>exec</code> là cách mọi shell chạy một
+lệnh, và là cách <code>std::process::Command</code> tạo một child. (Bên
+trong, Rust dùng <code>posix_spawn</code> hoặc <code>fork+exec</code>
+theo cách an toàn.) Các đối số (<code>argv</code>) và
+<strong>environment</strong> (<code>envp</code>) được thừa kế hoặc đặt ở
+bước này. Environment là cách các cấu hình như <code>RUST_LOG</code> đến
+được process.</p>
+<p><strong>Gotcha: fd bị rò rỉ qua exec.</strong> Nếu child sau
+<code>exec</code> thừa kế một fd mà bạn không định chia sẻ (một file bí
+mật, một listening socket), đó là một bug kinh điển. Thư viện chuẩn của
+Rust mở file và socket với <code>O_CLOEXEC</code> theo mặc định. Với các
+lời gọi <code>libc::socket</code> thô, bạn phải tự thêm cờ này
+(<code>SOCK_CLOEXEC</code>). Ngoại lệ là khi bạn <em>muốn</em> thừa kế,
+ví dụ trong hot restart, khi bạn trao listening socket cho binary mới
+(<a href="../09-architecture/05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>).</p>
+<h3 id="exit-và-wait-zombie">exit và wait: zombie</h3>
+<p>Một process kết thúc bằng <code>exit(code)</code>, bằng cách return
+từ <code>main</code>, hoặc bằng một signal gây chết (<a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a>).
+Kernel giải phóng bộ nhớ và đóng các fd của nó. Nhưng kernel vẫn giữ lại
+một <strong>entry nhỏ trong process table</strong> chứa exit status, cho
+đến khi parent lấy nó bằng
+<code>wait()</code>/<code>waitpid()</code>.</p>
+<p>Một process đã kết thúc mà chưa được wait gọi là
+<strong>zombie</strong> (hiện <code>Z</code> trong <code>ps</code>). Nó
+không dùng CPU hay bộ nhớ, chỉ chiếm một PID. Nếu parent không bao giờ
+wait, PID sẽ bị rò rỉ cho đến khi <code>fork</code> fail với
+<code>EAGAIN</code>.</p>
+<p>Exit status mã hóa một trong hai thứ: exit code (theo quy ước, 0 là
+thành công), hoặc "bị giết bởi signal N". Trong shell, trường hợp sau
+hiện thành <code>128+N</code>. Vì vậy exit code 137 nghĩa là
+<code>SIGKILL</code> (thường do OOM killer, <a href="16-memory.html"><code>16-memory.md</code></a>), còn 143 nghĩa là
+<code>SIGTERM</code>.</p>
+<pre class="rust"><code>let mut child = std::process::Command::new(&quot;sleep&quot;).arg(&quot;1&quot;).spawn()?;
+let status = child.wait()?;           // reap zombie; status.code() / .signal()</code></pre>
+<h3 id="orphan-và-pid-1">Orphan và PID 1</h3>
+<p>Nếu parent chết trước, các child của nó trở thành
+<strong>orphan</strong> và được <strong>reparent</strong> cho PID 1
+(hoặc "subreaper" gần nhất). Process nhận nuôi này phải
+<code>wait()</code> chúng. Trên một host bình thường, PID 1 là
+<code>init</code>/<code>systemd</code> và nó làm đúng việc này.</p>
+<p>Trong container, <strong>PID 1 chính là process của bạn</strong>
+(process đầu tiên trong PID namespace, <a href="13-containers.html"><code>13-containers.md</code></a>). Kernel đối
+xử đặc biệt với PID 1:</p>
+<ul>
+<li>Nó <strong>bỏ qua các signal mà process không có handler</strong>.
+Nghĩa là <code>SIGTERM</code> sẽ không có tác dụng gì, trừ khi bạn tự xử
+lý nó (<a href="17-signals.html"><code>17-signals.md</code></a>).</li>
+<li>Nó chịu trách nhiệm reap các child orphan.</li>
+</ul>
+<p>Hệ quả: một proxy làm PID 1 và có spawn helper có thể tích lũy
+zombie. Một proxy không cài <code>SIGTERM</code> handler thì không thể
+dừng một cách graceful.</p>
+<p>Có hai cách sửa chuẩn:</p>
+<ul>
+<li>Cài handler. Dù sao bạn cũng cần nó cho graceful shutdown (<a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>).</li>
+<li>Chạy một init nhỏ (<code>tini</code>,
+<code>docker run --init</code>) làm PID 1.</li>
+</ul>
+<h3 id="process-group-session-và-controlling-terminal">Process group,
+session và controlling terminal</h3>
+<p>Mỗi process thuộc về một <strong>process group</strong>, và mỗi group
+thuộc về một <strong>session</strong>. Một session có thể có một
+<strong>controlling terminal</strong>. Shell tạo mỗi pipeline thành một
+group riêng, để Ctrl-C (<code>SIGINT</code>) chỉ đến <strong>foreground
+group</strong>.</p>
+<p>Ngày xưa, một <strong>daemon</strong> tự tách khỏi terminal
+(<code>fork</code>, <code>setsid</code>) để việc đóng terminal
+(<code>SIGHUP</code>) không giết nó. Ngày nay việc đó do supervisor
+(systemd, container runtime) làm. Daemon chỉ cần chạy ở foreground và
+log ra stdout/stderr (<a href="21-systemd-and-services.html"><code>21-systemd-and-services.md</code></a>).</p>
+<p><code>kill -TERM -&lt;pgid&gt;</code> gửi signal cho cả group. Đó là
+cách supervisor dừng một process cùng các child mà nó đã spawn.</p>
+<h3 id="thread-là-process-chia-sẻ-một-số-thứ">Thread là process chia sẻ
+một số thứ</h3>
+<p>Trên Linux, một thread được tạo bằng <code>clone()</code> với các cờ
+cho biết <em>chia sẻ gì</em> (bộ nhớ, fd, signal handler).
+<code>fork</code> là <code>clone</code> mà không chia sẻ gì.
+<code>pthread_create</code> là <code>clone</code> mà chia sẻ gần như mọi
+thứ.</p>
+<p>Mỗi thread có <strong>TID</strong> riêng. TID của thread đầu tiên
+trong nhóm (thread-group leader) chính là PID của process. Từ đó suy
+ra:</p>
+<ul>
+<li><code>ps -eLf</code> hiện các thread thành từng dòng.</li>
+<li><code>/proc/&lt;pid&gt;/task/&lt;tid&gt;</code> tồn tại.</li>
+<li>Một signal gửi tới process sẽ được giao cho <em>một thread bất
+kỳ</em> không chặn signal đó (<a href="17-signals.html"><code>17-signals.md</code></a>).</li>
+</ul>
+<h3
+id="gotcha-process-bạn-nghĩ-đã-khởi-động-không-phải-process-đang-chạy">Gotcha:
+process bạn nghĩ đã khởi động không phải process đang chạy</h3>
+<p><code>sh -c "./proxy"</code> có thể để lại một shell nằm giữa
+supervisor và binary của bạn. Khi đó signal gửi tới PID sẽ trúng shell
+chứ không trúng proxy. Dùng <code>exec ./proxy</code> trong script thì
+shell bị thay thế, và proxy <em>chính là</em> PID đó.</p>
+<p>Với <code>CMD</code> của container:</p>
+<ul>
+<li>Dạng shell (<code>CMD ./proxy</code>) được bọc trong
+<code>sh -c</code>.</li>
+<li>Dạng exec (<code>CMD ["./proxy"]</code>) thì không.</li>
+</ul>
+<p>Chi tiết này đứng sau rất nhiều báo cáo kiểu "container của tôi bỏ
+qua SIGTERM và mất 10 giây mới dừng".</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong shell, chạy <code>sleep 100 &amp;</code>, rồi chạy
+<code>ps -o pid,ppid,pgid,sid,stat,cmd</code> cho nó và cho shell. Xác
+định parent PID, process group và session, và đọc state <code>S</code>
+(sleeping). Chạy <code>kill %1</code> và ghi lại exit status do
+<code>wait</code> hiện ra.</li>
+<li>Cố tình tạo một zombie. Viết một chương trình Rust scratch gọi
+<code>Command::spawn</code> lệnh <code>true</code> rồi
+<code>sleep</code> 60 giây mà không gọi <code>wait()</code>. Cho thấy
+entry <code>Z</code> bằng
+<code>ps -o pid,ppid,stat,cmd --ppid &lt;parent&gt;</code>, và xác nhận
+nó biến mất khi parent gọi <code>wait()</code> hoặc thoát.</li>
+<li>Tạo một orphan: spawn <code>sleep 300</code> từ một shell, rồi cho
+shell đó thoát (<code>sh -c 'sleep 300 &amp;'</code>). Dùng
+<code>ps -o pid,ppid,cmd -C sleep</code> để xem <code>PPID</code> của nó
+đổi thành 1 (hoặc một subreaper).</li>
+<li>Viết hai shell script, một cái <code>exec</code> một binary và một
+cái không. Chạy từng cái dưới <code>ps -ef --forest</code> và cho thấy
+<code>sh</code> thừa trong cây process. Sau đó gửi <code>SIGTERM</code>
+tới PID đã ghi lại trong cả hai trường hợp và mô tả sự khác biệt.</li>
+<li>Chạy proxy của bạn (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>)
+làm PID 1 trong một container (<code>docker run --rm</code> với một
+image tối giản, hoặc <code>unshare --pid --fork --mount-proc</code>).
+Thử <code>docker stop</code> hoặc <code>kill -TERM 1</code> khi có và
+khi không có <code>tokio::signal</code> handler, và ghi lại việc
+shutdown mất bao lâu cùng exit code (<code>echo $?</code>: 143 so với
+137).</li>
+<li>Xem <code>/proc/&lt;pid&gt;/status</code> (<code>PPid</code>,
+<code>Threads</code>, <code>State</code>),
+<code>/proc/&lt;pid&gt;/fd</code> và
+<code>ls /proc/&lt;pid&gt;/task</code> của một chương trình tokio
+multi-threaded đang chạy. Đối chiếu số thread với số worker thread của
+runtime cộng với blocking pool của nó.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-processes-and-threads.html"><code>02-linux/03-processes-and-threads.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-kernel-and-syscalls.html"><code>02-linux/05-kernel-and-syscalls.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

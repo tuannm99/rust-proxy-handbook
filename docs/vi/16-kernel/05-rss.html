@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSS (Receive Side Scaling)</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/16-kernel/05-rss.html">English</a></header>
+<main>
+<h1 id="rss-receive-side-scaling">RSS (Receive Side Scaling)</h1>
+<p><a href="04-interrupt.html"><code>16-kernel/04-interrupt.md</code></a>
+nói về việc vì sao một core xử lý mọi interrupt packet trở thành trần
+throughput. RSS là cách fix ở tầng hardware: chính NIC dàn packet đến —
+và interrupt của chúng — ra nhiều core trước khi kernel kịp nhìn thấy
+chúng.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="hashing-bằng-hardware-vào-nhiều-queue">Hashing bằng hardware vào
+nhiều queue</h3>
+<p>Một NIC multi-queue hash header của mỗi packet đến (thường là
+5-tuple: IP/port nguồn/đích, protocol) bằng một hàm hash cài trong
+hardware (Toeplitz là loại phổ biến) để chọn một trong nhiều receive
+queue. Mỗi queue có interrupt riêng, và mỗi interrupt có thể được điều
+hướng (qua <code>/proc/irq/&lt;n&gt;/smp_affinity</code> hoặc
+<code>irqbalance</code>) tới một core cụ thể. Kết quả: các packet thuộc
+cùng một flow (cùng 5-tuple, tức cùng một connection TCP) luôn rơi vào
+cùng một queue và cùng một core, trong khi các connection khác nhau dàn
+ra nhiều queue tùy theo NIC và driver hỗ trợ bao nhiêu.</p>
+<h3
+id="vì-sao-chính-điều-này-cho-phép-bạn-dùng-nhiều-core-hơn-cho-networking">Vì
+sao chính điều này cho phép bạn dùng nhiều core hơn cho networking</h3>
+<p>Không có RSS (NIC một queue, hoặc RSS bị tắt), interrupt của mọi
+packet đều rơi vào một core — thường là core 0 mặc định — bất kể ứng
+dụng của bạn spawn worker thread trên bao nhiêu core. RSS chính là thứ
+thực sự biến "xử lý packet" thành một workload song song, đa-core ở tầng
+hardware; nếu không có nó, trần của <a href="04-interrupt.html"><code>16-kernel/04-interrupt.md</code></a> áp
+dụng bất kể ứng dụng được kiến trúc thế nào.</p>
+<h3 id="kiểm-tra-và-tinh-chỉnh">Kiểm tra và tinh chỉnh</h3>
+<pre><code>ethtool -l eth0   # xem số queue hiện tại/tối đa
+ethtool -L eth0 combined 8   # yêu cầu 8 combined queue
+ethtool -x eth0   # xem indirection table hiện tại (ánh xạ hash -&gt; queue)</code></pre>
+<p>Indirection table ánh xạ các bucket hash tới queue; trên hầu hết NIC
+bạn không tự tay chỉnh bảng đó, chỉ chỉnh số queue và IRQ affinity của
+từng queue.</p>
+<h3 id="gotcha-tập-trung-connection-phía-sau-một-proxynat-khác">Gotcha:
+tập trung connection phía sau một proxy/NAT khác</h3>
+<p>Hash 5-tuple giả định có sự đa dạng về IP/port nguồn để dàn tải đều.
+Một proxy nằm sau một load balancer khác đang làm source NAT, hoặc phục
+vụ một workload mà phần lớn traffic đến từ một số ít IP upstream/client,
+có thể thấy hash tập trung vào một vài queue dù RSS đã được cấu hình
+đúng — hàm hash không có gì để làm việc khi không gian input hẹp. Kiểm
+tra số packet theo từng queue
+(<code>ethtool -S eth0 | grep rx_queue</code>) thay vì giả định RSS được
+cấu hình đồng nghĩa với cân bằng <em>đạt được</em> đồng đều.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Kiểm tra số queue và indirection table của hệ thống test bằng
+<code>ethtool -l</code> / <code>ethtool -x</code> (NIC virtio-net của
+một cloud VM có thể chỉ báo một queue — ghi chú lại nếu vậy, vì nó thay
+đổi những gì thực sự đạt được ở đây).</li>
+<li>Nếu có nhiều queue, set IRQ affinity từng queue để dàn ra nhiều core
+và xác nhận qua <code>/proc/interrupts</code> rằng interrupt của các
+queue khác nhau rơi vào các core khác nhau.</li>
+<li>Tạo tải vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> từ nhiều
+source port/connection khác nhau và so sánh số packet theo từng queue
+(<code>ethtool -S</code>) với một bài test tái sử dụng rất ít connection
+nguồn — quan sát hiệu ứng tập trung mà gotcha ở trên mô tả.</li>
+<li>Đối chiếu CPU usage theo từng core (<code>mpstat -P ALL</code>) với
+số packet theo từng queue trong một bài load test để xác nhận ánh xạ
+queue-tới-core của RSS thực sự phản ánh vào việc scale throughput ở tầng
+ứng dụng.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="04-interrupt.html"><code>16-kernel/04-interrupt.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="06-rps.html"><code>16-kernel/06-rps.md</code></a> →</p>
+
+</main>
+</body>
+</html>

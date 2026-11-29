@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slab</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/slab.html">Tiếng Việt</a></header>
+<main>
+<h1 id="slab">Slab</h1>
+<p>Fixed-size object storage with O(1) insert and remove, addressed by
+integer index instead of pointer. The data structure behind connection
+tables, LRU nodes, and arena-based graphs. <a href="../14-memory/05-slab-allocator.html"><code>14-memory/05-slab-allocator.md</code></a>
+covers the allocator-level view; this file covers the data structure you
+actually use in Rust.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="why-indices-beat-pointers-in-rust">Why indices beat pointers in
+Rust</h3>
+<p>A proxy needs a collection of long-lived, individually-removable
+objects — one entry per active connection, one node per LRU entry. The
+obvious shapes all have problems: <code>HashMap&lt;Id, T&gt;</code>
+hashes on every access and scatters allocations;
+<code>Vec&lt;T&gt;</code> invalidates every index on removal;
+<code>Rc&lt;RefCell&lt;T&gt;&gt;</code> graphs leak on cycles; raw
+pointers mean <code>unsafe</code> (<a href="../03-rust/03-unsafe.html"><code>03-rust/03-unsafe.md</code></a>).</p>
+<p>A slab is a <code>Vec</code> of slots where <strong>removal does not
+shift anything</strong> — the freed slot joins a free list, so every
+outstanding index stays valid. You get array-speed access, stable
+handles, one contiguous allocation, and no <code>unsafe</code>. This is
+why <code>Slab&lt;T&gt;</code> shows up under connection registries and
+why an arena-backed LRU (<a href="lru.html"><code>13-algorithms/lru.md</code></a>) is the idiomatic
+Rust implementation.</p>
+<h3 id="the-free-list-lives-inside-the-slots">The free list lives inside
+the slots</h3>
+<p>The elegant part: the free list needs no separate storage. A vacant
+slot holds the index of the <em>next</em> vacant slot, so the whole free
+list is threaded through the unused slots at zero extra memory cost.</p>
+<pre class="rust"><code>enum Slot&lt;T&gt; {
+    Occupied(T),
+    Vacant { next_free: Option&lt;usize&gt; },
+}
+
+struct Slab&lt;T&gt; {
+    slots: Vec&lt;Slot&lt;T&gt;&gt;,
+    next_free: Option&lt;usize&gt;, // head of the free list
+    len: usize,
+}</code></pre>
+<p>Insert pops the head of the free list (or pushes a new slot if
+empty); remove writes <code>Vacant</code> into the slot and pushes it
+onto the head. Both are O(1) with no allocation in the steady state.</p>
+<p>Gotcha: <code>Slot&lt;T&gt;</code> is as large as the larger of
+<code>T</code> and a <code>usize</code>, plus the enum discriminant. For
+small <code>T</code> that overhead is proportional; production slab
+implementations pack the discriminant into a spare bit or keep a
+separate occupancy bitmap.</p>
+<h3 id="the-aba--stale-handle-problem">The ABA / stale-handle
+problem</h3>
+<p>This is the bug that bites. Connection 7 closes, freeing slot 7; a
+new connection immediately reuses slot 7. Any code still holding index 7
+— a queued timer, an in-flight response, a metrics callback — now reads
+or mutates the <em>wrong connection</em>. There is no type error and no
+panic; it is silent cross-talk between unrelated clients, which in a
+proxy means one user's response reaching another.</p>
+<p>The fix is a <strong>generation counter</strong>: pair each slot with
+a counter incremented on every removal, and make the public handle
+<code>(index, generation)</code>. Access checks that the slot's
+generation matches the handle's and returns <code>None</code> on
+mismatch, turning a silent aliasing bug into an ordinary lookup
+miss.</p>
+<p>Gotcha: the generation must increment on <em>removal</em>, not
+insertion, and it must be wide enough not to wrap during the lifetime of
+any outstanding handle — a <code>u32</code> at high connection churn is
+worth thinking about rather than assuming.</p>
+<h3 id="capacity-and-the-shrink-problem">Capacity and the shrink
+problem</h3>
+<p>A slab never shrinks on its own: after a traffic spike creates 100k
+connection slots, the <code>Vec</code> stays 100k slots wide even at 100
+active connections. For a long-running proxy that is a permanent memory
+high-water mark set by your worst spike (see <a href="../14-memory/06-fragmentation.html"><code>14-memory/06-fragmentation.md</code></a>).</p>
+<p>Compacting means moving occupied entries into low slots, which
+invalidates their indices — precisely the property the slab exists to
+provide. The practical options are to bound the slab and reject beyond
+capacity (reasonable: it doubles as a connection limit), or to accept
+the high-water mark as the cost. Pre-sizing with
+<code>with_capacity</code> for expected peak load also avoids repeated
+reallocation during a ramp-up, when the proxy is already under
+stress.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement <code>Slab&lt;T&gt;</code> with the intrusive free list
+above — <code>insert</code>, <code>remove</code>, <code>get</code>,
+<code>get_mut</code> — and assert that removing a low index leaves all
+other indices valid.</li>
+<li>Reproduce the stale-handle bug: hold an index across a remove+insert
+cycle and observe it reading the new occupant. Then add generation
+counters and confirm the same access now returns <code>None</code>.</li>
+<li>Use it in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+as the connection registry, keyed by a generational handle rather than
+an address.</li>
+<li>Compare against <code>HashMap&lt;u64, T&gt;</code> for 100k
+insert/remove/lookup cycles — measure both time and peak memory.</li>
+<li>Demonstrate the shrink problem: grow to 100k entries, remove all but
+100, and show the memory does not return. Add a capacity bound and the
+test that rejects insertion past it.</li>
+<li>Back the LRU from <a href="lru.html"><code>13-algorithms/lru.md</code></a> with your slab
+instead of a bare <code>Vec</code>.</li>
+</ol>
+
+</main>
+</body>
+</html>

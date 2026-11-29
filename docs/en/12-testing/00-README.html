@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/12-testing/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="testing">Testing</h1>
+<p>Phase 10 in practice, even though it's numbered 12. Everything here
+is run <em>against</em> <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>
+once it exists — these are the exercises that tell you whether the
+previous nine phases actually work.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-load-testing.html"><code>01-load-testing.md</code></a> —
+generating realistic load, what to measure, open vs closed models</li>
+<li><a href="02-fuzzing.html"><code>02-fuzzing.md</code></a> — fuzzing the
+parser and any attacker-facing input</li>
+<li><a href="03-chaos.html"><code>03-chaos.md</code></a> — injecting
+upstream failures, latency, and partial degradation</li>
+<li><a href="04-ci-tooling.html"><code>04-ci-tooling.md</code></a> —
+clippy, miri, sanitizers, and what to gate merges on</li>
+<li><a href="05-debugging.html"><code>05-debugging.md</code></a> —
+<code>tracing</code>,
+<code>curl -v</code>/<code>nc</code>/<code>ss</code>/<code>tcpdump</code>,
+<code>strace</code>, <code>tokio-console</code>, debuggers, flamegraphs,
+heap profilers — the evidence-gathering toolkit. Unlike the others,
+useful from <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>
+onward, not only once <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>
+exists</li>
+<li><a href="06-lab-environment.html"><code>06-lab-environment.md</code></a> —
+installing and driving the external tools the labs'
+<code>Done when</code> checks use:
+<code>oha</code>/<code>wrk</code>/<code>vegeta</code>/<code>h2load</code>,
+Zipf-skewed load, <code>criterion</code> setup, measuring RSS and
+threads, Prometheus + <code>promtool</code></li>
+</ul>
+<h2 id="where-it-goes">Where it goes</h2>
+<p>Almost every <code>## Practice</code> section in this handbook ends
+with a step that needs one of these: a load test to prove a change
+helped (<a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>),
+a fuzz target for an input parser (<a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>,
+<a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>),
+a chaos injection to fire an alert (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>).</p>
+<p>The ordering that matters: load-test <em>before</em> optimizing (<a href="../17-performance/00-README.html"><code>17-performance/</code></a> is explicit
+that profiling comes after a measurement pointing somewhere), and fuzz
+anything that parses attacker-controlled bytes before shipping it.</p>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

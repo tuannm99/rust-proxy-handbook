@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Health Check</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/06-proxy/03-healthcheck.html">English</a></header>
+<main>
+<h1 id="health-check">Health Check</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="active-health-check">Active health check</h3>
+<p>Proxy định kỳ tự gửi một probe request (TCP connect, hoặc một HTTP
+GET tới <code>/healthz</code>) tới mỗi upstream theo một timer, độc lập
+với traffic thật. Đây là cách duy nhất để phát hiện một upstream đã chết
+mà đơn giản là không nhận request thật nào ngay lúc này.</p>
+<pre class="rust"><code>async fn probe_loop(upstream: std::sync::Arc&lt;Upstream&gt;, interval: std::time::Duration) {
+    let mut ticker = tokio::time::interval(interval);
+    loop {
+        ticker.tick().await;
+        let ok = tokio::time::timeout(std::time::Duration::from_secs(2), tcp_probe(&amp;upstream.addr))
+            .await
+            .is_ok();
+        upstream.healthy.store(ok, std::sync::atomic::Ordering::Relaxed);
+    }
+}</code></pre>
+<p>Gotcha: probe timeout phải ngắn hơn probe interval, nếu không các
+probe chậm sẽ chất đống. Luôn giới hạn probe bằng
+<code>tokio::time::timeout</code>.</p>
+<p>Một gotcha thứ hai, tinh vi hơn, với
+<code>tokio::time::interval</code>: hành vi mặc định
+<code>MissedTickBehavior::Burst</code> của nó bắn ngay lập tức và liên
+tục để "đuổi kịp" nếu một tick bị bỏ lỡ (vì một probe chạy quá lâu).
+Điều đó biến một probe chậm thành một loạt probe liên tiếp nhắm vào một
+upstream đã đang gặp khó khăn.
+<code>ticker.set_missed_tick_behavior(MissedTickBehavior::Delay)</code>
+gần như luôn là thứ một health checker muốn.</p>
+<h3 id="mỗi-loại-probe-thực-sự-chứng-minh-điều-gì">Mỗi loại probe thực
+sự chứng minh điều gì</h3>
+<p>Độ sâu của probe là một quyết định thiết kế thật sự, không phải chi
+tiết vặt vãnh:</p>
+<ul>
+<li><strong>TCP connect</strong> chứng minh kernel đã chấp nhận một
+connection. Nó <em>không</em> chứng minh có ứng dụng nào đứng sau socket
+đó — một process kẹt trong vòng lặp vô hạn, hoặc một process mà accept
+backlog chỉ được kernel một mình rút ra, vẫn vượt qua (<a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>).</li>
+<li><strong>HTTP GET <code>/healthz</code> trả 200</strong> chứng minh
+vòng lặp HTTP server còn sống và đang schedule công việc. Nó không chứng
+minh upstream có thể phục vụ request <em>thật</em> nếu
+<code>/healthz</code> là một handler tĩnh không đụng vào gì cả.</li>
+<li><strong>Một deep check</strong> (handler xác minh database, cache,
+hoặc dependency downstream của nó) chứng minh upstream có thể làm việc
+thật — và tạo ra failure mode bên dưới.</li>
+</ul>
+<p>Gotcha: health check phổ biến nhất trong thực tế là một handler 200
+tĩnh, thứ chỉ phát hiện đúng một loại failure (process chết) mà TCP
+connect đã phát hiện rẻ hơn. Nếu <code>/healthz</code> của bạn không
+đụng vào bất cứ thứ gì mà đường đi request thật đụng vào, bạn có một
+liveness check, không phải một health check — hãy biết bạn đã xây cái
+nào.</p>
+<h3 id="deep-check-và-correlated-failure">Deep check và correlated
+failure</h3>
+<p>Một deep check khiến health của mỗi upstream phụ thuộc vào một
+dependency <em>dùng chung</em>, nên khi dependency đó có sự cố thoáng
+qua, mọi upstream trong fleet fail probe của nó cùng một thời điểm.
+Proxy mẫn cán đánh dấu tất cả chúng unhealthy và giờ không còn ứng viên
+nào — biến một database bị suy giảm thành một outage toàn phần, với
+proxy là cơ chế gây ra nó.</p>
+<p>Mọi proxy nghiêm túc đều có một guard cho việc này. Envoy gọi nó là
+<strong>panic threshold</strong>: nếu tỷ lệ host khỏe mạnh rơi xuống
+dưới một ngưỡng (50% mặc định), Envoy <em>bỏ qua hoàn toàn health
+status</em> và load balance trên tất cả host, với lý luận rằng nếu phần
+lớn fleet trông như đã chết, lời giải thích khả dĩ hơn là tín hiệu
+health đang sai. Cài đặt cái tương đương trước khi bạn ship deep
+check:</p>
+<pre class="rust"><code>// pick among healthy upstreams, but fall back to the whole pool
+// once too few are healthy to trust the signal
+let healthy: Vec&lt;_&gt; = pool.iter().filter(|u| u.is_healthy()).collect();
+let candidates = if (healthy.len() as f64) &lt; 0.5 * pool.len() as f64 {
+    pool.all()      // panic mode: health signal is not credible
+} else {
+    healthy
+};</code></pre>
+<p>Gotcha: fail-open là đúng cho một dependency <em>dùng chung</em> và
+sai cho một dependency theo-từng-upstream. Nếu các upstream fail độc lập
+(một deploy tồi trên một host, một ổ đĩa đầy), panic mode gửi traffic
+tới các host thực sự đã chết. Deep check nên kiểm tra các dependency mà
+upstream sở hữu riêng; các dependency dùng chung thuộc về một alert (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>),
+không thuộc về một phán quyết health theo-từng-host.</p>
+<h3 id="passive-detection-damping-và-slow-start">Passive detection,
+damping, và slow start</h3>
+<p>Active probe chỉ là một nửa bức tranh. Các lỗi request thật phát hiện
+một upstream tồi nhanh hơn bất kỳ probe interval nào, các ngưỡng giữ cho
+một sự cố thoáng qua không rút cạn một host, và một ramp giữ cho một
+host vừa hồi phục không bị stampede ngay lúc nó quay lại.</p>
+<p>Cả ba nằm trong <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>.
+Sự phân chia: file này là "chúng ta đã chủ động đi hỏi"; file kia là
+"chúng ta nhận ra từ traffic đang gửi sẵn, và chúng ta giảm nhẹ phản ứng
+của mình."</p>
+<h3 id="chi-phí-probe-ở-quy-mô-fleet">Chi phí probe ở quy mô fleet</h3>
+<p>Traffic probe là <code>số proxy × số upstream × (1 / interval)</code>
+request mỗi giây, và nó phải trả dù có traffic thật hay không. Hai mươi
+instance proxy probe 100 upstream mỗi giây là 2000 req/s chi phí thuần
+đập vào fleet, và mỗi probe trong số đó rơi vào cùng một thời điểm nếu
+mọi proxy khởi động từ một lần deploy config được rollout cùng lúc.</p>
+<p>Jitter interval theo từng upstream (một offset ngẫu nhiên ở tick đầu
+tiên là đủ) để các probe dàn trải ra trong cửa sổ thay vì burst cùng
+nhịp — cùng vấn đề các client bị đồng bộ (synchronized) như retry storm
+trong <a href="05-retry.html"><code>05-retry.md</code></a>, với cùng cách
+sửa.</p>
+<h2 id="practice">Practice</h2>
+<p>Xây theo thứ tự.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+thêm một vòng lặp active TCP-connect probe cho mỗi upstream với
+<code>tokio::time::interval</code>, giới hạn bởi
+<code>tokio::time::timeout</code> và dùng
+<code>MissedTickBehavior::Delay</code>. <strong>Done when</strong> một
+upstream giả bạn <code>kill -STOP</code> (không kill — dừng lại, để
+socket vẫn mở) vẫn được báo cáo là healthy, và bạn có thể giải thích tại
+sao từ phần probe-depth ở trên.</li>
+<li>Thay nó bằng một probe HTTP <code>/healthz</code>. <strong>Done
+when</strong> trường hợp <code>kill -STOP</code> giờ báo cáo đúng là
+unhealthy.</li>
+<li>Thêm fallback panic-threshold. <strong>Done when</strong> một test
+khiến <em>mọi</em> upstream fail probe của nó vẫn route traffic (thay vì
+trả 503 cho tất cả), và một test chỉ làm fail một upstream vẫn chỉ loại
+trừ đúng cái đó.</li>
+<li>Thêm jitter theo từng upstream vào lịch probe. <strong>Done
+when</strong> timestamp probe đến tại một upstream, từ 3 instance proxy
+chạy đồng thời, dàn trải khắp interval thay vì dồn cục.</li>
+<li>Đo chi phí probe. <strong>Done when</strong> bạn có thể nói ra số
+request mỗi giây các probe của bạn tạo ra ở quy mô fleet của bạn, và đó
+là một con số bạn sẵn sàng trả.</li>
+<li>Đi qua <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>
+để học passive detection, flap damping, và slow start. <strong>Done
+when</strong> một upstream fail các request thật bị loại bỏ trước khi
+probe tiếp theo bắn, và một upstream đã hồi phục ramp trở lại thay vì bị
+stampede.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

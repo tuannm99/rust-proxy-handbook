@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IP Layer: Packet, Routing, Fragmentation, ICMP</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/08-ip-and-icmp.html">English</a></header>
+<main>
+<h1 id="ip-layer-packet-routing-fragmentation-icmp">IP Layer: Packet,
+Routing, Fragmentation, ICMP</h1>
+<p>File này trả lời bốn câu hỏi: IP packet là gì, router quyết định
+chuyển packet đi đâu như thế nào, chuyện gì xảy ra khi packet quá lớn,
+và mạng báo lỗi bằng cách nào. Nó dựa trên <a href="02-addressing.html"><code>02-addressing.md</code></a> (address,
+CIDR, NAT) và <a href="07-link-layer.html"><code>07-link-layer.md</code></a> (frame,
+ARP).</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ipv4-header-những-gì-router-thực-sự-đọc">IPv4 header: những gì
+router thực sự đọc</h3>
+<p>Một IPv4 header dài 20 byte (dài hơn nếu có options). Các field cần
+biết:</p>
+<pre class="text"><code> version | header len | DSCP/ECN | total length
+ identification | flags (DF, MF) | fragment offset
+ TTL | protocol (6=TCP, 17=UDP, 1=ICMP) | header checksum
+ source IP
+ destination IP</code></pre>
+<ul>
+<li><strong>Total length</strong> là kích thước cả packet, tính cả
+header. Tối đa là 65535.</li>
+<li><strong>TTL</strong> (time to live) bị mỗi router trừ đi 1. Khi về
+0, packet bị drop và router gửi thông báo lại cho bên gửi. TTL ngăn
+packet quay vòng mãi khi có routing loop, và <code>traceroute</code>
+cũng dựa vào nó.</li>
+<li><strong>Protocol</strong> cho kernel bên nhận biết phải giao payload
+cho transport nào: TCP, UDP hay ICMP.</li>
+<li>Khi forward bình thường, router <strong>không bao giờ đọc quá IP
+header</strong>. Vì vậy một thiết bị L3 không thể quyết định dựa trên
+HTTP path, thậm chí không dựa trên port. Firewall hay NAT mà nhìn port
+là đang làm thêm việc stateful.</li>
+</ul>
+<h3 id="routing-longest-prefix-match-từng-hop-một">Routing:
+longest-prefix match, từng hop một</h3>
+<p>Mọi host và router đều có một <strong>routing table</strong>: danh
+sách các dòng <code>prefix -&gt; next hop, interface</code>. Để forward
+một packet, nó tìm các dòng có prefix chứa địa chỉ đích, và chọn dòng
+<strong>cụ thể nhất</strong>, tức là prefix dài nhất.
+<code>0.0.0.0/0</code> là <strong>default route</strong>, nghĩa là "địa
+chỉ nào tôi không biết thì gửi cho gateway".</p>
+<pre class="text"><code>$ ip route
+default via 10.0.0.1 dev eth0
+10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.5
+172.17.0.0/16 dev docker0 scope link</code></pre>
+<p>Đích <code>10.0.0.9</code> khớp với <code>/24</code>. Đây là đích
+trực tiếp nên máy gửi ARP hỏi thẳng <code>10.0.0.9</code>. Đích
+<code>8.8.8.8</code> chỉ khớp default route, nên máy gửi ARP hỏi
+<code>10.0.0.1</code> rồi đưa packet cho gateway này.</p>
+<p>Routing diễn ra <strong>theo từng packet và từng hop</strong>. Không
+router nào biết toàn bộ đường đi. Mỗi router tự quyết định cục bộ. Đường
+đi và đường về có thể khác nhau (gọi là <strong>asymmetric
+routing</strong>). TCP không nhận ra điều này, nhưng nó làm hỏng
+stateful firewall và NAT chỉ nhìn thấy một chiều.</p>
+<p>Máy Linux chỉ chuyển packet giữa các interface khi
+<code>net.ipv4.ip_forward=1</code>. Chính cờ này biến một máy thành
+router (hoặc NAT gateway của một container host).</p>
+<p>Routing table được điền bằng tay, bằng DHCP, hoặc bằng routing
+protocol như OSPF và BGP. BGP là cách cả internet thống nhất với nhau
+mạng nào nằm ở đâu. <strong>Anycast</strong> là kỹ thuật announce cùng
+một IP từ nhiều nơi, và routing sẽ chọn nơi gần nhất. CDN và các DNS
+resolver công cộng như <code>1.1.1.1</code> hoạt động theo cách này.</p>
+<h3 id="mtu-fragmentation-và-path-mtu-discovery">MTU, fragmentation và
+Path MTU Discovery</h3>
+<p>MTU của một link giới hạn kích thước packet (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>). Khi router
+phải forward một packet lớn hơn MTU của link kế tiếp, IPv4 xử lý theo
+bit <strong>DF</strong> (Don't Fragment) của packet:</p>
+<ul>
+<li>DF = 0: router <strong>fragment</strong> packet, tức là cắt nhỏ ra,
+và bên nhận ghép lại. Fragmentation chậm và mong manh (mất một fragment
+là mất cả packet), và là bề mặt tấn công kinh điển.</li>
+<li>DF = 1: router <strong>drop</strong> packet và gửi lại một ICMP
+"Fragmentation Needed" kèm MTU của next hop.</li>
+</ul>
+<p>TCP luôn set DF và dùng ICMP phản hồi này để tìm MTU nhỏ nhất trên
+đường đi, rồi giảm segment size. Cơ chế này gọi là <strong>Path MTU
+Discovery (PMTUD)</strong>. IPv6 không cho router fragment. Chỉ bên gửi
+mới được fragment.</p>
+<p><strong>Gotcha: PMTUD black hole.</strong> Giả sử một firewall drop
+<em>toàn bộ</em> ICMP (kiểu "hardening" sai lầm khá phổ biến). Khi đó
+các message "too big" không bao giờ tới được bên gửi. Packet nhỏ
+(handshake, request ngắn) vẫn đi qua bình thường. Nhưng segment
+full-size đầu tiên của một response lớn biến mất, và connection
+<strong>bị treo</strong>. Triệu chứng kinh điển là: "connect được, trang
+nhỏ load được, trang lớn thì đứng". Lỗi này hay gặp qua VPN và tunnel vì
+chúng có MTU nhỏ hơn.</p>
+<p>Có hai cách sửa: cho phép ICMP type 3 code 4 đi qua, hoặc dùng
+<strong>MSS clamping</strong>. MSS clamping là để router ghi đè MSS
+option trong gói SYN, để hai đầu chủ động gửi segment đủ nhỏ.</p>
+<h3 id="icmp-kênh-báo-lỗi-và-chẩn-đoán-của-mạng">ICMP: kênh báo lỗi và
+chẩn đoán của mạng</h3>
+<p><strong>ICMP</strong> chạy bên trong IP (protocol 1). Nó mang control
+message chứ không mang dữ liệu ứng dụng. Các loại cần nhận ra:</p>
+<ul>
+<li><strong>Echo request/reply</strong>: chính là
+<code>ping</code>.</li>
+<li><strong>Destination unreachable</strong>, kèm code cho biết lý do:
+network unreachable, host unreachable, port unreachable, fragmentation
+needed. Port unreachable xảy ra khi một UDP packet tới port không có ai
+listen. Đó là cách "connection refused" của UDP xuất hiện.</li>
+<li><strong>Time exceeded</strong>: TTL đã về 0. <code>traceroute</code>
+gửi probe với TTL = 1, 2, 3, ... và ghi lại router nào trả lời "time
+exceeded" ở mỗi bước. Từ đó nó vẽ ra được đường đi.</li>
+<li><strong>Redirect</strong>: router báo cho bạn biết có first hop tốt
+hơn. Thường bị bỏ qua vì lý do bảo mật.</li>
+</ul>
+<p>ICMP không phải thứ có cũng được, không có cũng không sao. Chặn hoàn
+toàn ICMP làm hỏng PMTUD, và biến lỗi từ chỗ báo ngay thành chỗ im
+lặng.</p>
+<h3 id="ipv6-trong-một-trang">IPv6 trong một trang</h3>
+<ul>
+<li>Địa chỉ dài 128 bit, ví dụ <code>2001:db8::1</code>.</li>
+<li>Header cố định 40 byte, không có checksum, và không có router
+fragmentation.</li>
+<li><code>::1</code> là loopback.</li>
+<li>Địa chỉ <strong>link-local</strong> <code>fe80::/10</code> có trên
+mọi interface.</li>
+<li><code>/64</code> là kích thước subnet chuẩn.</li>
+<li>Neighbor Discovery thay cho ARP.</li>
+</ul>
+<p>Với proxy, các hệ quả thực tế là:</p>
+<ul>
+<li>Listen trên <code>[::]</code>. Một dual-stack socket cũng nhận được
+IPv4, trừ khi set <code>IPV6_V6ONLY</code>.</li>
+<li>Parse được dạng <code>[addr]:port</code> trong header
+<code>Host</code> và trong config.</li>
+<li>Lưu client IP bằng kiểu <code>IpAddr</code>, không bao giờ dùng
+<code>u32</code>.</li>
+<li>Chấp nhận DNS answer của upstream chứa cả <code>A</code> lẫn
+<code>AAAA</code> (<a href="14-dns.html"><code>14-dns.md</code></a>).</li>
+</ul>
+<p>IPv6 hiếm khi cần NAT vì địa chỉ dồi dào, nên IP thật của client
+thường nhìn thấy được từ đầu đến cuối.</p>
+<h3 id="gotcha-ttl-và-hop-count-là-công-cụ-debug-và-bảo-mật">Gotcha: TTL
+và hop count là công cụ debug và bảo mật</h3>
+<p>Bên gửi thường bắt đầu TTL ở một giá trị quen thuộc (64 trên Linux,
+128 trên Windows). Vì vậy TTL của packet nhận được cho biết đại khái nó
+đã đi qua bao nhiêu hop.</p>
+<p>Một số protocol tận dụng điều này. Ví dụ, một service chỉ muốn nói
+chuyện với peer on-link có thể yêu cầu TTL = 255 (kỹ thuật "GTSM").
+Packet nào đã đi qua router thì TTL chắc chắn thấp hơn 255, nên bị
+loại.</p>
+<p>Vì mỗi packet chỉ sống được một số hop giới hạn, routing loop hiện ra
+thành một <code>traceroute</code> lặp lại cùng hai router. Nếu không có
+<code>traceroute</code>, lỗi này chỉ trông như "timeout".</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chạy <code>ip route</code>, <code>ip route get 8.8.8.8</code> và
+<code>ip route get 10.0.0.5</code> (sửa lại cho khớp subnet của bạn).
+Với mỗi lệnh, giải thích dòng routing nào được chọn và vì sao, chỉ rõ
+prefix length nào làm nó cụ thể nhất.</li>
+<li>Chạy <code>ping -c3 -M do -s 1472 &lt;host&gt;</code> (DF được set,
+1472 + 28 byte header = 1500), rồi chạy <code>-s 1473</code> và đọc lỗi
+"Message too long". Bạn sẽ tận mắt thấy path MTU. Lặp lại với một host
+đi qua VPN nếu có.</li>
+<li>Chạy <code>traceroute -n 8.8.8.8</code> (hoặc
+<code>mtr -n -c 10 8.8.8.8</code>) và giải thích từng dòng kết quả theo
+TTL và ICMP time-exceeded. Trong lúc chạy, bắt packet bằng
+<code>sudo tcpdump -n -i any icmp</code> và tìm các probe cùng reply
+tương ứng.</li>
+<li>Chạy <code>sysctl net.ipv4.ip_forward</code> và giải thích điều gì
+thay đổi nếu đặt giá trị thành 1. Tìm xem thành phần nào của
+Docker/Kubernetes bật nó trên một container host, và vì sao.</li>
+<li>Gửi dữ liệu tới một UDP port không có ai listen
+(<code>echo hi | nc -u -w1 127.0.0.1 9999</code>) trong khi
+<code>sudo tcpdump -n -i lo icmp</code> đang chạy. Tìm ICMP
+port-unreachable reply.</li>
+<li>Chạy <code>ip -6 addr</code> và
+<code>curl -6 -v http://[::1]:8080/</code> vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> sau
+khi cho nó listen trên <code>[::]</code>. Kiểm tra xem một IPv4 client
+(<code>curl -4 http://127.0.0.1:8080/</code>) có connect được không, và
+dùng <code>IPV6_V6ONLY</code> để giải thích vì sao được hoặc không.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="07-link-layer.html"><code>01-network/07-link-layer.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="09-udp.html"><code>01-network/09-udp.md</code></a> →</p>
+
+</main>
+</body>
+</html>

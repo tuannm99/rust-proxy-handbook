@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proxy Taxonomy: Đây Là Loại Proxy Nào</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/05-proxy-taxonomy.html">English</a></header>
+<main>
+<h1 id="proxy-taxonomy-đây-là-loại-proxy-nào">Proxy Taxonomy: Đây Là
+Loại Proxy Nào</h1>
+<p>File này thuộc nhóm fundamentals. Xem <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+để có mục lục đầy đủ. Cả repo này xây một điểm cụ thể trong không gian
+các loại proxy. File này trả lời thẳng câu hỏi "là loại nào, và vì sao",
+dùng vốn từ trong <a href="02-addressing.html"><code>02-addressing.md</code></a> và <a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="forward-proxy-và-reverse-proxy-nó-phục-vụ-lợi-ích-của-ai">Forward
+proxy và reverse proxy: nó phục vụ lợi ích của ai</h3>
+<p>Một <strong>forward proxy</strong> đứng trước <em>client</em> và hoạt
+động thay mặt họ. Ví dụ: proxy web đi ra của một công ty, mà trình duyệt
+của mọi nhân viên được cấu hình để đi qua; hoặc một dịch vụ kiểu VPN
+giấu IP thật của client khỏi các site họ truy cập. Client biết proxy tồn
+tại và được cấu hình để dùng nó. Server đích thường không biết có proxy
+(hoặc chỉ thấy IP của proxy như thể đó là client).</p>
+<p>Một <strong>reverse proxy</strong>, loại mà cả repo này xây, đứng
+trước <em>server</em> và hoạt động thay mặt họ. Client connect tới proxy
+và nghĩ rằng mình đang nói chuyện với service thật. Proxy quyết định
+backend nào sẽ xử lý request. Bên được proxy bảo vệ và quản lý là
+backend, không phải client. Quan hệ tin cậy ngược với forward proxy, dù
+cơ chế trên dây (accept connection, parse, forward, relay response)
+trông giống nhau.</p>
+<p>Gotcha: khi ai đó nói "proxy" mà không nói rõ, có thể là một trong
+hai loại. Hãy luôn xác định từ ngữ cảnh xem là loại nào. Handbook này
+không bao giờ nói đến loại forward.</p>
+<h3 id="nat-gateway-dịch-địa-chỉ-mà-không-hiểu-protocol">NAT gateway:
+dịch địa chỉ mà không hiểu protocol</h3>
+<p>Một NAT gateway (<a href="02-addressing.html"><code>02-addressing.md</code></a>) viết lại địa
+chỉ (SNAT/DNAT) mà không hiểu protocol chạy trên đó. Nó không parse
+HTTP, không biết "request" là gì, và không thể quyết định routing dựa
+trên URL path hay header. Nó chỉ làm việc thuần túy với IP/port.</p>
+<p>Đây cũng chính là layer mà một <strong>L4 load balancer</strong>
+thuần túy làm việc. Nó chọn backend dựa trên 4-tuple của connection
+(hoặc một hash của nó), rồi chỉ forward byte theo cả hai chiều mà không
+nhìn vào bên trong.</p>
+<h3 id="l7-reverse-proxy-khác-ở-đâu">L7 (reverse) proxy khác ở đâu</h3>
+<p>Một <strong>L7 proxy</strong>, tức <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> của repo này, <strong>kết
+thúc connection</strong>: phiên TCP/TLS của client kết thúc ngay tại
+proxy. Nó đọc và hiểu application protocol bên trong (HTTP), và <em>sau
+đó</em> mới quyết định: dùng backend nào, có cache không, có rate-limit
+không, có từ chối không.</p>
+<p>Việc này tốn kém hơn nhiều cho mỗi request (phải parse, có thể phải
+mã hóa lại khi gửi tới backend), nhưng mạnh hơn nhiều. Đó là toàn bộ lý
+do <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+route được theo path hay header còn NAT gateway thì không. Cũng là lý do
+<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>
+kiểm tra được request body còn L4 balancer thuần túy thì không.</p>
+<pre><code>L4 (NAT gateway / TCP load balancer):
+  client --[TCP]--&gt; [viết lại địa chỉ, forward byte] --[TCP]--&gt; backend
+  (không bao giờ parse bên trong; hai đầu hiệu quả là một connection duy nhất)
+
+L7 (proxy của repo này):
+  client --[TCP+TLS+HTTP]--&gt; [kết thúc, parse, quyết định] --[TCP+TLS+HTTP mới]--&gt; backend
+  (hai connection thật sự tách biệt; proxy đọc và có thể viết lại request)</code></pre>
+<h3 id="api-gateway-l7-reverse-proxy-thêm-một-số-tính-năng-đi-kèm">API
+gateway: L7 reverse proxy, thêm một số tính năng đi kèm</h3>
+<p>Một <strong>API gateway</strong> thường chỉ là một L7 reverse proxy,
+kèm một bộ tính năng cụ thể được gộp vào theo quy ước: auth, rate
+limiting theo từng client, biến đổi request/response, đôi khi chuyển đổi
+protocol (REST sang gRPC). Không có ranh giới kỹ thuật cứng giữa
+"reverse proxy" và "API gateway". Đó là sự phân biệt về marketing và
+phạm vi. Mọi thứ repo này xây trong <a href="../07-security/00-README.html"><code>07-security/</code></a> và <a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>,
+cộng lại, chính là phần biến một reverse proxy trần thành cái người ta
+gọi là API gateway.</p>
+<h3 id="cdn-reverse-proxy-ở-quy-mô-phân-tán-rất-lớn">CDN: reverse proxy
+ở quy mô phân tán rất lớn</h3>
+<p>Một <strong>CDN</strong> về cấu trúc cũng là reverse proxy: nó kết
+thúc connection của client và quyết định cách phục vụ. Nó chuyên biệt
+hóa cho một việc: cache nội dung gần người dùng, qua nhiều điểm hiện
+diện về địa lý, để phần lớn request không bao giờ chạm tới origin.</p>
+<p><a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>
+và <a href="../05-http-stack/09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>
+mô tả cơ chế caching mà một instance proxy đơn lẻ cần. CDN là cùng cơ
+chế đó, nhân lên qua hàng nghìn edge location, kèm cách giữ chúng nhất
+quán (eventual consistency).</p>
+<h3
+id="sidecar-proxy-mỗi-process-một-reverse-proxy-thay-vì-một-proxy-cho-cả-hệ-thống">Sidecar
+proxy: mỗi process một reverse proxy, thay vì một proxy cho cả hệ
+thống</h3>
+<p>Một <strong>sidecar proxy</strong> (Envoy trong service mesh, ví dụ
+Istio) vẫn là cùng cơ chế L7 reverse proxy, chỉ triển khai khác. Thay vì
+một proxy dùng chung đứng trước cả nhóm service, mỗi instance service có
+một instance proxy nhỏ riêng chạy cạnh nó (cùng pod, theo thuật ngữ
+Kubernetes, xem <a href="../02-linux/13-containers.html"><code>02-linux/13-containers.md</code></a>).
+Proxy đó xử lý traffic đi vào và đi ra của đúng instance này.</p>
+<p>Cơ chế handbook này dạy (load balancing, retry, circuit breaking,
+mTLS) hoàn toàn giống nhau. Chỉ topology triển khai khác.</p>
+<h3 id="proxy-của-repo-này-nằm-ở-đâu"><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> của repo này nằm ở đâu</h3>
+<p>Cụ thể: <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> là một proxy
+<strong>reverse, L7, kết thúc connection</strong>. Nó accept connection
+của client, hiểu HTTP, và đưa ra quyết định (không chỉ chuyển byte) về
+việc forward tới upstream pool nào.</p>
+<p>Không có gì trong repo này xây forward proxy. Cũng không có gì xây
+pure L4 forwarding làm mục tiêu cuối. Tuy vậy, <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+và <a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>
+có chạm tới các mối quan tâm sát L4 (giới hạn tốc độ accept, shedding ở
+mức connection). Lý do: một L7 proxy thật vẫn phải sống sót ở mức
+connection trước khi kịp parse bất cứ thứ gì.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Với mỗi thứ dưới đây, gọi tên xem nó là forward proxy, reverse
+proxy, L4 gateway, hay không phải cái nào trong số đó, và giải thích vì
+sao: bộ lọc web của công ty bạn; nginx đứng trước một web app; NAT của
+router gia đình; Cloudflare đứng trước một website; một Envoy sidecar
+cạnh một microservice.</li>
+<li>Giải thích bằng lời của bạn vì sao một L4 load balancer không thể
+làm kiểu routing consistent-hash theo session cookie của <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>,
+nhưng <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> thì làm được.</li>
+<li>Đọc đoạn mở đầu của <a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>
+và giải thích một WAF phải hoạt động ở layer nào (L4 hay L7), và vì sao.
+Gắn câu trả lời của bạn với ý "kết thúc connection" trong file này.</li>
+<li>Vẽ (trên giấy, không phải code) topology connection cho một request
+đi qua một NAT router gia đình, một CDN, và cuối cùng là <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> của repo này, trước khi tới
+application server. Gắn nhãn mỗi hop là L4 hay L7.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="04-latency-throughput.html"><code>01-network/04-latency-throughput.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="06-crypto-basics.html"><code>01-network/06-crypto-basics.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

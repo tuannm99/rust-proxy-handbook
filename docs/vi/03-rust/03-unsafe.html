@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unsafe Rust</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/03-unsafe.html">English</a></header>
+<main>
+<h1 id="unsafe-rust">Unsafe Rust</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="unsafe-thực-sự-mở-ra-những-gì"><code>unsafe</code> thực sự mở ra
+những gì</h3>
+<p><code>unsafe</code> không tắt borrow checker hay type checker. Nó chỉ
+mở thêm đúng năm khả năng: dereference raw pointer, gọi
+<code>unsafe</code> fn (kể cả FFI), implement <code>unsafe</code> trait,
+sửa một biến <code>static</code> mutable, và truy cập field của union.
+Mọi quy tắc khác của Rust vẫn áp dụng bên trong block
+<code>unsafe</code>. Khi viết <code>unsafe</code>, bạn đang hứa với
+compiler rằng <em>chính bạn</em> đã tự kiểm tra một invariant mà nó
+không thể kiểm tra được.</p>
+<pre class="rust"><code>let x = 5;
+let p = &amp;x as *const i32;
+unsafe {
+    println!(&quot;{}&quot;, *p); // dereferencing a raw pointer requires unsafe
+}</code></pre>
+<h3 id="hợp-đồng-của-unsafe">Hợp đồng của unsafe</h3>
+<p>Mỗi <code>unsafe fn</code> có những tiền điều kiện ngầm (gọi là
+safety invariant) mà caller phải giữ đúng. Chúng thuộc về một comment
+<code>// SAFETY:</code> ngay tại chỗ gọi, giải thích <em>vì sao</em>
+invariant đó đúng, chứ không phải code đang làm gì. Một proxy xây cho
+throughput sớm muộn cũng cần <code>unsafe</code> (buffer pool tự viết,
+FFI vào <code>epoll</code>/<code>io_uring</code> qua <code>libc</code>).
+Thói quen viết rõ lập luận về an toàn là thứ giữ cho code vẫn sound khi
+phần code xung quanh thay đổi.</p>
+<pre class="rust"><code>// SAFETY: `len` bytes were just initialized by the read_exact call above,
+// and buf.capacity() &gt;= len was checked on the line before it.
+unsafe { buf.set_len(len); }</code></pre>
+<h3
+id="các-pattern-unsafe-phổ-biến-trong-code-networking-hiệu-năng-cao">Các
+pattern unsafe phổ biến trong code networking hiệu năng cao</h3>
+<ul>
+<li>Tính toán con trỏ thô trên một byte buffer để bỏ chi phí
+bounds-check trong vòng lặp parsing nóng. Thường chưa đáng làm trước khi
+profiling cho thấy nó cần thiết.</li>
+<li>FFI vào <code>libc</code> cho
+<code>epoll_ctl</code>/<code>epoll_wait</code>, các socket option thô
+(<code>setsockopt</code> cho <code>SO_REUSEPORT</code>,
+<code>TCP_NODELAY</code>), hoặc <code>io_uring</code>. Xem <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>, <a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>.</li>
+<li><code>Vec::set_len</code> sau khi ghi vào spare capacity (lấy qua
+<code>spare_capacity_mut</code>), để khỏi phải zero-initialize read
+buffer trước khi syscall <code>read()</code> điền vào nó.</li>
+<li><code>unsafe impl Send</code>/<code>Sync</code> cho một wrapper
+type, khi bạn đã tự chứng minh được tính thread-safety mà compiler không
+suy ra được (ví dụ một ring buffer lock-free tự viết).</li>
+</ul>
+<p>Gotcha: một <code>unsafe impl Send</code> sai, trên một type thực ra
+không an toàn để chuyển giữa các thread, vẫn compile bình thường. Nó chỉ
+gây data race hoặc UB khi timing rơi vào đúng thế. Loại bug này không
+bao giờ hiện ra trong test single-thread, nhưng sẽ hiện ra dưới tải trên
+production.</p>
+<h3 id="giữ-unsafe-tối-thiểu-và-sound">Giữ unsafe tối thiểu và
+sound</h3>
+<p>Bọc mỗi thao tác <code>unsafe</code> trong một hàm safe nhỏ nhất có
+thể, với tên và signature khiến việc dùng sai trở nên khó. Đặt phần kiểm
+tra invariant ngay cạnh code unsafe (một <code>assert!</code> ngay trước
+block <code>unsafe</code> phụ thuộc vào nó là loại bảo hiểm rẻ). Hãy
+chạy <code>cargo miri test</code> trên các module dùng nhiều unsafe:
+Miri bắt được cả một lớp lớn undefined behavior (truy cập ngoài giới
+hạn, pointer provenance không hợp lệ, data race) mà
+<code>cargo test</code> thường vẫn compile và cho chạy qua như không có
+gì.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Viết một hàm wrapper safe quanh <code>Vec::set_len</code>, nhận một
+closure ghi vào <code>spare_capacity_mut</code> và trả về
+<code>Vec</code> có độ dài đúng. Đừng bao giờ để <code>set_len</code>
+trở thành API public.</li>
+<li>Cài và chạy <code>cargo miri test</code> trên một type buffer-pool
+unsafe nhỏ. Cố tình đưa vào một lỗi ghi ngoài giới hạn và kiểm tra Miri
+bắt được nó.</li>
+<li>Trong bài raw-epoll echo server ở <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>,
+liệt kê mọi lời gọi <code>unsafe</code> bạn cần (tạo socket,
+<code>epoll_ctl</code>, <code>epoll_wait</code> qua <code>libc</code>)
+và viết một comment <code>// SAFETY:</code> cho từng cái trước khi chạy
+code.</li>
+<li>Tìm (trên docs.rs hoặc trong source) một
+<code>unsafe impl Send</code> thật trong một crate bạn đang dùng (tokio
+hoặc hyper), rồi giải thích bằng lời của bạn vì sao nó sound.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="04-sync.html"><code>03-rust/04-sync.md</code></a> →</p>
+
+</main>
+</body>
+</html>

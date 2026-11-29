@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/03-rust/01-ownership.html">Tiếng Việt</a></header>
+<main>
+<h1 id="ownership">Ownership</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="move-semantics">Move semantics</h3>
+<p>Every value in Rust has exactly one owner. Assigning or passing a
+non-<code>Copy</code> value moves it — the old binding becomes invalid
+at compile time, so there's no runtime cost and no possibility of
+use-after-free from a stale alias. This is what lets a proxy hand a
+<code>Vec&lt;u8&gt;</code> read buffer down through several layers
+(parser -&gt; router -&gt; upstream writer) without ever copying it.</p>
+<pre class="rust"><code>let buf: Vec&lt;u8&gt; = read_request();
+let parsed = parse(buf); // buf moved into parse; buf is no longer usable here</code></pre>
+<p>Gotcha: moving a value <em>out of</em> a struct field while a
+<code>&amp;mut</code> borrow of the whole struct is live doesn't compile
+— this is exactly the shape you hit when trying to take ownership of a
+connection's read buffer while also holding a mutable reference to the
+connection for bookkeeping. Split the struct or use
+<code>Option::take</code>.</p>
+<h3 id="copy-vs-clone">Copy vs Clone</h3>
+<p><code>Copy</code> types (integers, bools, small fixed-size data) are
+implicitly bitwise-duplicated on assignment — no move happens, both
+bindings stay valid. <code>Clone</code> is an explicit, possibly
+expensive deep copy you opt into with <code>.clone()</code>. In a hot
+request path, an accidental <code>.clone()</code> on a multi-kilobyte
+header map is a real perf bug, not just style — prefer <code>Arc</code>
+(see <a href="04-sync.html"><code>03-rust/04-sync.md</code></a>) or
+borrowing over cloning buffers per-request.</p>
+<pre class="rust"><code>#[derive(Clone, Copy)]
+struct ConnId(u64); // cheap, Copy is correct
+
+struct Headers(Vec&lt;(String, String)&gt;); // NOT Copy — clone is O(n) and allocates</code></pre>
+<h3 id="borrowing-rules">Borrowing rules</h3>
+<p>At any point you may have either one <code>&amp;mut T</code> or any
+number of <code>&amp;T</code>, never both — enforced at compile time,
+zero runtime cost. This is what makes <code>unsafe</code>-free zero-copy
+parsing possible: a parser can hand out <code>&amp;[u8]</code> slices
+into the original read buffer instead of allocating substrings, because
+the borrow checker guarantees the buffer outlives the slices.</p>
+<pre class="rust"><code>fn parse_method(buf: &amp;[u8]) -&gt; &amp;[u8] {
+    &amp;buf[..buf.iter().position(|&amp;b| b == b&#39; &#39;).unwrap()]
+}</code></pre>
+<p>Why the rule exists: two pointers to the same memory, at least one of
+which can write, is the shape of every classic memory bug —
+use-after-free, iterator invalidation, data race. Many
+<code>&amp;T</code> at once are safe because nobody can change what they
+all see. A single <code>&amp;mut T</code> is safe because nobody else
+can look while it changes things. Mix them and you get this:</p>
+<pre class="rust"><code>let first = &amp;v[0];       // shared borrow into the heap buffer v owns
+v.push(4);               // needs &amp;mut v; may reallocate and free that buffer
+println!(&quot;{first}&quot;);     // would read freed memory: compile error E0502</code></pre>
+<p>In C++ the same code compiles and sometimes works, until
+<code>push</code> happens to reallocate. Rust refuses it at compile
+time. Ownership (one owner decides when a value is dropped) and
+borrowing (who may look or change while the owner waits) are two
+separate rules; the error above is a borrowing error, not an ownership
+one.</p>
+<p>Gotcha: borrows cannot be held across an <code>.await</code> point if
+the future also needs to be <code>Send</code> and the borrowed data
+lives on a caller's stack frame that moves — this is the root cause of
+many "future cannot be sent between threads" errors when mixing borrowed
+slices with async fns. See <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a> and <a href="05-async.html"><code>03-rust/05-async.md</code></a>.</p>
+<h3 id="drop-order-and-raii">Drop order and RAII</h3>
+<p>Values are dropped in reverse declaration order at end of scope;
+struct fields drop in declaration order. Wrapping a raw resource (socket
+fd, mmap region, lock guard) in a type whose <code>Drop</code> releases
+it means "forgetting to clean up" becomes a compile-time non-issue
+instead of a runtime leak — this is the same trick
+<code>MutexGuard</code> and <code>TcpListener</code> use.</p>
+<pre class="rust"><code>struct UpstreamConn {
+    id: u64,
+    // socket dropped automatically when UpstreamConn drops
+}</code></pre>
+<p>Gotcha: <code>std::mem::forget</code> (or a panic during unwind with
+<code>catch_unwind</code>) skips <code>Drop</code> — relevant if you
+ever hand a raw fd to <code>libc</code> code (see <a href="03-unsafe.html"><code>03-rust/03-unsafe.md</code></a>) and rely on
+Rust's <code>Drop</code> to close it.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Write a function that takes ownership of a
+<code>Vec&lt;u8&gt;</code> request buffer, parses out a
+method/path/headers view as borrowed slices, and returns a struct
+holding both the buffer and the slices — notice why this needs a
+lifetime parameter (continue in <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a>).</li>
+<li>Deliberately trigger and then fix an "use of moved value" error by
+restructuring a function to borrow instead of take ownership.</li>
+<li>Benchmark (with a quick <code>std::time::Instant</code>) cloning a
+8KB header map 1M times vs wrapping it in <code>Arc</code> and cloning
+the <code>Arc</code> — confirm the difference is real before you believe
+it.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>,
+decide whether your per-connection read buffer is owned by the task or
+borrowed from a pool, and justify it in a comment.</li>
+<li>Write a small type with a custom <code>Drop</code> impl that prints
+when it runs; confirm the order across nested structs and
+<code>Vec&lt;T&gt;</code> matches your prediction.</li>
+<li>Reproduce the <code>first</code>/<code>push</code> example above.
+Read the full E0502 message, then write in one sentence what would
+happen in memory if the compiler allowed it. Then change the program so
+it compiles <em>without</em> <code>.clone()</code> (hint: shorten the
+borrow's life, or copy out only the element you need).</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>03-rust/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a> →</p>
+
+</main>
+</body>
+</html>

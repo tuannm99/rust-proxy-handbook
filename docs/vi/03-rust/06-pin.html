@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pin</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/06-pin.html">English</a></header>
+<main>
+<h1 id="pin">Pin</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vì-sao-pin-tồn-tại-self-referential-future">Vì sao Pin tồn tại:
+self-referential future</h3>
+<p>Khi một <code>async fn</code> được biến thành một struct state
+machine (xem <a href="05-async.html"><code>03-rust/05-async.md</code></a>), struct đó có
+thể borrow từ chính các field của nó. Ví dụ, một local variable ở đoạn
+đầu hàm bị borrow bởi một biểu thức <code>.await</code> ở đoạn sau, và
+cả hai cùng được lưu trong một struct do compiler sinh ra. Một struct
+như vậy không được phép di chuyển trong bộ nhớ sau khi các tham chiếu
+nội bộ đã được thiết lập, vì sau khi di chuyển, tham chiếu nội bộ vẫn
+trỏ vào vị trí cũ. <code>Pin&lt;P&gt;</code> là một wrapper quanh một
+pointer type, và nó giữ đúng một đảm bảo: đã pin rồi thì đối tượng được
+trỏ tới không di chuyển nữa (với các type không phải
+<code>Unpin</code>). Chính đảm bảo đó làm cho việc poll một
+self-referential future trở nên sound.</p>
+<pre class="rust"><code>// Conceptually, an async fn awaiting across a borrow generates something like:
+struct GeneratedFuture&lt;&#39;a&gt; {
+    local: String,
+    borrow: &amp;&#39;a str, // borrows `local`, a sibling field — self-referential
+}
+// This shape is only sound to poll if it&#39;s guaranteed never to move: hence Pin.</code></pre>
+<h3 id="unpin-trường-hợp-phổ-biến"><code>Unpin</code>: trường hợp phổ
+biến</h3>
+<p>Phần lớn các type là <code>Unpin</code> (tự động implement cho mọi
+thứ không chứa cấu trúc self-referential). Di chuyển chúng luôn ổn, và
+<code>Pin&lt;&amp;mut T&gt;</code> với <code>T: Unpin</code> hoạt động y
+hệt <code>&amp;mut T</code> (bạn còn lấy lại được
+<code>&amp;mut T</code> qua <code>Pin::get_mut</code>). Bạn chỉ cần cân
+nhắc kỹ các type <code>!Unpin</code> khi tự implement
+<code>Future</code> cho một thứ giữ tham chiếu vào chính nó. Code ứng
+dụng thông thường gần như không bao giờ viết <code>Pin</code> bằng tay;
+nó chỉ xuất hiện trong signature của <code>Future::poll</code> và trong
+code của executor.</p>
+<pre class="rust"><code>fn poll(self: std::pin::Pin&lt;&amp;mut Self&gt;, cx: &amp;mut std::task::Context&lt;&#39;_&gt;) -&gt; std::task::Poll&lt;()&gt; {
+    // `self` is guaranteed not to move again while pending
+    std::task::Poll::Pending
+}</code></pre>
+<h3
+id="pinboxdyn-futureoutput--t"><code>Pin&lt;Box&lt;dyn Future&lt;Output = T&gt;&gt;&gt;</code></h3>
+<p>Box một future rồi pin cái box đó là cách chuẩn để lưu một future nằm
+trên heap và dùng dynamic dispatch. Ví dụ: task queue của một executor
+tự viết, hoặc một hàm trả về "một future nào đó, không cần biết type cụ
+thể" mà không dùng <code>async fn</code> trong trait.
+<code>Box::pin</code> allocate trên heap và pin ngay, nên không còn câu
+hỏi giá trị có bị di chuyển trên stack về sau hay không.</p>
+<pre class="rust"><code>struct Task {
+    future: std::pin::Pin&lt;Box&lt;dyn std::future::Future&lt;Output = ()&gt; + Send&gt;&gt;,
+}
+
+let task = Task { future: Box::pin(async { /* ... */ }) };</code></pre>
+<p>Gotcha: <code>Pin</code> chỉ ngăn việc di chuyển <em>đối tượng được
+trỏ tới</em>, nó không nói gì về thread-safety. Một boxed future vẫn cần
+<code>+ Send</code> trong kiểu trait object nếu executor của bạn poll
+task từ một thread pool (executor của tokio làm vậy). Nếu lẫn hai chuyện
+này, bạn sẽ gặp một lỗi compiler về <code>Send</code> rất khó hiểu, mà
+thực ra do thiếu bound trên trait object chứ không liên quan tới bản
+thân <code>Pin</code>.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Viết một struct self-referential <code>!Unpin</code> tối giản (không
+dùng async) bằng <code>PhantomPinned</code>, pin nó bằng
+<code>Box::pin</code>, rồi xem compiler từ chối khi bạn thử di chuyển
+nó.</li>
+<li>Trong bài executor tự viết ở <a href="05-async.html"><code>03-rust/05-async.md</code></a>, định nghĩa type
+<code>Task</code> của bạn là
+<code>Pin&lt;Box&lt;dyn Future&lt;Output = ()&gt; + Send&gt;&gt;</code>
+và implement run-queue của executor xoay quanh nó.</li>
+<li>Giải thích bằng lời của bạn (một comment cũng được) vì sao
+<code>Future::poll</code> nhận
+<code>self: Pin&lt;&amp;mut Self&gt;</code> thay vì
+<code>&amp;mut self</code> thông thường. Hãy liên hệ với struct
+self-referential trong <a href="05-async.html"><code>03-rust/05-async.md</code></a>.</li>
+<li>Đọc docs của thư viện chuẩn cho <code>Pin::get_mut</code> và
+<code>Pin::new_unchecked</code>, rồi viết ra chính xác invariant nào mà
+<code>new_unchecked</code> bắt bạn phải tự giữ đúng (nó là unsafe, xem
+<a href="03-unsafe.html"><code>03-rust/03-unsafe.md</code></a>).</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="05-async.html"><code>03-rust/05-async.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="07-traits-and-generics.html"><code>03-rust/07-traits-and-generics.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

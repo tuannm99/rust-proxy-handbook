@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP Stack</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/05-http-stack/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="http-stack">HTTP Stack</h1>
+<p>Phase 5. Everything the proxy does with an HTTP message before
+deciding where to send it — parse it, route it, and the per-protocol
+behavior that makes a proxy different from an HTTP server.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-parser.html"><code>01-parser.md</code></a> — hand-writing
+an HTTP/1.1 parser: incremental parsing, framing, limits</li>
+<li><a href="02-hyper.html"><code>02-hyper.md</code></a> — hyper 1.x as a
+map: the crates, connection futures, services and why <code>Err</code>
+isn't a 500, streaming bodies and backpressure, timeouts, the pooled
+client</li>
+<li><a href="03-hop-by-hop-headers.html"><code>03-hop-by-hop-headers.md</code></a>
+— which headers must never be forwarded, and why forwarding framing
+headers builds a smuggling bug</li>
+<li><a href="04-router.html"><code>04-router.md</code></a> — matching
+method and path, precedence, and path normalization as a security
+boundary</li>
+<li><a href="05-keepalive.html"><code>05-keepalive.md</code></a> —
+persistent connections, pooling lifecycle, connection lifetime caps, the
+close/request race</li>
+<li><a href="06-static.html"><code>06-static.md</code></a> — streaming
+files, range requests, conditional requests, path traversal</li>
+<li><a href="07-compression.html"><code>07-compression.md</code></a> —
+gzip/brotli/zstd negotiation, streaming compression, BREACH</li>
+<li><a href="08-cache.html"><code>08-cache.md</code></a> — proxy caching
+semantics: directives, keys, <code>Vary</code>, poisoning</li>
+<li><a href="09-cache-stampede.html"><code>09-cache-stampede.md</code></a>
+— single-flight coalescing, stale-while-revalidate, TTL jitter</li>
+<li><a href="10-websocket.html"><code>10-websocket.md</code></a> — the
+upgrade handshake, Origin checking, framing, backpressure</li>
+<li><a href="11-grpc.html"><code>11-grpc.md</code></a> — trailers,
+streaming shapes, per-RPC load balancing, gRPC-shaped errors</li>
+<li><a href="12-vhost-routing.html"><code>12-vhost-routing.md</code></a> —
+Host/SNI routing, multi-tenant certificates, tenant isolation</li>
+</ul>
+<h2 id="reading-order">Reading order</h2>
+<p><a href="01-parser.html"><code>01-parser.md</code></a> first (it backs
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>,
+which the rest assumes you've done), then <a href="02-hyper.html"><code>02-hyper.md</code></a> before <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>
+(every later lab is built on hyper), then <a href="03-hop-by-hop-headers.html"><code>03-hop-by-hop-headers.md</code></a>
+and <a href="04-router.html"><code>04-router.md</code></a> — those two
+define what a proxy is allowed to forward and how it decides where. The
+rest are independent and map to their own labs: <a href="06-static.html"><code>06-static.md</code></a> → <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>,
+<a href="08-cache.html"><code>08-cache.md</code></a> + <a href="09-cache-stampede.html"><code>09-cache-stampede.md</code></a> → <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>, and so
+on.</p>
+<p>Eviction algorithms live in <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>; the
+normalization discipline that <a href="04-router.html"><code>04-router.md</code></a> and <a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>
+share lives in <a href="../07-security/04-normalization.html"><code>07-security/04-normalization.md</code></a>.</p>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-parser.html"><code>05-http-stack/01-parser.md</code></a> →</p>
+
+</main>
+</body>
+</html>

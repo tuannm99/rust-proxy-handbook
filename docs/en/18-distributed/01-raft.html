@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raft</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/18-distributed/01-raft.html">Tiếng Việt</a></header>
+<main>
+<h1 id="raft">Raft</h1>
+<p>Leader-based consensus — how a set of nodes agree on an ordered log
+of changes even as some fail. Out of scope for the single-instance <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>; read this only if you extend
+toward a multi-node control plane or cache (<a href="04-distributed-cache.html"><code>18-distributed/04-distributed-cache.md</code></a>).</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-problem-it-solves">The problem it solves</h3>
+<p>Consensus is getting N nodes to agree on a sequence of values despite
+crashes and network delays, such that they never disagree. It is the
+foundation under every system that stores config or coordination state
+reliably — etcd, Consul, ZooKeeper (via ZAB), CockroachDB. If your proxy
+ever needs a <em>shared, consistent</em> control plane (all instances
+agreeing on the current routing config, or on which instance owns a
+shard), Raft is the mechanism you would reach for rather than inventing
+your own.</p>
+<h3 id="the-three-pieces">The three pieces</h3>
+<p>Raft deliberately factors consensus into parts you can reason about
+separately:</p>
+<ul>
+<li><strong>Leader election.</strong> One node is leader per
+<em>term</em> (a monotonically increasing number). Followers that hear
+nothing from a leader before a randomized timeout become candidates and
+request votes; a candidate with a majority becomes leader. Randomized
+timeouts are what break symmetry so two candidates rarely tie — see <a href="03-leader-election.html"><code>18-distributed/03-leader-election.md</code></a>.</li>
+<li><strong>Log replication.</strong> Clients send changes to the
+leader, which appends them to its log and replicates to followers. An
+entry is <em>committed</em> once a majority have stored it; only then is
+it applied to the state machine and acknowledged. This is why Raft needs
+an odd cluster size (3, 5) — a majority must survive.</li>
+<li><strong>Safety.</strong> A leader only ever appends; it never
+overwrites its log. The election rules guarantee a node missing
+committed entries cannot win, so committed history is never lost.</li>
+</ul>
+<h3 id="the-quorum-arithmetic-that-governs-everything">The quorum
+arithmetic that governs everything</h3>
+<p>A cluster of <code>2f+1</code> nodes tolerates <code>f</code>
+failures, because commit requires a majority (<code>f+1</code>). Three
+nodes survive one failure; five survive two. Even numbers buy nothing —
+four nodes still only tolerate one failure but cost more coordination,
+so cluster sizes are odd.</p>
+<pre class="text"><code>3 nodes → majority 2 → tolerates 1 failure
+5 nodes → majority 3 → tolerates 2 failures</code></pre>
+<p>Gotcha: this majority requirement is also Raft's cost. Every
+committed write waits for a round-trip to a majority, so consensus is
+<em>slow</em> relative to a local operation — single-digit-thousands of
+writes/sec on a WAN cluster, not millions. Never put a per-request hot
+path through Raft. It is for control-plane state that changes rarely
+(config, membership, leadership), not for data-plane traffic.</p>
+<h3 id="do-not-implement-it-yourself">Do not implement it yourself</h3>
+<p>Raft is famous for being "understandable" relative to Paxos, and
+still notoriously subtle to implement correctly — leader completeness,
+log compaction/snapshotting, membership changes, and the exact commit
+rules each hide bugs that only surface under partition. Use a proven
+library (<code>openraft</code>, <code>raft-rs</code>) if you genuinely
+need consensus. The value of understanding it is knowing <em>when</em>
+you need it — and, far more often, recognizing when you do not.</p>
+<h3 id="when-you-almost-certainly-do-not-need-it">When you almost
+certainly do not need it</h3>
+<p>Most "distributed" needs a proxy has are weaker than consensus and
+have cheaper solutions: shared rate-limit counters use Redis (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>),
+not Raft; membership/discovery uses gossip (<a href="02-gossip.html"><code>18-distributed/02-gossip.md</code></a>) or an
+existing registry (<a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>);
+a shared cache uses consistent hashing (<a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>)
+and tolerates inconsistency. Reach for consensus only when nodes must
+<em>never</em> disagree on an ordered history.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trace a single committed write through a 3-node Raft on paper:
+client → leader append → replicate → majority ack → commit → apply.
+Identify the exact point it becomes durable.</li>
+<li>Work out the failure tolerance for 3, 4, 5, and 7 nodes and
+articulate why even sizes are wasteful.</li>
+<li>Reason about a partition: a 5-node cluster splits 3/2. Which side
+can commit, which cannot, and why does the minority side refuse rather
+than fork history?</li>
+<li>For each "distributed" need in this handbook — rate limiting (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>),
+service discovery (<a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>),
+shared cache (<a href="04-distributed-cache.html"><code>18-distributed/04-distributed-cache.md</code></a>)
+— decide whether it truly needs consensus or a weaker mechanism, and
+justify each.</li>
+<li>If and only if you extend <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> to a multi-node control
+plane: stand up a 3-node cluster with <code>openraft</code> storing the
+routing config, and kill the leader under load to watch election and
+continuity — do not hand-roll the algorithm.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>18-distributed/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-gossip.html"><code>18-distributed/02-gossip.md</code></a> →</p>
+
+</main>
+</body>
+</html>

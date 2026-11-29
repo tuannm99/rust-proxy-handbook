@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS Theory</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/22-theory/00-README.html">English</a></header>
+<main>
+<h1 id="cs-theory">CS Theory</h1>
+<p>Một lớp tham khảo, giống <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>: lý thuyết CS
+kinh điển đằng sau những gì <a href="../01-network/00-README.html"><code>01-network/</code></a>, <a href="../02-linux/00-README.html"><code>02-linux/</code></a>, và <a href="../03-rust/00-README.html"><code>03-rust/</code></a> dạy ở mức thực dụng, "đủ để
+xây một proxy". Không có thứ tự đọc — được kéo vào từ các thư mục đó khi
+cần, không đọc từ đầu tới cuối. Không có gì ở đây là bắt buộc để hoàn
+thành <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>; nó tồn tại cho
+người đọc muốn có nền tảng học thuật đằng sau phần xử lý thực dụng — lý
+thuyết deadlock đằng sau một bug lock-ordering thật, hay phần toán đằng
+sau một tham số congestion-control bạn đã tune bằng cảm tính.</p>
+<h2 id="trạng-thái-đã-viết">Trạng thái: đã viết</h2>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-deadlock.html"><code>01-deadlock.md</code></a> — bốn điều
+kiện Coffman, resource allocation graph, dining philosophers,
+prevention/avoidance/detection</li>
+<li><a href="02-sync-classics.html"><code>02-sync-classics.md</code></a> —
+producer-consumer, readers-writers, semaphore vs mutex một cách hình
+thức, bài toán barrier</li>
+<li><a href="03-page-replacement.html"><code>03-page-replacement.md</code></a> —
+FIFO, LRU, clock/second-chance, optimal (Bélády's), thrashing và mô hình
+working-set</li>
+<li><a href="04-cpu-scheduling.html"><code>04-cpu-scheduling.md</code></a>
+— FCFS, SJF/SRTF, round-robin, multi-level feedback queue, và các metric
+dùng để đánh giá chúng</li>
+<li><a href="05-congestion-control-math.html"><code>05-congestion-control-math.md</code></a>
+— tăng trưởng theo cấp số của slow start, AIMD, công thức throughput, vì
+sao Cubic/BBR tồn tại</li>
+<li><a href="06-queueing-theory.html"><code>06-queueing-theory.md</code></a> —
+Little's Law, M/M/1, vì sao "80% CPU" không phải là "20% headroom", trực
+giác Pollaczek-Khinchine</li>
+<li><a href="07-crypto-math.html"><code>07-crypto-math.md</code></a> — cấu
+trúc round của AES, Diffie-Hellman, RSA, vì sao hash là một chiều</li>
+<li><a href="08-amdahls-law.html"><code>08-amdahls-law.md</code></a> —
+trần speedup do phần tuần tự quyết định, cách đóng khung lại của
+Gustafson, vì sao tokio nhắm throughput thay vì parallelism mỗi
+request</li>
+<li><a href="09-cap-flp.html"><code>09-cap-flp.md</code></a> — CAP theorem
+chọn hai trong ba dưới partition, kết quả bất khả thi FLP, vì sao mọi hệ
+thống consensus thật dựa vào timeout</li>
+</ul>
+<h2 id="liên-kết-tới-các-phần-nào">Liên kết tới các phần nào</h2>
+<ul>
+<li><a href="01-deadlock.html"><code>01-deadlock.md</code></a> và <a href="02-sync-classics.html"><code>02-sync-classics.md</code></a> → <a href="../03-rust/04-sync.html"><code>03-rust/04-sync.md</code></a>, <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a></li>
+<li><a href="03-page-replacement.html"><code>03-page-replacement.md</code></a> →
+<a href="../02-linux/16-memory.html"><code>02-linux/16-memory.md</code></a></li>
+<li><a href="04-cpu-scheduling.html"><code>04-cpu-scheduling.md</code></a>
+→ <a href="../16-kernel/07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>,
+<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a></li>
+<li><a href="05-congestion-control-math.html"><code>05-congestion-control-math.md</code></a>
+→ <a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a></li>
+<li><a href="06-queueing-theory.html"><code>06-queueing-theory.md</code></a> → <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a></li>
+<li><a href="07-crypto-math.html"><code>07-crypto-math.md</code></a> → <a href="../01-network/06-crypto-basics.html"><code>01-network/06-crypto-basics.md</code></a>,
+<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a></li>
+<li><a href="08-amdahls-law.html"><code>08-amdahls-law.md</code></a> → <a href="../04-runtime/03-runtime-config.html"><code>04-runtime/03-runtime-config.md</code></a>,
+<a href="../04-runtime/05-runtime-comparisons.html"><code>04-runtime/05-runtime-comparisons.md</code></a>,
+<a href="../17-performance/00-README.html"><code>17-performance/</code></a></li>
+<li><a href="09-cap-flp.html"><code>09-cap-flp.md</code></a> → <a href="../18-distributed/00-README.html"><code>18-distributed/</code></a> (cả bốn
+file)</li>
+</ul>
+<p>Mỗi file thực dụng ở trên chỉ trỏ về đây cho người đọc muốn có lý
+thuyết; không file nào giả định bạn đã đọc thư mục này trước.</p>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-deadlock.html"><code>22-theory/01-deadlock.md</code></a> →</p>
+
+</main>
+</body>
+</html>

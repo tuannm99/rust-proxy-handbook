@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vòng đời một Request: Đi Qua Mọi Layer, Từ Đầu Đến Cuối</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/21-life-of-a-request.html">English</a></header>
+<main>
+<h1 id="vòng-đời-một-request-đi-qua-mọi-layer-từ-đầu-đến-cuối">Vòng đời
+một Request: Đi Qua Mọi Layer, Từ Đầu Đến Cuối</h1>
+<p>File này đi theo một lệnh
+<code>curl https://app.example.com/api</code> từ lúc bạn gõ phím đến lúc
+nhận được response, qua một reverse proxy. Mỗi bước có link về file giải
+thích nó trong thư mục này. Cuối file là một bảng "triệu chứng → layer"
+để bạn dùng khi debug. Hãy đọc file này sau khi học xong phần còn lại
+của <code>01-network/</code>. Bước nào còn mơ hồ thì link cho bạn biết
+nên quay lại file nào.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="toàn-bộ-chuyến-đi-theo-thứ-tự">Toàn bộ chuyến đi, theo thứ
+tự</h3>
+<pre class="text"><code> 1  parse URL            scheme=https host=app.example.com port=443 path=/api
+ 2  DNS                  app.example.com -&gt; 203.0.113.10           [14-dns]
+ 3  route + ARP          dst không cùng subnet -&gt; frame tới gateway [07, 08]
+ 4  NAT (router nhà)     src 192.168.1.5:51000 -&gt; 198.51.100.7:40123 [02]
+ 5  TCP handshake        SYN / SYN-ACK / ACK                        [12]
+ 6  TLS handshake        ClientHello(SNI, ALPN) ... Finished        [19]
+ 7  HTTP request         GET /api, Host: app.example.com            [15, 16]
+ 8  proxy: accept-&gt;parse-&gt;route-&gt;upstream-&gt;forward                  [05-http-stack, 06-proxy]
+ 9  response về          slow start, ACK, window                    [13]
+10  reuse hoặc close     keep-alive / FIN                           [12]</code></pre>
+<h3 id="bước-1-2-phải-có-địa-chỉ-trước-khi-gửi-packet">Bước 1-2: Phải có
+địa chỉ trước khi gửi packet</h3>
+<p>Trước khi gửi packet nào, client làm hai việc.</p>
+<p>Thứ nhất, nó parse URL. <code>https</code> cho biết port mặc định là
+443. Phần fragment (<code>#...</code>) không bao giờ được gửi đi.</p>
+<p>Thứ hai, nó resolve hostname (<a href="14-dns.html"><code>14-dns.md</code></a>). Hàm
+<code>getaddrinfo</code> tra <code>/etc/hosts</code> và cache của
+resolver local trước. Nếu không có, nó hỏi một recursive resolver. Khi
+resolver cũng chưa có trong cache, nó đi từ root, sang TLD, rồi tới
+authoritative server. Chi phí là 0 ms nếu đã có cache, khoảng 1 RTT tới
+resolver, hoặc vài RTT nếu mọi cache đều nguội. Nếu site đứng sau CDN,
+answer là một địa chỉ <strong>anycast</strong>, hoặc một địa chỉ được
+chọn theo vị trí địa lý gần client (<a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>). Sau bước
+này client có một IP và một TTL cho biết answer dùng lại được bao
+lâu.</p>
+<h3 id="bước-3-4-gửi-frame-ra-khỏi-máy-và-nat-trên-đường-đi">Bước 3-4:
+Gửi frame ra khỏi máy, và NAT trên đường đi</h3>
+<p>Client so IP đích với subnet của chính nó (<a href="02-addressing.html"><code>02-addressing.md</code></a>). IP đích
+không nằm trong subnet, nên client dùng <strong>default route</strong>
+và gửi ARP để lấy <strong>MAC của gateway</strong> (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>). Frame có MAC
+đích là gateway, còn IP packet bên trong có IP đích là server.</p>
+<p>Router nhà <strong>ghi đè source</strong>
+<code>192.168.1.5:51000</code> thành địa chỉ public của nó cùng một port
+mới. Nó lưu mapping này vào bảng, và packet chiều về được khớp lại theo
+bảng đó. Sau đó packet đi qua khoảng 10–15 router. Mỗi router giảm TTL
+đi 1, tra bảng routing bằng longest-prefix match, và tạo Ethernet header
+mới cho link kế tiếp (<a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>). Không
+router nào biết toàn bộ đường đi. Mỗi hop tự quyết định riêng. Ở phía
+server cũng có thể có một cloud load balancer làm destination NAT, hoặc
+tự kết thúc connection (<a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a>).</p>
+<h3 id="bước-5-tcp-tốn-một-rtt">Bước 5: TCP, tốn một RTT</h3>
+<p>Client gọi <code>connect()</code>. Kernel gửi <code>SYN</code> kèm
+initial sequence number và các option (MSS, window scale, SACK). SYN tới
+host của proxy và được đặt vào SYN queue của listening socket. Kernel
+reply <code>SYN+ACK</code>. Khi <code>ACK</code> của client tới,
+handshake xong và connection chuyển sang <strong>accept queue</strong>.
+Đây là chỗ <code>accept()</code> của proxy lấy nó ra (<a href="11-socket.html"><code>11-socket.md</code></a>, <a href="12-tcp.html"><code>12-tcp.md</code></a>).</p>
+<p><code>connect()</code> ở client trả về sau <strong>1 RTT</strong>.
+Server hoàn tất muộn hơn nửa RTT. Connection mới bắt đầu với congestion
+window nhỏ, khoảng 10 segment (<a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>).</p>
+<h3 id="bước-6-tls-thêm-một-rtt-với-tls-13">Bước 6: TLS, thêm một RTT
+(với TLS 1.3)</h3>
+<p>Client gửi <code>ClientHello</code>, gồm: danh sách cipher nó hỗ trợ,
+một key share, <strong>SNI</strong> = <code>app.example.com</code> và
+<strong>ALPN</strong> = <code>h2, http/1.1</code>. Proxy chọn
+certificate khớp với SNI, rồi gửi lại key share, certificate và
+<code>Finished</code>. Hai bên cùng tính ra session key (<a href="06-crypto-basics.html"><code>06-crypto-basics.md</code></a>, <a href="19-tls.html"><code>19-tls.md</code></a>).</p>
+<p>Client kiểm tra certificate chain, hostname và thời hạn hiệu lực. Kết
+quả ALPN quyết định dùng HTTP/2 hay HTTP/1.1. Tới đây ta đã tốn: DNS + 1
+RTT (TCP) + 1 RTT (TLS 1.3) mà chưa gửi byte HTTP nào. Đây chính là chi
+phí mà resumption, 0-RTT, keep-alive và QUIC (<a href="18-http3.html"><code>18-http3.md</code></a>) cố giảm.</p>
+<h3 id="bước-7-request-ở-dạng-byte">Bước 7: Request ở dạng byte</h3>
+<pre class="text"><code>GET /api HTTP/1.1\r\nHost: app.example.com\r\nAccept: */*\r\n\r\n</code></pre>
+<p>Các byte này được mã hóa thành TLS record. TCP cắt chúng thành các
+segment có kích thước ≤ MSS. Mỗi segment nằm trong một IP packet, và IP
+packet nằm trong một Ethernet frame. Với HTTP/2, cùng request đó là một
+HEADERS frame trên một stream, header được nén bằng HPACK (<a href="17-http2.html"><code>17-http2.md</code></a>).</p>
+<p>Request có thể tới proxy bị chia nhỏ hoặc dính liền với request khác.
+Vì vậy read loop của proxy phải đọc và ghép lại cho đến khi gặp
+terminator của header (<a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>,
+<a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>).</p>
+<h3 id="bước-8-bên-trong-proxy">Bước 8: Bên trong proxy</h3>
+<p><code>accept()</code> của proxy trả về, và tokio spawn một task cho
+connection này (<a href="../04-runtime/00-README.html"><code>04-runtime/</code></a>).
+Task lần lượt làm các việc sau:</p>
+<ol type="1">
+<li>Kết thúc TLS.</li>
+<li>Parse request (<a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>).</li>
+<li>Normalize request và chạy các kiểm tra bảo mật (<a href="../07-security/00-README.html"><code>07-security/</code></a>).</li>
+<li>Chọn route theo <code>Host</code> và path (<a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>).</li>
+<li>Chọn một upstream (<a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>).</li>
+<li>Lấy một upstream connection từ <strong>pool</strong>. Nếu pool không
+có sẵn thì phải mở connection mới, tốn thêm DNS + TCP (+ TLS) (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>).</li>
+<li>Bỏ các hop-by-hop header, thêm <code>X-Forwarded-For</code> (<a href="15-http.html"><code>15-http.md</code></a>).</li>
+<li>Forward request, rồi <strong>stream</strong> response về cho client,
+có backpressure xuyên suốt (<a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>).</li>
+</ol>
+<p>Nếu có lỗi ở giữa chừng, proxy trả <code>502</code>, <code>503</code>
+hoặc <code>504</code> (<a href="15-http.html"><code>15-http.md</code></a>).</p>
+<h3 id="bước-9-10-response-và-chuyện-xảy-ra-sau-đó">Bước 9-10: Response,
+và chuyện xảy ra sau đó</h3>
+<p>Response đi theo đúng đường đó nhưng ngược chiều: upstream → proxy →
+client. Hai đoạn này là hai TCP connection riêng, mỗi đoạn có window
+riêng. Với response lớn, <code>cwnd</code> tăng dần theo từng ACK. Mỗi
+ACK vừa xác nhận dữ liệu đã nhận, vừa báo cho bên gửi biết window còn
+bao nhiêu.</p>
+<p>Khi xong, connection có thể giữ mở để dùng lại (HTTP keep-alive, <a href="../05-http-stack/05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>),
+hoặc bị đóng bằng <code>FIN</code>. Bên đóng trước sẽ vào trạng thái
+<code>TIME_WAIT</code> (<a href="12-tcp.html"><code>12-tcp.md</code></a>).</p>
+<p>Hãy chú ý: suốt thời gian đó có <strong>hai</strong> connection độc
+lập, client↔︎proxy và proxy↔︎upstream. Mỗi connection có DNS, TCP state,
+TLS session, window và cách hỏng riêng. Đó là ý nghĩa của "L7 proxy" (<a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a>).</p>
+<h3 id="triệu-chứng--layer-dùng-mô-hình-để-debug">Triệu chứng → layer:
+dùng mô hình để debug</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Bạn thấy</th>
+<th>Layer / nguyên nhân khả dĩ nhất</th>
+<th>Tool đầu tiên</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Could not resolve host</code> / <code>NXDOMAIN</code></td>
+<td>DNS: sai tên, thiếu record, search-domain/<code>ndots</code></td>
+<td><code>dig</code>, <code>getent hosts</code></td>
+</tr>
+<tr class="even">
+<td>connect bị treo, rồi timeout</td>
+<td>packet bị drop: firewall, sai route, host chết, PMTUD black
+hole</td>
+<td><code>tcpdump</code> (có SYN, không có reply),
+<code>traceroute</code></td>
+</tr>
+<tr class="odd">
+<td><code>Connection refused</code> (xuất hiện ngay)</td>
+<td>tới được host, nhưng không có gì đang listen (RST)</td>
+<td><code>ss -tlnp</code> trên server</td>
+</tr>
+<tr class="even">
+<td>connect OK, rồi <code>Connection reset</code></td>
+<td>app đóng socket khi còn dữ liệu chưa đọc, hoặc middlebox gửi
+RST</td>
+<td><code>tcpdump</code>, tìm cờ <code>R</code></td>
+</tr>
+<tr class="odd">
+<td>lỗi TLS / sai cert</td>
+<td>thiếu SNI, cert hết hạn hoặc không tin cậy, ALPN không khớp</td>
+<td><code>openssl s_client -servername</code></td>
+</tr>
+<tr class="even">
+<td>response nhỏ thì ổn, response lớn thì treo</td>
+<td>MTU / PMTUD (ICMP bị chặn)</td>
+<td><code>ping -M do -s</code>, MSS clamp</td>
+</tr>
+<tr class="odd">
+<td>mọi request nhỏ đều chậm thêm ~40 ms</td>
+<td>Nagle + delayed ACK</td>
+<td><code>TCP_NODELAY</code></td>
+</tr>
+<tr class="even">
+<td>lúc đầu nhanh, truyền dữ liệu lớn thì chậm</td>
+<td>cwnd còn nhỏ, có loss, bufferbloat</td>
+<td><code>ss -ti</code>, tái hiện bằng <code>netem</code></td>
+</tr>
+<tr class="odd">
+<td><code>502</code></td>
+<td>upstream từ chối, trả response không hợp lệ, hoặc đóng sớm</td>
+<td>log của proxy, <code>ss</code> trên upstream</td>
+</tr>
+<tr class="even">
+<td><code>504</code></td>
+<td>upstream đã nhận request nhưng trả lời quá chậm</td>
+<td>chia nhỏ latency, metric của upstream</td>
+</tr>
+<tr class="odd">
+<td>hết fd, nhiều <code>CLOSE_WAIT</code></td>
+<td>app không đóng socket</td>
+<td><code>ss -tan state close-wait</code></td>
+</tr>
+<tr class="even">
+<td>nhiều <code>TIME_WAIT</code>, lỗi <code>EADDRNOTAVAIL</code></td>
+<td>connection tới upstream sống ngắn, không được reuse</td>
+<td>pool, <code>ip_local_port_range</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="gotcha-mỗi-bên-chỉ-thấy-hop-của-mình">Gotcha: mỗi bên chỉ thấy
+hop của mình</h3>
+<p>Client chỉ thấy một connection tới proxy. Upstream chỉ thấy một
+connection từ proxy. Không bên nào thấy bên kia. Vì vậy IP mà backend
+lấy từ <code>accept()</code> là IP của proxy, trừ khi bạn chủ động
+chuyển IP của client đi tiếp (<a href="15-http.html"><code>15-http.md</code></a>, <a href="20-proxy-protocol.html"><code>20-proxy-protocol.md</code></a>).</p>
+<p>Timeout cũng cộng dồn. Nếu timeout của client ngắn hơn timeout của
+proxy với upstream, client đã bỏ đi mà proxy vẫn tiếp tục làm việc cho
+nó. Distributed tracing (<a href="../08-observability/03-tracing.html"><code>08-observability/03-tracing.md</code></a>)
+sinh ra để nối các đoạn rời này lại thành một câu chuyện liền mạch.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chọn một URL. Chỉ dùng các tool trong <a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>,
+lập một timeline có số liệu cho từng bước ở trên: thời gian DNS, TCP
+connect, TLS, time to first byte, và tổng thời gian
+(<code>curl -w</code>). Sau đó đối chiếu với timestamp của
+<code>tcpdump</code> cho SYN, SYN-ACK và ClientHello.</li>
+<li>Chạy <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+trước một upstream local. Bắt cả hai phía cùng lúc
+(<code>sudo tcpdump -i lo -n 'port &lt;proxy&gt; or port &lt;upstream&gt;'</code>)
+cho một request. Xác định connection client↔︎proxy và connection
+proxy↔︎upstream. Ghi ra giấy packet nào thuộc connection nào.</li>
+<li>Chạy cùng một request hai lần qua proxy, một lần bật keep-alive tới
+upstream, một lần tắt. Bắt packet cả hai lần. Đếm số SYN/SYN-ACK/ACK dư
+ở lần tắt. Quy latency tăng thêm ra số RTT.</li>
+<li>Với mỗi hàng trong bảng triệu chứng, tự tạo lại lỗi đó trên máy bạn:
+hostname sai, port đóng, rule <code>DROP</code> bằng
+<code>iptables</code>,
+<code>iptables ... -j REJECT --reject-with tcp-reset</code>, SNI sai,
+<code>netem</code> loss/delay. Ghi lại <code>curl -v</code> và
+<code>ss</code>/<code>tcpdump</code> hiển thị gì. Mục tiêu là mỗi triệu
+chứng trở thành một "dấu vân tay" bạn nhận ra ngay.</li>
+<li>Không nhìn lại file này, viết bằng lời của bạn chuỗi sự kiện cho
+request đầu tiên tới một site HTTPS mới, đi qua một reverse proxy (bước
+1–10). Sau đó đối chiếu với file và ghi lại những gì bạn đã bỏ sót.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="20-proxy-protocol.html"><code>01-network/20-proxy-protocol.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="22-recall-and-review.html"><code>01-network/22-recall-and-review.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

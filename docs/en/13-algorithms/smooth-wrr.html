@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smooth Weighted Round Robin</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/smooth-wrr.html">Tiếng Việt</a></header>
+<main>
+<h1 id="smooth-weighted-round-robin">Smooth Weighted Round Robin</h1>
+<p>The algorithm behind nginx's <code>weight=</code> directive. <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+introduces WRR and says picks should be "interleaved rather than bursty"
+— this file is how that interleaving is actually produced.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="why-naive-wrr-is-not-good-enough">Why naive WRR is not good
+enough</h3>
+<p>The obvious weighted round robin expands weights into a list
+(<code>[a,a,a,b]</code> for weights 3 and 1) and cycles it. That
+satisfies the <em>average</em> ratio but produces a bursty sequence:
+<code>a,a,a,b,a,a,a,b</code>. Three consecutive requests hit
+<code>a</code> before <code>b</code> gets any, so <code>a</code>'s
+connection count spikes and recovers on a 4-request cycle. With larger
+weights (<code>weight=100</code> vs <code>weight=1</code>) the burst is
+100 requests long — long enough to matter for tail latency and for
+least-connection-style metrics observed by anything downstream.</p>
+<p>Smooth WRR produces <code>a,a,b,a</code> for the same weights: same
+3:1 ratio, but <code>b</code> appears as early as its weight allows.</p>
+<h3 id="the-current-weight-algorithm">The current-weight algorithm</h3>
+<p>Each upstream carries two numbers: a static <code>weight</code> (from
+config) and a mutable <code>current_weight</code>. On every pick:</p>
+<ol type="1">
+<li>Add each upstream's <code>weight</code> to its
+<code>current_weight</code>.</li>
+<li>Select the upstream with the largest
+<code>current_weight</code>.</li>
+<li>Subtract <code>total_weight</code> (the sum of all static weights)
+from the selected upstream's <code>current_weight</code>.</li>
+</ol>
+<pre class="rust"><code>struct WeightedUpstream {
+    weight: i64,          // static, from config
+    current_weight: i64,  // mutable selection state
+}</code></pre>
+<p>Step 3 is the whole trick: the winner goes deeply negative and has to
+climb back over several rounds, during which lower-weight peers get
+their turn. The sequence is provably periodic with period
+<code>total_weight</code>, and over one period each upstream is selected
+exactly <code>weight</code> times — you get the exact ratio <em>and</em>
+even spacing, with no expanded list to store.</p>
+<p>Gotcha: <code>current_weight</code> must be signed. Selecting a
+weight-1 upstream out of a pool with <code>total_weight = 100</code>
+drives its value to -99; clamping at zero (or using an unsigned type)
+destroys the ratio, because the upstream no longer has to "pay back" its
+turn before being eligible again.</p>
+<h3 id="effective-weight-and-passive-failure-response">Effective weight
+and passive failure response</h3>
+<p>nginx carries a third number, <code>effective_weight</code>, which is
+what actually gets added in step 1. On a failed request to an upstream
+it decrements that upstream's <code>effective_weight</code>; on success
+it increments it back, capped at the configured <code>weight</code>. The
+result is a load balancer that gradually sheds traffic from a degrading
+upstream and gradually restores it — without any active health check (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>)
+firing.</p>
+<p>This is <em>passive</em> health checking expressed purely as weight
+arithmetic, and it composes: the smooth-WRR selection loop is unchanged,
+it just reads a number that drifts with observed success rate.</p>
+<h3 id="cost-and-concurrency">Cost and concurrency</h3>
+<p>Selection is O(N) over the pool per request, with N = number of
+upstreams — fine for the tens-of-upstreams case a single proxy typically
+has, and cheaper in practice than it looks because the state is a small
+contiguous array. It is not lock-free: the entire pick-and-update must
+be atomic with respect to other pickers, or two concurrent requests read
+the same <code>current_weight</code> and both select the same
+upstream.</p>
+<p>Gotcha: a per-pick <code>Mutex</code> around the pool becomes the
+proxy's central contention point at high request rates — every request
+serializes on it. The usual fixes are sharding the balancer per worker
+thread (each thread keeps its own <code>current_weight</code> array,
+accepting per-thread rather than global ratio accuracy) or moving to an
+algorithm with no shared mutable state at all, like rendezvous hashing
+(<a href="rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement smooth WRR in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>
+for weights <code>[5,1,1]</code> and print the first 21 picks (three
+full periods). Confirm each period contains exactly 5/1/1 selections and
+that the weight-1 upstreams are spread out rather than adjacent.</li>
+<li>Diff it against naive expanded-list WRR on the same weights: print
+both sequences side by side and identify the longest run of identical
+picks in each.</li>
+<li>Change <code>current_weight</code> to an unsigned type (or clamp it
+at 0) and re-run — observe the ratio break, and write down why in one
+sentence.</li>
+<li>Add <code>effective_weight</code>: mark one upstream as failing 50%
+of requests, decrement/increment on failure/success, and plot the
+traffic share it receives over 1000 requests as it degrades and
+recovers.</li>
+<li>Benchmark selection under 8 concurrent tasks with a single
+<code>Mutex</code> around the pool, then with per-task sharded state;
+compare throughput and the resulting global ratio accuracy.</li>
+</ol>
+
+</main>
+</body>
+</html>

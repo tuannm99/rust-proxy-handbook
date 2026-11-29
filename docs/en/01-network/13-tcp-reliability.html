@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCP Reliability: Retransmission, Flow Control, Congestion Control</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/13-tcp-reliability.html">Tiếng Việt</a></header>
+<main>
+<h1
+id="tcp-reliability-retransmission-flow-control-congestion-control">TCP
+Reliability: Retransmission, Flow Control, Congestion Control</h1>
+<p>How TCP turns a lossy packet network into a dependable stream — and
+the knobs and failure modes a proxy operator actually meets.
+Prerequisite: <a href="12-tcp.html"><code>12-tcp.md</code></a>. The
+mathematics behind congestion control is in <a href="../22-theory/05-congestion-control-math.html"><code>22-theory/05-congestion-control-math.md</code></a>;
+this file is the mechanism and the operational consequences.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="three-separate-problems-three-separate-mechanisms">Three
+separate problems, three separate mechanisms</h3>
+<p>TCP solves, independently: <strong>loss</strong> (a packet
+disappeared — retransmit it), <strong>the receiver being slower than the
+sender</strong> (flow control: the receive window) and <strong>the
+network being slower than the sender</strong> (congestion control: the
+congestion window). A sender may have in flight at most
+<code>min(receive window, congestion window)</code> unacknowledged
+bytes. Conflating the two windows is the most common misunderstanding of
+TCP; keep them apart.</p>
+<h3 id="retransmission-timers-and-duplicate-acks">Retransmission: timers
+and duplicate ACKs</h3>
+<p>The sender keeps every unacknowledged segment. Two triggers resend
+it:</p>
+<ul>
+<li><strong>Retransmission timeout (RTO).</strong> The sender measures
+round-trip time per ACK (smoothed RTT plus variance) and sets RTO a bit
+above it (floor 200 ms on Linux). If no ACK arrives in time it resends
+and <strong>doubles</strong> the RTO (exponential backoff), up to ~15
+retries (<code>tcp_retries2</code>, on the order of 15 minutes) before
+failing the connection with <code>ETIMEDOUT</code>. A lost packet with
+nothing behind it (the tail of a transfer) can cost a whole RTO —
+hundreds of milliseconds of dead air.</li>
+<li><strong>Fast retransmit.</strong> If segment N is lost but N+1, N+2,
+N+3 arrive, the receiver keeps ACKing "still need N" (<strong>duplicate
+ACKs</strong>). Three duplicates tell the sender N is lost, not merely
+late, and it resends at once without waiting for the timer.</li>
+</ul>
+<p><strong>SACK</strong> (selective acknowledgment, negotiated in the
+SYN) lets the receiver say "I have bytes 5000–8000 and 9000–12000, the
+hole is 8000–9000," so the sender resends only the hole instead of
+everything after it. On Linux, SACK and <strong>timestamps</strong>
+(which give accurate RTT samples and guard against old duplicates) are
+on by default.</p>
+<pre class="text"><code>$ ss -ti dst 10.0.0.7
+... rto:204 rtt:3.2/1.1 mss:1448 cwnd:10 ssthresh:7 bytes_retrans:2896 retrans:0/2</code></pre>
+<p><code>retrans</code> and <code>bytes_retrans</code> are your first
+loss indicator, per connection, without needing a packet capture.</p>
+<h3 id="head-of-line-blocking">Head-of-line blocking</h3>
+<p>TCP delivers bytes <strong>in order</strong>. If segment N is lost,
+bytes after N that already arrived sit in the kernel's receive buffer,
+<strong>withheld from your application</strong> until N is
+retransmitted. Every logical stream multiplexed on that connection
+stalls together. This is the problem HTTP/2 inherits (many streams, one
+TCP connection, <a href="17-http2.html"><code>17-http2.md</code></a>) and
+the reason HTTP/3 moves to QUIC, where each stream recovers
+independently (<a href="18-http3.html"><code>18-http3.md</code></a>).</p>
+<h3 id="flow-control-the-receive-window">Flow control: the receive
+window</h3>
+<p>Every ACK carries the <strong>window</strong>: how many more bytes
+the receiver has buffer space for. The receiver's kernel buffer fills
+when your application doesn't <code>read</code> fast enough; the
+advertised window shrinks; at <strong>zero window</strong> the sender
+stops entirely and sends periodic <strong>zero-window probes</strong>.
+This is end-to-end <strong>backpressure</strong>: a slow client slows
+the proxy's <em>upstream</em> read only if your code stops reading from
+the upstream while the client-side write would block (<a href="../04-runtime/00-README.html"><code>04-runtime/</code></a>). Buffer unboundedly
+instead, and the pressure is absorbed in your process's memory — the
+classic way one slow client takes down a proxy.</p>
+<p>The 16-bit window field caps at 64 KB, far too small for fast, long
+links. <strong>Window scaling</strong> (negotiated in the SYN, a shift
+of up to 14 bits) lifts the cap to ~1 GB. The <strong>bandwidth-delay
+product</strong> (<a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>)
+is how big the window needs to be to fill a path: a 1 Gbit/s link at 100
+ms RTT needs ~12.5 MB in flight. Linux autotunes buffers up to the
+<code>tcp_rmem</code>/<code>tcp_wmem</code> maximums; setting
+<code>SO_RCVBUF</code>/ <code>SO_SNDBUF</code> explicitly
+<em>disables</em> autotuning for that socket, usually a mistake.</p>
+<h3 id="congestion-control-probing-for-the-capacity">Congestion control:
+probing for the capacity</h3>
+<p>The sender maintains a <strong>congestion window</strong>
+(<code>cwnd</code>, in segments), discovering the network's capacity by
+experiment:</p>
+<ol type="1">
+<li><strong>Slow start</strong>: begin at the initial window (10
+segments on modern Linux, ~14 KB) and <strong>double <code>cwnd</code>
+every RTT</strong> (each ACK adds one segment) until loss, or until
+<code>ssthresh</code>.</li>
+<li><strong>Congestion avoidance</strong>: past <code>ssthresh</code>,
+grow by ~1 segment per RTT.</li>
+<li><strong>On loss</strong>, cut: classic Reno halves
+<code>cwnd</code>. This is <strong>AIMD</strong> (additive increase,
+multiplicative decrease), which makes competing flows converge to a fair
+share.</li>
+</ol>
+<p>Linux defaults to <strong>Cubic</strong> (growth is a cubic function
+of time since the last loss, better on high-BDP links);
+<strong>BBR</strong> instead <em>models</em> bandwidth and RTT and
+doesn't treat loss as the main signal, doing better on lossy or
+bufferbloated paths. <code>sysctl net.ipv4.tcp_congestion_control</code>
+shows and sets it.</p>
+<p>Why a proxy cares:</p>
+<ul>
+<li>A <strong>new connection starts small.</strong> A fresh upstream
+connection sends only ~14 KB in its first RTT, however fast the link — a
+large response takes several RTTs to ramp up. This is throughput's
+argument for connection reuse, beside latency's (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>).</li>
+<li><strong>Slow-start after idle.</strong> By default Linux collapses
+<code>cwnd</code> after an idle period
+(<code>net.ipv4.tcp_slow_start_after_idle=1</code>), so a pooled
+connection that sat quiet for a few seconds <em>re-ramps</em>;
+high-throughput proxies usually disable it.</li>
+<li><strong>Bufferbloat.</strong> Oversized queues in routers hold
+seconds of data; loss-based algorithms fill them and add huge latency
+without any loss. Seeing RTT climb under load while throughput is flat
+is the signature.</li>
+</ul>
+<h3 id="nagles-algorithm-delayed-acks-and-tcp_nodelay">Nagle's
+algorithm, delayed ACKs, and TCP_NODELAY</h3>
+<p>Two sensible optimizations that interact badly.
+<strong>Nagle</strong>: if there is unacknowledged data in flight, hold
+small writes and combine them until the ACK arrives (or a full segment
+accumulates) — fewer tiny packets. <strong>Delayed ACK</strong>: the
+receiver waits (up to ~40 ms) hoping to piggyback its ACK on a reply, or
+to ACK two segments at once. Combine them: a client writes a request in
+two small pieces; the second waits for an ACK for the first, which the
+server is delaying because it's waiting for the rest of the request.
+Result: a stall of ~40 ms on every request.</p>
+<p><code>TCP_NODELAY</code> disables Nagle; proxies and RPC servers set
+it, since they already frame their writes. The opposite tool is
+<code>TCP_CORK</code>/<code>MSG_MORE</code> — "hold until I say so" — to
+assemble headers plus a <code>sendfile</code> body into full packets (<a href="../02-linux/18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>).
+The better fix is still <em>one</em> <code>write</code> (or one vectored
+write) per message rather than many small ones.</p>
+<pre class="rust"><code>stream.set_nodelay(true)?;</code></pre>
+<h3 id="gotcha-the-sysctl-graveyard">Gotcha: the sysctl graveyard</h3>
+<p>The internet is full of "TCP tuning" sysctl lists copied between
+servers. Most are obsolete or harmful (<code>tcp_tw_recycle</code>,
+<code>tcp_sack=0</code>, a huge <code>tcp_rmem</code> max on a box with
+thousands of connections — memory per connection multiplies). Tune only
+against a measurement: <code>ss -ti</code> for
+<code>retrans</code>/<code>cwnd</code>/<code>rtt</code>,
+<code>nstat -az | grep -i retrans</code> for system-wide counters, a
+before/after load test (<a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>).
+Kernel mechanisms (autotuning, queues) are in <a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Add delay to loopback:
+<code>sudo tc qdisc add dev lo root netem delay 50ms</code> (50 ms each
+way, so ~100 ms RTT). Fetch a 1 MB response from a local server with
+<code>curl -sS -o /dev/null -w '%{time_total}\n'</code> and note the
+time; with <code>ss -ti</code> during the transfer, watch
+<code>cwnd</code> grow. Remove it with
+<code>sudo tc qdisc del dev lo root</code>.</li>
+<li>Add loss: <code>sudo tc qdisc add dev lo root netem loss 2%</code>.
+Repeat the transfer; observe <code>retrans</code> in
+<code>ss -ti</code>, and find a fast retransmit in
+<code>tcpdump -n -S</code> (the same <code>seq</code> sent twice after
+three duplicate ACKs). Compare transfer time with 0% loss.</li>
+<li>Read <code>wscale</code> and <code>sackOK</code> out of a SYN in
+<code>tcpdump -n</code>, compute the maximum window it allows (65535
+&lt;&lt; wscale), then compute the BDP of a 1 Gbit/s, 50 ms path and
+compare it to the <code>net.ipv4.tcp_rmem</code> maximum.</li>
+<li>Reproduce the Nagle/delayed-ACK stall: write a scratch client that
+sends <code>"GET /"</code> and <code>" HTTP/1.1\r\n\r\n"</code> as two
+separate <code>write</code>s to a server that replies after the complete
+request, with and without <code>set_nodelay(true)</code>, and time the
+round trip; fix it a second way by assembling the request into a single
+write.</li>
+<li>Create backpressure on purpose: make a client that connects to <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> and
+sends continuously, while the server-side handler sleeps before each
+read; show the window falling to 0 in <code>tcpdump -n</code>
+(<code>win 0</code>) and the client's <code>write</code> blocking, then
+confirm the server stays at constant memory.</li>
+<li>Compare Cubic vs BBR
+(<code>sudo sysctl -w net.ipv4.tcp_congestion_control=bbr</code> if
+<code>modprobe tcp_bbr</code> works on your kernel) on a delayed, lossy
+<code>netem</code> loopback; record throughput for each and explain the
+difference in terms of what each uses as its congestion signal.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="12-tcp.html"><code>01-network/12-tcp.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="14-dns.html"><code>01-network/14-dns.md</code></a> →</p>
+
+</main>
+</body>
+</html>

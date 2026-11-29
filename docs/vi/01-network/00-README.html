@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/00-README.html">English</a></header>
+<main>
+<h1 id="network">Network</h1>
+<p>Phase 1 của lộ trình học. Đây là các protocol mà một proxy phải nói,
+từ socket lên đến HTTP/3. Hãy đọc thư mục này trước <a href="../02-linux/00-README.html"><code>02-linux/</code></a> và <a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a>, vì hai phần đó
+cần bạn đã hiểu một connection và một request thực sự là gì.</p>
+<h2 id="cách-đọc-thư-mục-này">Cách đọc thư mục này</h2>
+<p>Có hai cách dùng, tùy bạn đang ở đâu:</p>
+<ul>
+<li><strong>Chưa có nền tảng về networking:</strong> đọc mọi file dưới
+đây theo thứ tự, từ <a href="01-fundamentals.html"><code>01-fundamentals.md</code></a> đến <a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>.
+Làm <code>## Practice</code> của mỗi file trước khi sang file tiếp theo.
+Hãy coi cả thư mục là một tutorial liền mạch. Các file sau cần bạn đã
+nắm các file trước, nên đừng nhảy cóc, kể cả khi tên file nghe quen.
+File cuối, <a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>,
+nối mọi thứ lại với nhau và là bài kiểm tra xem phần còn lại đã ngấm
+chưa. Nếu bạn kể lại được nó mà không có chỗ hổng nào, tức là bạn đã làm
+chủ tài liệu.</li>
+<li><strong>Đã quen với socket, TCP và HTTP:</strong> dùng thư mục này
+như tài liệu tra cứu. Nhảy thẳng tới file nào lấp đúng lỗ hổng của bạn,
+theo thứ tự nào cũng được. Nhóm Fundamentals bên dưới là bài học từ con
+số 0 mà có lẽ bạn không cần. Nhóm "Bên dưới socket" cũng vậy, ngoại trừ
+<a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>
+nếu bạn chưa đọc packet capture thành thạo. <a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a> và <a href="06-crypto-basics.html"><code>06-crypto-basics.md</code></a> vẫn đáng
+đọc dù nền tảng của bạn mạnh. Lý do là chúng thể hiện cách nhìn riêng
+của handbook này: <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> nằm ở
+đâu trong bức tranh, và vốn từ về crypto mà <a href="19-tls.html"><code>19-tls.md</code></a> cần bạn đã biết. Đó không
+phải kiến thức networking chung mà bạn đã có sẵn từ nơi khác.</li>
+</ul>
+<h2 id="files">Files</h2>
+<p><strong>Fundamentals</strong> (bắt đầu từ đây nếu "port", "packet",
+"handshake", "NAT" hay "certificate" chưa có nghĩa chính xác với bạn.
+Mọi file bên dưới đều xây trên những gì nhóm này dạy):</p>
+<ul>
+<li><a href="01-fundamentals.html"><code>01-fundamentals.md</code></a>: mô
+hình phân layer, mô hình client-server, và mục lục dẫn tới năm file bên
+dưới</li>
+<li><a href="02-addressing.html"><code>02-addressing.md</code></a>: IP
+address, port, CIDR notation, NAT (SNAT/DNAT/CGNAT), kiến thức routing
+cơ bản</li>
+<li><a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>: ảo
+giác byte stream, packet/segment/datagram, TCP so với UDP, handshake như
+một pattern</li>
+<li><a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>:
+latency, bandwidth, throughput, RTT, bandwidth-delay product</li>
+<li><a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a>:
+forward proxy và reverse proxy, L4 và L7, NAT gateway, API gateway, CDN,
+sidecar. <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> nằm ở đâu trong
+bức tranh này</li>
+<li><a href="06-crypto-basics.html"><code>06-crypto-basics.md</code></a>:
+mã hóa symmetric/asymmetric, hashing, HMAC, digital signature,
+certificate/PKI. Đây là kiến thức nền mà <a href="19-tls.html"><code>19-tls.md</code></a> và các file về identity
+trong <a href="../07-security/00-README.html"><code>07-security/</code></a> cần bạn đã
+biết</li>
+</ul>
+<p><strong>Bên dưới socket</strong> (các layer dưới TCP: về mặt vật lý,
+một packet đi từ A đến B như thế nào, và làm sao để <em>nhìn thấy</em>
+nó. Hãy đọc nhóm này trước phần protocol, vì mọi Practice bên dưới đều
+dùng các tool này):</p>
+<ul>
+<li><a href="07-link-layer.html"><code>07-link-layer.md</code></a>:
+encapsulation, Ethernet, MAC, switch, ARP, MTU, VLAN/bridge/veth</li>
+<li><a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>: IPv4
+header, TTL, routing theo longest-prefix, fragmentation và PMTUD, ICMP,
+IPv6</li>
+<li><a href="09-udp.html"><code>09-udp.md</code></a>: datagram so với
+stream, những thứ UDP không cho bạn, amplification, vì sao QUIC được xây
+trên UDP</li>
+<li><a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>:
+đọc <code>tcpdump</code>, <code>ss</code>, <code>ip</code>,
+<code>curl -v</code>, <code>dig</code>, <code>openssl s_client</code>.
+Đây là các tool mà mọi Practice đều dùng</li>
+</ul>
+<p><strong>Protocols:</strong></p>
+<ul>
+<li><a href="11-socket.html"><code>11-socket.md</code></a>:
+bind/listen/accept, socket option, <code>SO_REUSEADDR</code></li>
+<li><a href="12-tcp.html"><code>12-tcp.md</code></a>: segment và sequence
+number, handshake, state machine, FIN so với RST,
+<code>TIME_WAIT</code>, keepalive</li>
+<li><a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>:
+retransmission, SACK, head-of-line blocking, flow control, congestion
+control, Nagle</li>
+<li><a href="14-dns.html"><code>14-dns.md</code></a>: hệ thống phân cấp,
+<code>getaddrinfo</code> thực sự làm gì, wire format, caching,
+<code>ndots</code>, rebinding</li>
+<li><a href="15-http.html"><code>15-http.md</code></a>: ngữ nghĩa HTTP gồm
+cấu trúc của một message, <code>Host</code>, method, status code,
+validator, cookie, các header forwarding</li>
+<li><a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>:
+grammar của HTTP/1.1 ở mức byte: request line, quy tắc header, quy tắc
+độ dài body, chunked coding, và khi từ chối thì trả status nào</li>
+<li><a href="17-http2.html"><code>17-http2.md</code></a>: vòng đời stream,
+trạng thái HPACK, flow control, Rapid Reset</li>
+<li><a href="18-http3.html"><code>18-http3.md</code></a>: QUIC, demux trên
+UDP, QPACK, chi phí congestion, Alt-Svc</li>
+<li><a href="19-tls.html"><code>19-tls.md</code></a>: handshake, SNI,
+ALPN, session resumption</li>
+<li><a href="20-proxy-protocol.html"><code>20-proxy-protocol.md</code></a>: giữ
+lại IP thật của client khi đứng sau một load balancer khác</li>
+</ul>
+<p><strong>Capstone:</strong></p>
+<ul>
+<li><a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>:
+một HTTPS request đi qua reverse proxy, qua mọi layer theo thứ tự, kèm
+bảng debug từ triệu chứng sang layer</li>
+</ul>
+<p><strong>Review:</strong></p>
+<ul>
+<li><a href="22-recall-and-review.html"><code>22-recall-and-review.md</code></a>:
+bộ khung mười hai sự thật, câu hỏi theo từng file, hình vẽ lại từ trí
+nhớ, thí nghiệm dự đoán rồi chạy. Dùng theo lịch 1/3/7/21 ngày để kiến
+thức nhớ lâu</li>
+</ul>
+<h2 id="bước-tiếp-theo">Bước tiếp theo</h2>
+<p>Hãy đọc nhóm Fundamentals trước nếu bạn cần, vì mọi phần còn lại đều
+dựa vào nó.</p>
+<ul>
+<li><a href="11-socket.html"><code>11-socket.md</code></a> + <a href="12-tcp.html"><code>12-tcp.md</code></a> là nền cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>.</li>
+<li><a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>
+là nền cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>.</li>
+<li><a href="15-http.html"><code>15-http.md</code></a> là nền cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>.</li>
+<li><a href="19-tls.html"><code>19-tls.md</code></a> là nền cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/07-tls"><code>labs/07-tls</code></a>.</li>
+<li><a href="17-http2.html"><code>17-http2.md</code></a> và <a href="18-http3.html"><code>18-http3.md</code></a> là nền cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/08-http2"><code>labs/08-http2</code></a> và <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/09-http3"><code>labs/09-http3</code></a>.</li>
+</ul>
+<p>Phần OS của cùng câu chuyện nằm ở <a href="../02-linux/00-README.html"><code>02-linux/</code></a>: process, kernel, bộ nhớ,
+file, và Linux networking stack (netfilter, namespace). Cơ chế TCP phía
+kernel nằm ở <a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>.
+Phần toán cổ điển đằng sau congestion control và queueing nằm ở <a href="../22-theory/00-README.html"><code>22-theory/</code></a>.</p>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

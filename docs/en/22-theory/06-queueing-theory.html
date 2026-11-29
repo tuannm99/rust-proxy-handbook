@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queueing Theory</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/22-theory/06-queueing-theory.html">Tiếng Việt</a></header>
+<main>
+<h1 id="queueing-theory">Queueing Theory</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="littles-law-the-one-formula-that-explains-everything-downstream-of-it">Little's
+Law: the one formula that explains everything downstream of it</h3>
+<p><code>L = λW</code> — the average number of items in a system
+(<code>L</code>) equals the average arrival rate (<code>λ</code>) times
+the average time an item spends in the system (<code>W</code>). It holds
+for <em>any</em> stable queueing system regardless of arrival
+distribution, service distribution, or number of servers, which is
+exactly why it's the single most load-bearing formula in capacity
+planning: knowing request rate and target latency tells you exactly how
+many in-flight requests your proxy must be able to hold.</p>
+<pre class="text"><code>L = λ * W
+example: λ = 1000 req/s, target W = 50ms = 0.05s  =&gt;  L = 50 in-flight requests</code></pre>
+<p>This is the precise, quantitative version of <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>'s
+"bound by time, not by count" advice — Little's Law is what tells you
+<em>which</em> count corresponds to your actual time bound, instead of
+guessing a queue depth.</p>
+<h3 id="the-mm1-queue-the-simplest-model-worth-knowing-by-name">The
+M/M/1 queue: the simplest model worth knowing by name</h3>
+<p>"M/M/1" means Markovian (memoryless, exponential) arrivals, Markovian
+service times, 1 server. Its closed-form results — average wait time,
+average queue length — are all expressed in terms of
+<code>ρ = λ/μ</code> (utilization: arrival rate over service rate), and
+every one of them blows up as <code>ρ → 1</code>.</p>
+<pre class="text"><code>M/M/1 average wait in queue: Wq = ρ / (μ(1 - ρ))</code></pre>
+<p>Read that denominator: as utilization <code>ρ</code> approaches 1
+(the server is "almost" at full capacity), wait time diverges toward
+infinity — not linearly, not gracefully, but as a vertical
+asymptote.</p>
+<h3
+id="why-were-only-at-80-cpu-we-have-headroom-is-dangerously-wrong">Why
+"we're only at 80% CPU, we have headroom" is dangerously wrong</h3>
+<p>Plug <code>ρ = 0.8</code> versus <code>ρ = 0.95</code> into the M/M/1
+formula: wait time doesn't grow by roughly the same ratio as utilization
+did — it grows explosively, because the formula's denominator is
+<code>(1-ρ)</code>, and <code>1-0.95 = 0.05</code> is four times smaller
+than <code>1-0.8 = 0.2</code> while the numerator grows too —
+<code>Wq</code> goes from <code>4/μ</code> to <code>19/μ</code>, nearly
+5x the wait for under 20% more load. This is the rigorous backing for <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>'s
+entire premise (queueing near saturation is a latency trap) and for why
+capacity planning targets utilization well below 100% — "well below,"
+quantified, means staying far enough from the asymptote that small
+arrival-rate fluctuations don't produce huge latency swings.</p>
+<h3
+id="variability-makes-it-worse-the-pollaczek-khinchine-intuition">Variability
+makes it worse: the Pollaczek-Khinchine intuition</h3>
+<p>Real service times aren't exponential — they're often more variable
+(a cache hit takes 1ms, a cache miss takes 200ms, per <a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>'s
+bimodal example). The M/G/1 result (Pollaczek-Khinchine formula) shows
+wait time grows with the <em>variance</em> of service time, not just its
+mean — two systems with identical average service time but different
+variance have different queueing behavior, which is the formal reason <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+recommends applying adaptive concurrency limits per class of
+similarly-costed work rather than globally.</p>
+<h3 id="multiple-servers-change-the-shape-not-the-cliff">Multiple
+servers change the shape, not the cliff</h3>
+<p>An M/M/c queue (c parallel servers, e.g. c worker threads) delays the
+same blow-up to higher utilization and smooths it somewhat (the basis of
+the Erlang-C formula used in call-center staffing), but the qualitative
+shape — wait time diverging as aggregate utilization approaches 1 —
+doesn't go away. Adding workers or threads buys headroom, not
+immunity.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Using Little's Law, compute the in-flight request capacity <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> needs to hold for a target p99
+latency and an expected request rate of your choosing — write the number
+down as an actual capacity-planning input.</li>
+<li>Implement a tiny M/M/1 simulation (Poisson arrivals, exponential
+service time) and empirically measure average wait time at
+<code>ρ = 0.5, 0.8, 0.9, 0.95, 0.99</code> — plot it and confirm the
+blow-up shape matches the formula.</li>
+<li>Repeat the simulation with a fixed (non-exponential) service time
+instead of exponential, holding the same mean, and compare wait times
+against the M/M/1 case at the same <code>ρ</code> — connect the
+difference to the Pollaczek-Khinchine intuition about variance.</li>
+<li>Load-test <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+at increasing request rates and plot observed p50/p99 latency against
+measured utilization; identify where the curve starts bending toward the
+theoretical asymptote.</li>
+<li>Revisit <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>'s
+adaptive concurrency limiting section and explain, using this file's
+formulas, why targeting a fixed utilization set-point (rather than a
+fixed request count) is the theoretically grounded choice.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="05-congestion-control-math.html"><code>22-theory/05-congestion-control-math.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="07-crypto-math.html"><code>22-theory/07-crypto-math.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

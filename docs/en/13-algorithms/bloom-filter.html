@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloom Filter</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/bloom-filter.html">Tiếng Việt</a></header>
+<main>
+<h1 id="bloom-filter">Bloom Filter</h1>
+<p><a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a> uses a
+Bloom filter as a "doorkeeper" to keep one-hit-wonders out of its
+frequency sketch. This file covers the structure itself: fast, tiny,
+probabilistic <em>membership</em> testing with no false negatives.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-structure-and-the-guarantee">The structure and the
+guarantee</h3>
+<p>An <code>m</code>-bit array and <code>k</code> independent hash
+functions. <strong>Insert</strong>: set bits <code>h_1(key) % m</code>,
+..., <code>h_k(key) % m</code>. <strong>Query</strong>: report "possibly
+present" if all <code>k</code> bits are set, "definitely absent"
+otherwise.</p>
+<pre class="rust"><code>struct BloomFilter {
+    bits: Vec&lt;u64&gt;, // m bits, packed
+    k: usize,
+}
+// insert/query both compute k hash positions and set/check bits</code></pre>
+<p>Because insertion only ever sets bits, a query can never produce a
+false <em>negative</em> — if the bits say absent, the key was never
+inserted, full stop. It can produce a false <em>positive</em>: enough
+other keys' bits happened to cover this key's positions by
+coincidence.</p>
+<h3
+id="sizing-the-false-positive-rate-is-a-knob-not-an-accident">Sizing:
+the false-positive rate is a knob, not an accident</h3>
+<p>For <code>n</code> expected insertions, the optimal number of hash
+functions is <code>k = (m/n) * ln(2)</code>, and the resulting
+false-positive rate is approximately <code>(1 - e^(-kn/m))^k</code>.
+Concretely: 10 bits per expected element with the optimal <code>k</code>
+(~7) gives roughly a 1% false-positive rate, independent of what the
+keys actually are. Decide the acceptable false-positive rate first, then
+size <code>m</code> and <code>k</code> from it — don't pick round
+numbers and hope.</p>
+<h3 id="where-it-earns-its-place-in-this-handbook">Where it earns its
+place in this handbook</h3>
+<ul>
+<li><strong>TinyLFU's doorkeeper</strong> (<a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a>): a key must
+appear twice before it's counted in the frequency sketch, and the Bloom
+filter is the cheap first-appearance check.</li>
+<li><strong>A first-pass IP/rule blocklist check</strong> (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>,
+<a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>):
+checking a large deny-list is often dominated by "the common case is not
+on the list" — a Bloom filter in front of the real lookup answers
+"definitely not blocked" for most traffic in O(k) with no memory access
+outside the filter itself, and only falls through to the expensive real
+check on a possible hit.</li>
+</ul>
+<h3 id="gotcha-no-removal-and-no-over-capacity">Gotcha: no removal, and
+no over-capacity</h3>
+<p>A plain Bloom filter cannot un-set a bit for one key without possibly
+breaking membership for every other key that also set that bit — removal
+needs a different structure (a <strong>counting Bloom filter</strong>,
+which uses small counters instead of single bits, at proportionally more
+memory). And a filter sized for <code>n</code> elements that receives
+significantly more than <code>n</code> insertions sees its
+false-positive rate climb sharply past the number you designed for —
+size for your actual expected cardinality, and monitor actual insertions
+against it if that number can grow unbounded.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement a Bloom filter sized for a chosen <code>n</code> and
+false-positive target; empirically measure the actual false-positive
+rate against a <code>HashSet</code> ground truth and confirm it matches
+the formula.</li>
+<li>Use it as a doorkeeper in front of your <a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a> frequency
+sketch (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>)
+and confirm one-hit-wonder keys never reach the sketch.</li>
+<li>Build a first-pass check in front of an IP blocklist (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a> or <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>) and
+measure the fraction of allowed traffic that the Bloom filter resolves
+without touching the real list.</li>
+<li>Deliberately insert well past your sized <code>n</code> and
+re-measure the false-positive rate to see the degradation the sizing
+formula predicts.</li>
+</ol>
+
+</main>
+</body>
+</html>

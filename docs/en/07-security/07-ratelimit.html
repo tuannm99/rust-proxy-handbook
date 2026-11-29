@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rate Limiting</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/07-security/07-ratelimit.html">Tiếng Việt</a></header>
+<main>
+<h1 id="rate-limiting">Rate Limiting</h1>
+<p>Token Bucket, Leaky Bucket.</p>
+<p>The algorithms themselves (lazy refill, GCRA, lock-free counters,
+sliding windows) are covered in <a href="../13-algorithms/token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>,
+<a href="../13-algorithms/sliding-window.html"><code>13-algorithms/sliding-window.md</code></a>,
+and <a href="../13-algorithms/leaky-bucket.html"><code>13-algorithms/leaky-bucket.md</code></a>.
+This file is the policy layer: what to count, what to do when the limit
+is hit, and what happens when the limiter itself fails.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="token-bucket">Token Bucket</h3>
+<p>A bucket holds up to <code>capacity</code> tokens, refilling at
+<code>rate</code> tokens/sec; each request consumes one token, and is
+rejected (or delayed) if none are available. Naturally allows bursts up
+to <code>capacity</code> while enforcing an average rate over time —
+this is why it's the more common choice for API rate limiting (bursty
+client traffic is normal and shouldn't be punished as long as the
+average holds).</p>
+<pre class="rust"><code>struct TokenBucket {
+    capacity: f64,
+    tokens: f64,
+    rate_per_sec: f64,
+    last_refill: std::time::Instant,
+}
+
+impl TokenBucket {
+    fn try_consume(&amp;mut self, now: std::time::Instant) -&gt; bool {
+        let elapsed = now.duration_since(self.last_refill).as_secs_f64();
+        self.tokens = (self.tokens + elapsed * self.rate_per_sec).min(self.capacity);
+        self.last_refill = now;
+        if self.tokens &gt;= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}</code></pre>
+<p>Gotcha: refill lazily (as above, on each check) rather than with a
+background timer per client — a timer per rate-limited key doesn't scale
+to millions of clients.</p>
+<h3 id="leaky-bucket">Leaky Bucket</h3>
+<p>Models a queue that drains (leaks) at a constant rate; requests
+enqueue and are processed at that fixed rate, or are dropped if the
+queue is full. Unlike token bucket, it smooths output to a strictly
+constant rate rather than allowing bursts — appropriate when the
+<em>downstream</em> system truly can't handle bursts (e.g. protecting a
+fixed-capacity legacy backend), less appropriate for "fair API usage"
+limiting where bursts are fine.</p>
+<h3 id="choosing-the-key-the-decision-that-actually-matters">Choosing
+the key: the decision that actually matters</h3>
+<p>The algorithm is the easy part. <em>What you count per</em>
+determines whether the limiter protects you or just annoys your
+users.</p>
+<p><strong>Source IP</strong> is the default and has two specific
+failure modes. Shared addresses (CGNAT, corporate NAT, a university) put
+thousands of users behind one key, so a limit sized for one person
+throttles all of them — the same shared-address problem as <a href="08-ip-filtering.html"><code>08-ip-filtering.md</code></a>.</p>
+<p>And the IPv6 case is worse in the opposite direction: an attacker
+typically gets a <strong>/64 allocation, which is 2^64
+addresses</strong>. Keying on the full 128-bit address means every
+single request can carry a fresh key, and your per-IP limiter never
+triggers even once — while your bucket map grows without bound. Key IPv6
+on the <strong>/64 prefix</strong> (sometimes /56, depending on what
+your customers are actually assigned), not the full address. A limiter
+that's been in production for years can have this hole and nobody
+notices until an attacker uses it.</p>
+<p><strong>Authenticated identity</strong> (API key, user ID from
+validated claims — <a href="01-auth.html"><code>01-auth.md</code></a>) is
+strictly better where available: it's stable, it's not shared, and it's
+what your business rules are actually expressed in. The catch is that
+auth runs after the limiter in some designs, so you need both — a cheap
+IP-based limit in front to protect the auth path itself, and a real
+per-identity limit behind it.</p>
+<p><strong>Route</strong> should almost always be part of the key. One
+global limit per client means a burst of cheap requests consumes the
+budget that a single expensive endpoint needed (<a href="09-ddos.html"><code>09-ddos.md</code></a>). Limit
+<code>/search</code> separately from <code>/health</code>.</p>
+<p>Gotcha: whatever you key on, that key comes from attacker-controlled
+data and indexes a map. Bound it, per <a href="../13-algorithms/token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>'s
+section on key growth — this is the same memory-exhaustion vector, and
+the /64 mistake above turns it from theoretical into trivially
+exploitable.</p>
+<h3 id="not-every-request-costs-the-same">Not every request costs the
+same</h3>
+<p>A single "1 request = 1 token" model prices a 2 KB health check the
+same as a report that pins a CPU for 400ms. Cost-based limiting charges
+tokens proportional to actual cost: a static value per route (cheap and
+usually enough), or tokens deducted <em>after</em> the fact based on
+measured upstream time or response bytes — which lets a client's next
+request be throttled by what their last one actually cost.</p>
+<p>Gotcha: post-hoc charging means a client can always exceed the limit
+by exactly one expensive request, since the cost isn't known until it's
+done. That's acceptable for cost <em>smoothing</em> and useless as a
+hard ceiling — pair it with a concurrency cap per route if a single
+request can hurt you.</p>
+<h3 id="per-client-vs-global-limits">Per-client vs global limits</h3>
+<p>Per-client (per API key / per IP) limiting needs a keyed map of
+buckets — watch memory growth (evict idle entries) and use a sharded map
+(<code>dashmap</code>) to avoid one global lock becoming the bottleneck
+under high concurrency. Global limits (protect the whole fleet
+regardless of client) are a single shared bucket/counter and are
+comparatively easy.</p>
+<p>Run both. Per-client limits enforce fairness; a global limit is what
+actually protects the upstream, because "10,000 clients each within
+their limit" can still exceed capacity. The global one should be sized
+from measured capacity (<a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>),
+not chosen as a round number.</p>
+<h3 id="what-to-return-when-you-reject">What to return when you
+reject</h3>
+<p><code>429 Too Many Requests</code>, with <code>Retry-After</code>
+giving the seconds until capacity exists. GCRA (<a href="../13-algorithms/token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>)
+yields that number exactly; a token bucket computes it as
+<code>(1 - tokens) / rate</code>.</p>
+<p>Beyond that, the <code>RateLimit-Limit</code> /
+<code>RateLimit-Remaining</code> / <code>RateLimit-Reset</code> header
+family (the IETF draft that GitHub, Stripe and others already ship in
+some form) lets well-behaved clients pace themselves <em>before</em>
+being rejected — which is far more effective at reducing load than
+rejecting them after the fact, since a client that knows it has 3
+requests left will slow down and one that doesn't will hammer you until
+it gets a 429.</p>
+<p>Gotcha: a 429 must be cheap. If rejecting costs a database lookup, a
+log write with full request context, and a rendered error page, an
+attacker gets a better cost ratio from being rate-limited than from
+being served (<a href="09-ddos.html"><code>09-ddos.md</code></a>). Reject
+early in the pipeline, log at a sampled rate rather than every
+occurrence.</p>
+<p>Gotcha: make sure your own clients don't retry 429s immediately. A
+retry storm of rejected requests is exactly the load the limit exists to
+prevent — see <a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>;
+<code>Retry-After</code> is there to be honored.</p>
+<h3 id="distributed-rate-limiting">Distributed rate limiting</h3>
+<p>A single proxy instance's in-memory bucket only limits traffic
+through <em>that instance</em>. With N proxy replicas behind another LB,
+a per-client limit of "100 req/s" becomes "100*N req/s" unless replicas
+coordinate — either via a shared store (Redis with atomic
+<code>INCR</code>+<code>EXPIRE</code>, or a Lua/token-bucket script) or
+by accepting the approximation and dividing the limit by N. Coordinating
+on every request adds a network round trip per request — usually
+mitigated by batching/local caching with periodic sync, trading strict
+accuracy for latency.</p>
+<p>Three approaches, with the trade stated honestly:</p>
+<ul>
+<li><strong>Divide by N.</strong> Zero coordination cost, and wrong
+whenever traffic isn't evenly distributed — which is exactly the case
+under consistent hashing or when one client's connections land on one
+replica. A client entitled to 100 req/s gets 20 because they happened to
+hit one replica.</li>
+<li><strong>Shared store on every request.</strong> Accurate, and adds a
+network RTT plus a hard dependency to the hot path of every single
+request.</li>
+<li><strong>Local buckets with periodic async sync.</strong> Each
+replica enforces locally and reconciles its counters with the shared
+store every few hundred milliseconds. Briefly permissive during the sync
+window, no latency on the request path, and this is what most production
+systems actually do.</li>
+</ul>
+<p>Gotcha: the shared store is now a dependency that can fail, and you
+must decide in advance which way. <strong>Fail open</strong> (allow when
+Redis is down) keeps the site up and removes your protection at the
+worst possible moment. <strong>Fail closed</strong> (reject when Redis
+is down) turns a cache outage into a site outage. The usual answer is to
+fail open <em>to the local limiter</em> — keep enforcing each replica's
+own local budget, which is approximately "divide by N" behavior, so a
+coordination outage degrades accuracy instead of removing the limit or
+the service. Decide this deliberately and test it; discovering it during
+an incident is how "the rate limiter was down" becomes "the site was
+down."</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>,
+implement the <code>TokenBucket</code> above keyed by source IP with a
+<code>dashmap</code>. <strong>Done when</strong> a client exceeding the
+rate gets rejected and a client within it never is.</li>
+<li>Fix the key. <strong>Done when</strong> IPv6 clients are keyed on
+the /64 prefix — prove it with a test that sends from 10,000 distinct
+addresses within one /64 and confirms they share a bucket, after first
+watching the /128 version let all 10,000 through.</li>
+<li>Add route to the key and per-route limits from config. <strong>Done
+when</strong> a burst on <code>/health</code> doesn't consume the budget
+for <code>/search</code>.</li>
+<li>Return proper 429s with <code>Retry-After</code> and the
+<code>RateLimit-*</code> headers. <strong>Done when</strong>
+<code>Retry-After</code> is accurate to within a second of when capacity
+actually returns — verify by sleeping exactly that long and confirming
+the next request succeeds.</li>
+<li>Add idle-bucket eviction and a bounded map. <strong>Done
+when</strong> filling the map with 1M synthetic keys plateaus in memory
+rather than growing, and active clients' buckets are never evicted out
+from under them.</li>
+<li>Add a global limit alongside the per-client ones, sized from a real
+load test. <strong>Done when</strong> 10,000 individually-compliant
+clients are collectively capped at your measured upstream capacity.</li>
+<li>Add cost-based charging for one expensive route. <strong>Done
+when</strong> a client calling the expensive endpoint exhausts their
+budget proportionally faster than one calling a cheap endpoint.</li>
+<li>Run two instances and demonstrate the multiplication. <strong>Done
+when</strong> you can show a client getting 2x their limit; then
+implement local buckets with periodic sync to a shared store and show it
+converging near 1x.</li>
+<li>Kill the shared store mid-test. <strong>Done when</strong> the proxy
+keeps serving traffic with local enforcement still active — neither
+unlimited nor rejecting everything — and a metric records that it is
+running degraded.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="06-waf.html"><code>07-security/06-waf.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

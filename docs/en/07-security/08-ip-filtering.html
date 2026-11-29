@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IP Filtering</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/07-security/08-ip-filtering.html">Tiếng Việt</a></header>
+<main>
+<h1 id="ip-filtering">IP Filtering</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="allowdeny-lists-and-cidr-matching">Allow/deny lists and CIDR
+matching</h3>
+<p>Filter by source IP against a list of CIDR blocks (e.g.
+<code>10.0.0.0/8</code> for internal, or a vendor's published egress
+ranges). Match by computing whether the IP's bits, masked by the CIDR
+prefix length, equal the network's bits — don't reinvent this by hand,
+use <code>ipnet</code> or std's
+<code>Ipv4Addr</code>/<code>Ipv6Addr</code> bit operations, and always
+support both v4 and v6 (a v4-only allowlist is trivially bypassed by an
+attacker with v6 connectivity if the listener accepts both).</p>
+<pre class="rust"><code>fn ip_in_cidr(ip: std::net::Ipv4Addr, network: std::net::Ipv4Addr, prefix_len: u8) -&gt; bool {
+    let mask = u32::MAX.checked_shl(32 - prefix_len as u32).unwrap_or(0);
+    u32::from(ip) &amp; mask == u32::from(network) &amp; mask
+}</code></pre>
+<p>Note the <code>checked_shl</code> — shifting a <code>u32</code> by 32
+is undefined-behavior territory in C and a panic in debug Rust, and
+<code>/0</code> is a real CIDR people write. That single edge case is
+why "just use <code>ipnet</code>" is the right call in production
+code.</p>
+<h3 id="the-ipv4-mapped-ipv6-trap">The IPv4-mapped IPv6 trap</h3>
+<p>A dual-stack listener (bound to <code>::</code> with
+<code>IPV6_V6ONLY</code> off, which is the common default) reports an
+IPv4 client's address as an IPv4-<em>mapped</em> IPv6 address:
+<code>::ffff:10.0.0.1</code>, not <code>10.0.0.1</code>. Compare that
+against your <code>10.0.0.0/8</code> rule as a v6 address and it does
+not match — silently.</p>
+<p>Which direction that breaks depends on the list, and both are bad: an
+<em>allowlist</em> stops matching and locks out every legitimate IPv4
+client; a <em>denylist</em> stops matching and lets every banned IPv4
+client straight through. The second is a security hole that no test with
+a v6 client will ever reveal.</p>
+<pre class="rust"><code>// normalize once, at the boundary, before any rule is consulted
+fn canonical(ip: std::net::IpAddr) -&gt; std::net::IpAddr {
+    match ip {
+        std::net::IpAddr::V6(v6) =&gt; match v6.to_ipv4_mapped() {
+            Some(v4) =&gt; std::net::IpAddr::V4(v4),
+            None =&gt; std::net::IpAddr::V6(v6),
+        },
+        v4 =&gt; v4,
+    }
+}</code></pre>
+<p>Gotcha: use <code>to_ipv4_mapped()</code>, not the older
+<code>to_ipv4()</code>. The latter also converts
+IPv4-<em>compatible</em> addresses (<code>::1.2.3.4</code>, a deprecated
+format) and, notoriously, maps <code>::1</code> to <code>0.0.0.1</code>
+— so a loopback connection can come out the other side looking like some
+arbitrary public address.</p>
+<h3 id="matching-against-large-lists">Matching against large lists</h3>
+<p>A linear scan over CIDRs is fine for the dozen entries in a
+hand-written config, and wrong for a threat-intel feed with 100k blocks
+evaluated on every request. The right structure is a prefix trie over
+address bits — which is exactly <a href="../13-algorithms/radix-tree.html"><code>13-algorithms/radix-tree.md</code></a>'s
+structure with a fixed 32- or 128-bit key — giving O(prefix length)
+lookup independent of list size. The <code>ip_network_table</code> crate
+implements this; the kernel's own FIB does the same thing for
+routing.</p>
+<p>Gotcha: rebuild the trie on config reload and swap it atomically (<a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>'s
+<code>ArcSwap</code> pattern) rather than mutating it under a lock —
+request-path reads should never block on a list update.</p>
+<h3 id="trusting-forwarded-for-headers-only-from-known-proxies">Trusting
+forwarded-for headers only from known proxies</h3>
+<p><code>X-Forwarded-For</code> (or the PROXY protocol header, see <a href="../01-network/20-proxy-protocol.html"><code>01-network/20-proxy-protocol.md</code></a>)
+is client-supplied data unless you strip and re-set it yourself at a
+trust boundary. If your proxy blindly trusts whatever
+<code>X-Forwarded-For</code> value arrives, any client can claim to be
+<code>127.0.0.1</code> or an allowlisted internal IP and bypass IP
+filtering entirely.</p>
+<p>The correct model: only trust forwarded-address headers when the
+<em>immediate TCP peer</em> is itself a known, trusted upstream load
+balancer (check the actual socket peer address against a trusted-proxies
+list); otherwise, ignore the header and use the real peer address, or
+strip the header entirely before it reaches your filtering logic.</p>
+<h3 id="parsing-x-forwarded-for-correctly">Parsing X-Forwarded-For
+correctly</h3>
+<p>The header is a comma-separated list that each hop <em>appends</em>
+to, so it reads <code>client, proxy1, proxy2</code> — and every entry to
+the left of your trusted hops was written by someone you don't trust. An
+attacker sends <code>X-Forwarded-For: 127.0.0.1</code> and your CDN
+appends the real address, producing <code>127.0.0.1, 203.0.113.9</code>.
+Taking the <strong>leftmost</strong> entry — the obvious reading of "the
+original client" — hands the attacker their chosen value.</p>
+<p>The correct algorithm is <strong>rightmost-untrusted</strong>: walk
+the list from the right, skipping entries that are in your trusted-proxy
+set; the first entry that isn't trusted is the real client. Everything
+left of it is attacker-controlled and must be discarded, not logged as
+fact.</p>
+<p>Gotcha: also handle the malformed cases, because they are how the
+parser gets bypassed — an entry that isn't a valid IP, an IPv6 address
+with a port in brackets (<code>[2001:db8::1]:443</code>), whitespace
+variants, and a 50-entry list designed to make you allocate. Reject
+rather than guess, and cap the number of entries you'll parse.</p>
+<p>Gotcha: RFC 7239's <code>Forwarded: for=...;proto=...;by=...</code>
+header is the standardized version of the same thing, with its own
+quoting rules. If you accept both, make sure they can't disagree — an
+attacker supplying one and the CDN supplying the other is another parser
+differential (<a href="05-request-smuggling.html"><code>05-request-smuggling.md</code></a>).</p>
+<h3 id="ip-spoofing-caveats">IP spoofing caveats</h3>
+<p>Source IP spoofing on TCP is hard in practice (the 3-way handshake
+means a spoofed-source SYN can't complete a real connection without
+seeing the SYN-ACK), which is why IP allowlisting is meaningfully strong
+for TCP-based protocols — but it's the <em>forwarded-header</em> trust
+boundary above that's the actually-exploitable gap in most real
+incidents, not raw IP spoofing.</p>
+<h3 id="what-ip-filtering-fundamentally-cannot-do">What IP filtering
+fundamentally cannot do</h3>
+<p>Worth being clear-eyed about, because IP blocking is often reached
+for as a general-purpose defense and is weak as one:</p>
+<ul>
+<li><strong>Addresses are shared.</strong> Carrier-grade NAT puts
+thousands of mobile users behind one address; blocking it blocks a city.
+University and corporate networks are the same.</li>
+<li><strong>Addresses are cheap.</strong> A cloud account rents a new
+one for cents, and residential-proxy services rent millions of real
+consumer IPs specifically to defeat this control.</li>
+<li><strong>Addresses are reassigned.</strong> A block you added today
+lands on an unrelated customer next month, and nobody remembers why the
+rule exists.</li>
+</ul>
+<p>So: allowlists are strong (a short, known set of peers, e.g. admin
+endpoints or partner integrations), denylists are weak and temporary.
+Treat a denylist entry as a rate-limiting or incident-response tool with
+a TTL, not as a permanent security control, and pair it with <a href="07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+which degrades far more gracefully against shared addresses.</p>
+<h3 id="dynamic-bans-and-bounding-them">Dynamic bans, and bounding
+them</h3>
+<p>The useful form of a denylist is generated, not written: a client
+that trips the rate limiter or WAF repeatedly gets a temporary ban,
+which avoids re-running expensive checks on traffic you've already
+judged.</p>
+<p>Two constraints make this safe. Every entry needs a
+<strong>TTL</strong> (minutes to hours), both because addresses are
+shared and because a permanent autoban list is an eventual
+self-inflicted outage. And the table must be <strong>bounded</strong> —
+it is keyed by attacker-controlled data, so an unbounded map is the
+memory-exhaustion vector described in <a href="../13-algorithms/count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>.
+Cap it and evict (LRU, or oldest-TTL first) rather than growing.</p>
+<h3 id="where-to-enforce-proxy-or-kernel">Where to enforce: proxy or
+kernel</h3>
+<p>By the time your proxy evaluates a rule, it has completed a TCP
+handshake and usually a TLS handshake — the expensive parts — for a peer
+you're about to reject. That's fine for policy decisions on normal
+traffic and useless against a flood, where the cost per rejected
+connection is exactly what the attacker is spending your budget on.</p>
+<p>Volumetric blocking belongs lower:
+<code>nftables</code>/<code>ipset</code> in the kernel, or XDP at the
+driver (<a href="../16-kernel/10-xdp.html"><code>16-kernel/10-xdp.md</code></a>),
+where a packet is dropped before the stack allocates a socket. The
+proxy's role is to <em>decide</em> (it has the application context) and
+push the decision down, which is exactly the feedback loop <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a> and <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> build.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>, implement CIDR
+allow/deny against the real TCP peer address using <code>ipnet</code>,
+for both v4 and v6. <strong>Done when</strong> a <code>/0</code> rule
+doesn't panic and per-family rules match correctly.</li>
+<li>Bind a dual-stack listener and connect over IPv4. <strong>Done
+when</strong> you've seen the peer address arrive as
+<code>::ffff:...</code> and confirmed your v4 rules silently fail to
+match — then add <code>canonical()</code> normalization and confirm they
+match.</li>
+<li>Add <code>trusted_proxies</code> and the rightmost-untrusted XFF
+algorithm. <strong>Done when</strong> a request from an untrusted peer
+carrying <code>X-Forwarded-For: 127.0.0.1</code> is filtered on its real
+address, and a request through a trusted proxy with
+<code>1.2.3.4, &lt;trusted&gt;</code> resolves to
+<code>1.2.3.4</code>.</li>
+<li>Fuzz the XFF parser with malformed input (non-IPs, bracketed v6 with
+ports, 10k entries, embedded whitespace). <strong>Done when</strong>
+none of it panics, allocates unboundedly, or produces a trusted verdict
+— see <a href="../12-testing/02-fuzzing.html"><code>12-testing/02-fuzzing.md</code></a>.</li>
+<li>Swap linear CIDR matching for a prefix trie and load a 100k-entry
+list. <strong>Done when</strong> per-request match latency is flat
+between a 10-entry and a 100k-entry list, and a config reload swaps the
+table without blocking request-path reads.</li>
+<li>Add TTL'd dynamic bans driven by rate-limit violations, with a
+bounded table. <strong>Done when</strong> a banned client is rejected
+before the rate limiter runs, the ban expires on schedule, and filling
+the table with 1M synthetic addresses plateaus in memory instead of
+growing.</li>
+<li>(Stretch) Wire PROXY protocol v2 parsing (<a href="../01-network/20-proxy-protocol.html"><code>01-network/20-proxy-protocol.md</code></a>)
+as a structured alternative to XFF. <strong>Done when</strong> the real
+client IP is recovered from the binary header and a connection
+<em>without</em> the expected header on a PROXY-protocol listener is
+rejected rather than parsed as HTTP.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a> →</p>
+
+</main>
+</body>
+</html>

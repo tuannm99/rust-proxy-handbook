@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaky Bucket</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/leaky-bucket.html">English</a></header>
+<main>
+<h1 id="leaky-bucket">Leaky Bucket</h1>
+<p><a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+giới thiệu leaky bucket như "một queue xả với tốc độ không đổi." File
+này nói về hai cách câu đó thực sự được implement, vì chúng hành xử rất
+khác nhau dưới tải.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="dạng-meter-leaky-bucket-là-token-bucket-lộn-ngược">Dạng meter:
+leaky bucket là token bucket lộn ngược</h3>
+<p>Cách diễn giải "leaky bucket như một đồng hồ đo" theo dõi một mực
+nước tăng lên ở mỗi request và rút (rò rỉ) với tốc độ không đổi; một
+request bị từ chối nếu nó sẽ làm tràn capacity của bucket.</p>
+<pre class="rust"><code>struct LeakyBucketMeter {
+    level: f64,       // mực &quot;nước&quot; hiện tại
+    capacity: f64,
+    leak_rate: f64,   // đơn vị rút mỗi giây
+    last_leak: std::time::Instant,
+}
+
+impl LeakyBucketMeter {
+    fn try_add(&amp;mut self, now: std::time::Instant, cost: f64) -&gt; bool {
+        let elapsed = now.duration_since(self.last_leak).as_secs_f64();
+        self.level = (self.level - elapsed * self.leak_rate).max(0.0);
+        self.last_leak = now;
+        if self.level + cost &lt;= self.capacity {
+            self.level += cost;
+            true
+        } else {
+            false
+        }
+    }
+}</code></pre>
+<p>Về mặt toán học đây là ảnh gương của token bucket (đổ đầy so với rút
+cạn, từ chối-khi-đầy so với từ chối-khi-rỗng) và cho ra <em>cùng</em>
+quyết định accept/reject như token bucket với cùng capacity và rate —
+xem GCRA trong <a href="token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>.
+Nếu bạn đã có một token bucket đúng, bạn không cần implement riêng dạng
+này; nó tồn tại chủ yếu vì tài liệu của các nhà cung cấp (AWS, tài liệu
+quota của GCP, một số API gateway) mô tả limiter của họ theo cách
+này.</p>
+<h3
+id="dạng-queue-leaky-bucket-là-một-buffer-bị-rate-limiting-không-phải-một-meter">Dạng
+queue: leaky bucket là một buffer bị rate limiting, không phải một
+meter</h3>
+<p>Cách diễn giải còn lại là một queue FIFO có giới hạn thật sự, được
+một process nền rút ra với tốc độ cố định, mỗi lần một request:</p>
+<pre class="rust"><code>struct LeakyBucketQueue&lt;T&gt; {
+    queue: std::collections::VecDeque&lt;T&gt;,
+    capacity: usize,
+    drain_interval: std::time::Duration,
+}
+// enqueue: từ chối nếu queue.len() == capacity, ngược lại push_back
+// một task chạy theo chu kỳ cố định pop một item và forward nó xuống dưới</code></pre>
+<p>Đây là một đảm bảo về bản chất khác với dạng meter: nó <strong>làm
+mượt output về đúng một tốc độ không đổi</strong> — phía dưới không bao
+giờ thấy nhiều hơn một request mỗi <code>drain_interval</code>, bất kể
+input bùng nổ (bursty) tới đâu, miễn là queue còn chỗ. Cả token bucket
+lẫn dạng meter của leaky bucket đều <em>cho phép</em> một burst đi qua
+ngay lập tức tới giới hạn capacity; dạng queue thì không bao giờ. Dùng
+nó cụ thể khi thứ đang được bảo vệ thực sự không thể hấp thụ một burst
+(một backend cũ với capacity cố định, một thiết bị phần cứng chỉ xử lý
+một request tại một thời điểm) thay vì cho "sử dụng API công bằng," nơi
+burst thường không sao.</p>
+<h3
+id="failure-mode-thật-của-dạng-queue-latency-không-phải-rejection">Failure
+mode thật của dạng queue: latency, không phải rejection</h3>
+<p>Một meter/token-bucket đầy sẽ từ chối ngay lập tức với một 429. Một
+<em>queue</em> leaky bucket đầy có thể được cấu hình để hoặc từ chối khi
+đầy (queue có giới hạn) hoặc block caller cho tới khi có chỗ — và phiên
+bản blocking biến một vấn đề rate-limit thành một vấn đề latency: ở
+<code>capacity = 1000</code> và <code>drain_rate = 10/giây</code>, một
+request thấy queue đầy sẽ chờ tới 100 giây trước khi được phục vụ hoặc
+timeout. Điều này thường tệ hơn cho caller so với một 429 ngay lập tức,
+vì timeout của chính caller có thể nổ trước, và suốt thời gian chờ nó
+vẫn giữ một connection/thread mở.</p>
+<p>Gotcha: một queue <em>không giới hạn</em> loại bỏ hoàn toàn trường
+hợp rejection và biến quá tải kéo dài thành tăng trưởng bộ nhớ vô hạn
+<em>và</em> latency vô hạn cùng lúc — queue không "rò rỉ" đủ nhanh để
+theo kịp, và không gì ngăn nó lớn thêm. Luôn giới hạn queue, và ưu tiên
+từ chối khi queue đầy hơn là block caller trong ngữ cảnh proxy, nơi mỗi
+task bị block giữ tài nguyên (một connection, một task) suốt thời gian
+chờ.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>,
+implement dạng meter và xác nhận, trên một timeline request có kịch bản,
+nó accept/reject giống hệt implementation <a href="token-bucket.html"><code>token-bucket.md</code></a> của bạn với
+capacity/rate tương ứng.</li>
+<li>Implement dạng queue với một <code>VecDeque</code> có giới hạn và
+một task nền rút theo chu kỳ cố định; thêm một <code>try_enqueue</code>
+từ chối ngay khi đầy.</li>
+<li>Chứng minh trực tiếp sự khác biệt về làm mượt: bắn một burst
+<code>2 * capacity</code> request vào cả token bucket lẫn leaky-bucket
+queue của bạn, và vẽ (hoặc chỉ in ra, có timestamp) khi nào mỗi request
+được cho qua — token bucket cho qua ngay <code>capacity</code> request
+đầu tiên, queue rỉ ra tất cả chúng theo <code>drain_rate</code>.</li>
+<li>Đổi dạng queue thành block-cho-tới-khi-có-chỗ thay vì
+từ-chối-khi-đầy, đo thời gian chờ tệ nhất ở capacity/rate bạn đã chọn,
+và viết ra vì sao bạn sẽ hoặc sẽ không ship hành vi đó trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>.</li>
+</ol>
+
+</main>
+</body>
+</html>

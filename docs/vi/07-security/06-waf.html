@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WAF Engine</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/07-security/06-waf.html">English</a></header>
+<main>
+<h1 id="waf-engine">WAF Engine</h1>
+<p>Rule engine, signature, anomaly scoring.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="thiết-kế-rule-engine">Thiết kế rule engine</h3>
+<p>Một rule của WAF match một phần nào đó của request (path, header,
+query string, body) với một pattern và thực hiện một hành động (block,
+log, score). Model rule như dữ liệu, không phải code, để chúng có thể
+được cập nhật mà không cần redeploy proxy:</p>
+<pre class="rust"><code>struct Rule {
+    id: u32,
+    target: RuleTarget,       // Path, Header(String), Query, Body
+    pattern: regex::Regex,
+    action: RuleAction,       // Block, Log, Score(i32)
+}</code></pre>
+<p>Gotcha: chạy regex của mọi rule trên mọi body của mọi request là tốn
+kém — sắp xếp rule theo thứ tự rẻ-trước (kiểm tra path/header trước
+regex body) và short-circuit ngay khi gặp match <code>Block</code> đầu
+tiên.</p>
+<p>Gotcha: rule được load từ config là input gần-attacker cho
+<em>compiler</em> regex của bạn, không chỉ cho matcher. Thực thi một
+giới hạn kích thước sau khi compile và từ chối một rule set xấu ngay tại
+thời điểm load, giữ nguyên rule set trước đó đang chạy (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+— một WAF làm sập proxy vì một lỗi gõ trong file rule là một outage tự
+gây ra. Xem <a href="../13-algorithms/regex-engine.html"><code>13-algorithms/regex-engine.md</code></a>
+cho khía cạnh ReDoS của việc này, đây là lý do crate <code>regex</code>
+của Rust (linear-time, không backtracking) là engine đúng ở đây còn
+<code>fancy-regex</code> thì không.</p>
+<h3 id="phát-hiện-dựa-trên-signature">Phát hiện dựa trên signature</h3>
+<p>Match trực tiếp các pattern tấn công đã biết (ví dụ
+<code>' OR '1'='1</code> cho SQLi, <code>&lt;script&gt;</code> cho XSS,
+<code>../../</code> cho path traversal) — chính xác và nhanh, nhưng chỉ
+bắt được các tấn công khớp với một signature đã biết; dễ dàng bị bypass
+bởi kẻ tấn công thay đổi encoding/case/whitespace, nên signature cần
+normalization (URL-decode, lowercase, gộp whitespace) được áp dụng nhất
+quán trước khi match.</p>
+<h3 id="normalization-là-nơi-waf-thực-sự-thất-bại">Normalization là nơi
+WAF thực sự thất bại</h3>
+<p>Signature match theo byte, nên ai quyết định <em>byte nào</em> được
+match sẽ quyết định WAF có hoạt động hay không. Việc này bị lệch một
+chút so với cách parse của chính upstream — decode depth, Unicode,
+charset, tham số trùng tên nào trong hai tham số được tính — là cách gần
+như mọi WAF bypass thực tế hoạt động, và đó là một khoảng trống cấu trúc
+vĩnh viễn chứ không phải một bug bạn sửa một lần là xong.</p>
+<p>Đây là một topic đủ lớn để có file riêng của nó, và nó được chia sẻ
+với routing (<a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>)
+và framing (<a href="05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>):
+xem <a href="04-normalization.html"><code>07-security/04-normalization.md</code></a>.
+Không có gì trong file này hoạt động nếu cái đó sai.</p>
+<h3 id="body-inspection-chi-phí-và-giới-hạn-cứng">Body inspection: chi
+phí và giới hạn cứng</h3>
+<p>Các rule cần toàn bộ body cùng lúc (một regex với ngữ cảnh không giới
+hạn, parse JSON để kiểm tra một field) đồng nghĩa với việc phải buffer
+nó, và buffer bị giới hạn bởi lượng memory bạn sẵn sàng chi cho mỗi
+request đồng thời. Signature dạng literal thì không cần vậy. Chúng có
+thể được match trên một stream (phần tiếp theo), giữ memory phẳng. Với
+việc kiểm tra có buffer, đây là ràng buộc giống hệt với retry buffering
+(<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>),
+và cả hai nên dùng chung một giới hạn thay vì mỗi bên giữ bản sao riêng
+của mình.</p>
+<p>Quyết định không thể tránh khỏi là chuyện gì xảy ra với một body lớn
+hơn giới hạn:</p>
+<ul>
+<li><strong>Fail open</strong> (chuyển tiếp mà không kiểm tra): kẻ tấn
+công thêm padding để vượt quá giới hạn của bạn và bypass WAF hoàn toàn,
+mỗi lần.</li>
+<li><strong>Fail closed</strong> (từ chối): một upload lớn hợp pháp nhận
+413.</li>
+</ul>
+<p>Không cái nào là "đúng" — nhưng fail-open là một bypass <em>im
+lặng</em> còn fail-closed là một lỗi hiện rõ, nên mặc định đóng và tạo
+các route riêng, đã xác thực cho upload lớn. Nếu bạn fail open, hãy cảnh
+báo về nó; một sự gia tăng đột ngột các body quá khổ tự nó là một dấu
+hiệu tấn công.</p>
+<h3 id="match-signature-literal-trên-một-body-dạng-stream">Match
+signature literal trên một body dạng stream</h3>
+<p>Body đến dưới dạng các chunk, và một signature có thể nằm vắt qua hai
+chunk (<code>...UNION SE</code> | <code>LECT...</code>). Match từng
+chunk riêng lẻ sẽ bỏ sót nó, và attacker có thể cố tình sắp đặt chỗ cắt
+đó. Có hai cách xử lý mà không cần buffer toàn bộ body:</p>
+<ul>
+<li><strong>Mang state của automaton qua các chunk.</strong> State hiện
+tại của một automaton Aho-Corasick <em>chính là</em> "prefix dài nhất
+của một pattern bất kỳ mà tôi vừa thấy" (<a href="../13-algorithms/aho-corasick.html"><code>13-algorithms/aho-corasick.md</code></a>).
+Đưa chunk 1 vào từng byte, giữ lại state cuối, và bắt đầu chunk 2 từ
+state đó thay vì từ start state, thì một signature bị cắt đôi vẫn được
+tìm thấy y như body liền mạch. Trong crate <code>aho-corasick</code>,
+<code>AhoCorasick::find</code> ở mức cao luôn bắt đầu lại từ đầu. Trait
+mức thấp <code>aho_corasick::automaton::Automaton</code>, được implement
+bởi <code>aho_corasick::dfa::DFA</code> và các kiểu <code>nfa</code>,
+cung cấp <code>start_state</code>, <code>next_state</code>,
+<code>is_match</code> và <code>match_pattern</code>, đủ mọi thứ cần
+thiết để mang một <code>StateID</code> từ chunk này sang chunk kế.
+Memory cho mỗi request: một state ID.</li>
+<li><strong>Cửa sổ chồng lấn.</strong> Giữ lại
+<code>max_pattern_len - 1</code> byte cuối của mỗi chunk
+(<code>AhoCorasick::max_pattern_len()</code>) và quét chúng nối với
+chunk kế tiếp. Cách này đơn giản hơn, nhưng bạn phải loại bỏ các match
+bị tìm thấy hai lần trong vùng chồng lấn.</li>
+</ul>
+<p>Quyết định mà điều này buộc bạn đưa ra là <strong>khi nào chuyển tiếp
+một chunk lên upstream</strong>. Nếu bạn chuyển chunk 1 ngay khi quét
+xong và match hoàn tất ở chunk 2, thì một phần của cuộc tấn công đã tới
+upstream. Bạn có thể giữ lại <code>max_pattern_len - 1</code> byte cuối
+của mỗi chunk cho tới khi chunk kế đến (latency có giới hạn, memory có
+giới hạn), đảm bảo không bao giờ có thứ gì khớp bị chuyển tiếp. Hoặc bạn
+chấp nhận chuyển tiếp một phần, và khi có match thì hủy request lên
+upstream và bỏ connection upstream đó (framing của nó giờ không còn xác
+định, xem <a href="05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>),
+rồi trả <code>403</code> cho client.</p>
+<p>Gotcha: normalization gặp cùng vấn đề ranh giới chunk. Một
+percent-escape bị cắt thành <code>%2</code> | <code>7</code> chỉ decode
+ra <code>'</code> nếu decoder cũng mang state qua các chunk. Hãy đặt một
+decoder dạng stream trước matcher dạng stream. Đừng decode từng chunk
+riêng lẻ.</p>
+<h3 id="anomaly-scoring">Anomaly scoring</h3>
+<p>Thay vì block cứng cho mỗi rule, mỗi rule match cộng thêm điểm;
+request chỉ bị block khi <em>tổng</em> điểm vượt một ngưỡng. Đây là
+model cốt lõi của ModSecurity (OWASP Core Rule Set) — nó giảm false
+positive từ bất kỳ rule đơn lẻ nào quá rộng, đổi lại là khó suy luận hơn
+("vì sao cái này bị block?" cần cộng xem rule nào đã kích hoạt).</p>
+<p>CRS thêm một nút điều chỉnh thứ hai lên trên: <strong>paranoia
+level</strong>, nơi mức cao hơn bật thêm các rule ngày càng aggressive
+hơn (và dễ false-positive hơn). Mô hình vận hành là tăng dần paranoia
+level và hạ dần ngưỡng, đo false positive ở mỗi bước, thay vì deploy cấu
+hình nghiêm ngặt nhất rồi mới phát hiện nó phá vỡ traffic hợp lệ nào
+trong production.</p>
+<p>Gotcha: luôn log các rule ID và điểm số góp phần khi block. Một quyết
+định block mà bạn không thể giải thích sau đó là một quyết định bạn
+không thể tune, và "WAF block một khách hàng và không ai nói được vì
+sao" là cách WAF bị tắt vĩnh viễn.</p>
+<h3 id="false-positive-mới-là-rủi-ro-thật-sự">False positive mới là rủi
+ro thật sự</h3>
+<p>Threat model mà mọi người mang tới WAF là "kẻ tấn công lọt qua".
+Outage mà nó thực sự gây ra là "WAF block traffic hợp lệ" — một rule quá
+rộng khớp với dữ liệu bình thường của khách hàng (một cái tên có dấu
+nháy đơn, một đoạn code trong ticket support, một blob base64 tình cờ
+chứa <code>../</code>) âm thầm phá vỡ một tính năng, và vì việc block
+xảy ra ở edge, application log không cho thấy gì cả.</p>
+<p>Biện pháp giảm thiểu chuẩn là chạy mọi rule set mới ở <strong>chế độ
+chỉ phát hiện</strong> trước: score và log, không bao giờ block. So sánh
+những gì <em>lẽ ra</em> đã bị block với traffic thật trong vài ngày,
+tune, rồi mới enforce. Đây là một quy trình canary (<a href="../09-architecture/06-canary-deploy.html"><code>09-architecture/06-canary-deploy.md</code></a>)
+áp dụng cho security rule, và bỏ qua nó là cách một bản cập nhật rule
+thường ngày biến thành một sự cố.</p>
+<p>Gotcha: chế độ chỉ phát hiện phải chạy qua đúng code path như chế độ
+block, chỉ khác nhau ở hành động cuối cùng. Một "dry run" path riêng bỏ
+qua normalization hoặc short-circuit khác đi sẽ không cho bạn biết gì về
+việc enforcement thực sự sẽ làm gì.</p>
+<h3 id="hiệu-năng-prefilter-trước-khi-match">Hiệu năng: prefilter trước
+khi match</h3>
+<p>Chạy một rule set hàng trăm regex trên mọi request là linear theo số
+lượng rule, và nó nằm trên hot path của mọi request bạn phục vụ. Hai
+cách sửa mang tính cấu trúc, cả hai đều nằm trong <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>:</p>
+<ul>
+<li>Trích ra các chuỗi con literal bắt buộc và quét chúng trước bằng một
+multi-pattern matcher (<a href="../13-algorithms/aho-corasick.html"><code>13-algorithms/aho-corasick.md</code></a>).
+Phần lớn traffic vô hại không chứa cái nào trong số đó và không bao giờ
+chạm tới regex.</li>
+<li>Compile các pattern còn sống sót vào một <code>RegexSet</code> duy
+nhất (<a href="../13-algorithms/regex-engine.html"><code>13-algorithms/regex-engine.md</code></a>)
+để P pattern chỉ tốn một lượt quét, không phải P lượt.</li>
+</ul>
+<p>Gotcha: đo tầng WAF tách riêng khỏi tổng latency của request (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>).
+Nếu gộp vào một con số tổng, một WAF thêm 8ms ở p50 và 200ms ở p99 trên
+body lớn trông giống như chậm chung chung thay vì một tầng có thể tune
+riêng.</p>
+<h3 id="tự-xây-so-với-dùng-một-cái-thật">Tự xây so với dùng một cái
+thật</h3>
+<p>Viết một rule engine đồ chơi ở đây có giá trị để hiểu cách request
+inspection khớp vào pipeline của một proxy (xem <a href="../09-architecture/01-components.html"><code>09-architecture/01-components.md</code></a>)
+và chi phí hiệu năng của nó. Với bất cứ thứ gì hướng ra internet, ưu
+tiên nhúng một engine được maintain — Coraza (Go, tương thích OWASP CRS,
+có câu chuyện FFI Rust) hoặc shell ra ModSecurity — thay vì tin tưởng
+một signature set tự viết tay để bao phủ traffic tấn công thực tế.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm lần lượt theo thứ tự sau.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>,
+implement <code>Rule</code>/<code>RuleTarget</code> với 5-10 signature
+viết cứng (SQLi, XSS, path traversal). <strong>Done when</strong> một
+payload rõ ràng trong query string bị block và traffic bình thường đi
+qua.</li>
+<li>Làm qua các bài tập của <a href="04-normalization.html"><code>07-security/04-normalization.md</code></a>
+với rule engine này. <strong>Done when</strong> các cách bypass
+mixed-case, double-encoded, và tham số trùng lặp đều bị bắt, và router
+cùng WAF đọc chung một dạng canonical.</li>
+<li>Thêm anomaly scoring với trọng số theo từng rule và một ngưỡng; log
+các rule ID góp phần khi block. <strong>Done when</strong> một match
+trọng số trung bình đơn lẻ được cho qua và hai cái cộng lại thì block,
+với cả hai rule ID trong dòng log.</li>
+<li>Thêm chế độ chỉ phát hiện như một flag trên cùng code path.
+<strong>Done when</strong> một request đáng lẽ bị block được log kèm
+điểm số và chuyển tiếp nguyên vẹn, và đổi một giá trị config sẽ enforce
+nó.</li>
+<li>Thêm body inspection với một giới hạn buffer dùng chung và hành vi
+fail-closed. <strong>Done when</strong> một payload trong giới hạn bị
+bắt, một body quá khổ nhận 413 thay vì đi qua mà không kiểm tra, và
+trường hợp quá khổ tăng metric riêng của nó.</li>
+<li>Thêm một Aho-Corasick literal prefilter trước một
+<code>RegexSet</code>. <strong>Done when</strong> bạn có thể báo cáo tỷ
+lệ request vô hại không bao giờ chạm regex, và một benchmark ở 10 / 100
+/ 1000 rule cho thấy latency gần như phẳng thay vì linear theo số
+rule.</li>
+<li>Benchmark tầng WAF bật so với tắt dưới tải, như một metric riêng.
+<strong>Done when</strong> bạn có số liệu p50 và p99 cho riêng tầng này,
+cả với body nhỏ lẫn lớn, và có thể chỉ ra rule nào chiếm ưu thế.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux/OS Fundamentals</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/01-fundamentals.html">Tiếng Việt</a></header>
+<main>
+<h1 id="linuxos-fundamentals">Linux/OS Fundamentals</h1>
+<p>Lesson one of the OS path, and the one every later file leans on. It
+assumes nothing: if you already know what an operating system does, skim
+it in twenty minutes; if not, read it twice and do the Practice before
+moving on. An OS looks like a hundred unrelated topics (processes,
+memory, files, signals, containers) until you see that they are all
+answers to one question — <em>how do many programs safely share one
+machine?</em> — so this file gives you that question and the map
+first.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="what-an-operating-system-is-for">What an operating system is
+for</h3>
+<p>A computer has a few physical resources: CPU cores, RAM, disks,
+network cards, a clock. Many programs want them at once, and none should
+be able to wreck the others. The <strong>operating system</strong> does
+three jobs:</p>
+<ol type="1">
+<li><strong>Multiplex</strong> each resource among many programs (give
+each the illusion of its own CPU and its own memory).</li>
+<li><strong>Abstract</strong> the hardware behind simple, uniform ideas,
+so you never program a disk controller or network card directly.</li>
+<li><strong>Protect</strong>: stop one program from reading or
+corrupting another's memory or the kernel itself.</li>
+</ol>
+<p>Every topic in this directory is one row of this table:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Hardware</th>
+<th>What the OS turns it into</th>
+<th>You use it through</th>
+<th>Read</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CPU</td>
+<td><strong>process / thread</strong>, scheduled in turns</td>
+<td><code>fork</code>, <code>clone</code>, <code>exec</code></td>
+<td><a href="03-processes-and-threads.html"><code>03-processes-and-threads.md</code></a>,
+<a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a>,
+<a href="12-cpu-scheduling.html"><code>12-cpu-scheduling.md</code></a></td>
+</tr>
+<tr class="even">
+<td>RAM</td>
+<td><strong>virtual memory</strong>: a private address space</td>
+<td><code>mmap</code>, <code>brk</code>, plain pointers</td>
+<td><a href="08-memory-basics.html"><code>08-memory-basics.md</code></a>,
+<a href="16-memory.html"><code>16-memory.md</code></a></td>
+</tr>
+<tr class="odd">
+<td>Disk</td>
+<td><strong>files</strong> and directories</td>
+<td><code>open</code>, <code>read</code>, <code>write</code></td>
+<td><a href="06-filesystem-and-vfs.html"><code>06-filesystem-and-vfs.md</code></a></td>
+</tr>
+<tr class="even">
+<td>Network card</td>
+<td><strong>sockets</strong></td>
+<td><code>socket</code>, <code>bind</code>, <code>connect</code></td>
+<td><a href="../01-network/11-socket.html"><code>01-network/11-socket.md</code></a></td>
+</tr>
+<tr class="odd">
+<td>Clock</td>
+<td>time and timers</td>
+<td><code>clock_gettime</code>, <code>timerfd</code></td>
+<td><a href="11-time-and-timers.html"><code>11-time-and-timers.md</code></a></td>
+</tr>
+<tr class="even">
+<td>Other programs</td>
+<td>pipes, signals, shared memory</td>
+<td><code>pipe</code>, <code>kill</code>, <code>mmap</code></td>
+<td><a href="10-ipc.html"><code>10-ipc.md</code></a>, <a href="17-signals.html"><code>17-signals.md</code></a></td>
+</tr>
+<tr class="odd">
+<td>Who may do what</td>
+<td>users, permissions</td>
+<td><code>chmod</code>, capabilities</td>
+<td><a href="07-users-permissions-capabilities.html"><code>07-users-permissions-capabilities.md</code></a></td>
+</tr>
+<tr class="even">
+<td>Limits and isolation</td>
+<td>rlimits, <strong>namespaces, cgroups</strong></td>
+<td><code>setrlimit</code>, containers</td>
+<td><a href="20-limits-and-proc.html"><code>20-limits-and-proc.md</code></a>, <a href="13-containers.html"><code>13-containers.md</code></a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="the-software-stack-and-what-linux-means">The software stack, and
+what "Linux" means</h3>
+<p>From bottom to top: <strong>hardware</strong>, the
+<strong>kernel</strong>, <strong>system libraries</strong>
+(<code>libc</code> wraps syscalls into functions like
+<code>read()</code>), and <strong>programs</strong> (your shell,
+<code>curl</code>, your proxy). Strictly, <strong>Linux is only the
+kernel</strong>; a <em>distribution</em> (Ubuntu, Debian, Alpine)
+bundles that kernel with <code>libc</code>, a package manager, and
+thousands of programs. This explains real-world differences: Alpine uses
+<code>musl</code> instead of <code>glibc</code> (so DNS and some
+behavior differ, <a href="../01-network/14-dns.html"><code>01-network/14-dns.md</code></a>), a
+container ships its own userland but shares the host's kernel (<a href="13-containers.html"><code>13-containers.md</code></a>), and
+<code>uname -r</code> shows the <em>kernel</em> version while
+<code>cat /etc/os-release</code> shows the <em>distro</em>.</p>
+<h3 id="a-programs-whole-life-from-proxy-to-exit">A program's whole
+life, from <code>./proxy</code> to exit</h3>
+<p>This is the story the rest of the directory zooms in on:</p>
+<ol type="1">
+<li>You type <code>./proxy</code>. The <strong>shell</strong> (a normal
+program) <code>fork</code>s a copy of itself, and the child
+<code>exec</code>s <code>proxy</code> (<a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a>).</li>
+<li>The <strong>kernel</strong> reads the executable file, sets up a
+fresh private <strong>address space</strong>, maps the program's code
+into it (<a href="08-memory-basics.html"><code>08-memory-basics.md</code></a>), and
+makes a thread runnable.</li>
+<li>The <strong>dynamic linker</strong> loads shared libraries
+(<code>ldd ./proxy</code> lists them); then <code>main</code> runs.
+Rust's runtime and tokio start worker <strong>threads</strong>.</li>
+<li>The program makes <strong>syscalls</strong> to do anything real —
+<code>socket</code>, <code>bind</code>, <code>epoll_wait</code>,
+<code>read</code>, <code>write</code> — each crossing into the kernel
+and back (<a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>);
+results are <strong>file descriptors</strong>.</li>
+<li>When it waits for I/O, it <strong>blocks</strong> and the scheduler
+runs something else (<a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a>);
+when data arrives, an <strong>interrupt</strong> wakes it (<a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>).</li>
+<li>A <strong>signal</strong> (<code>SIGTERM</code>) asks it to stop; it
+drains and calls <code>exit</code> (<a href="17-signals.html"><code>17-signals.md</code></a>). The kernel frees
+its memory and fds; the parent <code>wait</code>s for the exit status
+(<a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a>).</li>
+</ol>
+<p>Three ideas explain most of what follows, so memorise them:
+<strong>(1)</strong> user space and kernel space are separated, and the
+only door between them is the syscall; <strong>(2)</strong> almost
+everything — files, sockets, pipes, timers — is a <strong>file
+descriptor</strong>, so one mechanism (<code>epoll</code>) can wait on
+all of it; <strong>(3)</strong> the kernel <em>multiplexes</em> — each
+process sees its own CPU and memory, which is an illusion the OS
+maintains and which has costs (context switches, page faults) you can
+measure.</p>
+<h3 id="what-the-kernel-is-for">What the kernel is for</h3>
+<p>The <strong>kernel</strong> is the one program on the machine allowed
+to talk to hardware directly, manage memory across all processes, and
+enforce isolation between them. Everything else — your proxy, your
+shell, every other process — runs in <strong>user space</strong>, with
+no direct access to hardware and no ability to touch another process's
+memory. Almost every theme in <a href="00-README.html"><code>02-linux/</code></a> is
+some consequence of that one split: what crossing it costs (<a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>),
+what it isolates (<a href="03-processes-and-threads.html"><code>03-processes-and-threads.md</code></a>,
+<a href="13-containers.html"><code>13-containers.md</code></a>), and what
+happens when the kernel needs to interrupt you rather than wait to be
+asked (<a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a>).</p>
+<h3 id="the-twelve-pieces-and-where-each-lives">The twelve pieces, and
+where each lives</h3>
+<p>Read them in this order; each builds on the ones above it.</p>
+<ul>
+<li><strong><a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a></strong>
+— the machine itself: CPU privilege levels, the MMU, interrupts, DMA,
+and how a packet from the network card ends up in your
+<code>read()</code>.</li>
+<li><strong><a href="03-processes-and-threads.html"><code>03-processes-and-threads.md</code></a></strong>
+— what a process and a thread actually are, why threads are cheaper, and
+why sharing memory between them is the reason <a href="../03-rust/04-sync.html"><code>03-rust/04-sync.md</code></a>
+exists.</li>
+<li><strong><a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a></strong>
+— <code>fork</code>, <code>exec</code>, <code>wait</code>, zombies,
+orphans and why PID 1 in a container is special.</li>
+<li><strong><a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a></strong>
+— the user space/kernel space boundary, what a syscall costs, and file
+descriptors — the integer handle everything in <a href="14-epoll.html"><code>02-linux/14-epoll.md</code></a> is built
+around.</li>
+<li><strong><a href="06-filesystem-and-vfs.html"><code>06-filesystem-and-vfs.md</code></a></strong>
+— inodes, paths, the page cache, what <code>write</code> does and
+doesn't guarantee, atomic file replacement.</li>
+<li><strong><a href="07-users-permissions-capabilities.html"><code>07-users-permissions-capabilities.md</code></a></strong>
+— who a process <em>is</em> to the kernel, permission bits,
+capabilities, and binding port 443 without root.</li>
+<li><strong><a href="08-memory-basics.html"><code>08-memory-basics.md</code></a></strong>
+— the minimum needed to make <a href="16-memory.html"><code>02-linux/16-memory.md</code></a>'s opening
+paragraph land as familiar rather than new, plus where RAM sits relative
+to cache and disk.</li>
+<li><strong><a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a></strong>
+— why a syscall can block a thread, why event loops exist as the
+alternative, and what a signal is (an interruption from outside your
+normal control flow, not a return value).</li>
+<li><strong><a href="10-ipc.html"><code>10-ipc.md</code></a></strong> —
+pipes, Unix sockets, passing file descriptors between processes, shared
+memory, and how a <code>Mutex</code> really waits
+(<code>futex</code>).</li>
+<li><strong><a href="11-time-and-timers.html"><code>11-time-and-timers.md</code></a></strong>
+— monotonic vs wall-clock time, how timers and timeouts work, and why
+every wait in a proxy needs a deadline.</li>
+<li><strong><a href="12-cpu-scheduling.html"><code>12-cpu-scheduling.md</code></a></strong>
+— run queues, priorities, affinity, load average, and CPU-limit
+throttling in containers.</li>
+<li><strong><a href="13-containers.html"><code>13-containers.md</code></a></strong> —
+what a container actually is (isolated processes on one shared kernel,
+not a tiny VM), since Kubernetes/pods/cgroups are referenced constantly
+from <a href="../09-architecture/00-README.html"><code>09-architecture/</code></a>
+onward with nothing ever defining them.</li>
+</ul>
+<p>Read them in that order once; after that, treat each as a standalone
+lookup. The Kernel mechanisms files after them (<a href="14-epoll.html"><code>14-epoll.md</code></a> onward) also include the
+operational layer — Linux networking and netfilter (<a href="19-netfilter-and-linux-networking.html"><code>19-netfilter-and-linux-networking.md</code></a>),
+resource limits and <code>/proc</code> (<a href="20-limits-and-proc.html"><code>20-limits-and-proc.md</code></a>),
+and running as a service (<a href="21-systemd-and-services.html"><code>21-systemd-and-services.md</code></a>).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>uname -a</code> and read your kernel version; run
+<code>ps aux</code> and pick three processes — for each, guess (then
+verify with <code>man</code>/docs) roughly what it does.</li>
+<li>Read the twelve sibling files in order, then come back here and
+explain, in one sentence each: why a thread is cheaper than a process,
+what a syscall actually crosses, why <code>read()</code> can block, and
+what a container isolates that a plain process doesn't. Then narrate,
+without notes, what happens from a packet arriving at the network card
+to your <code>read()</code> returning (<a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>).</li>
+<li>Run <code>cat /proc/version</code> and
+<code>cat /proc/cpuinfo | grep -c processor</code> — confirm you can
+find your kernel version and core count without a GUI tool.</li>
+<li>Run <code>strace -f ls 2&gt;&amp;1 | head -30</code> and, using the
+"life of a program" list above, find the <code>execve</code>, the
+library loading (<code>openat</code> of <code>.so</code> files), and the
+first real work (<code>write</code>); then <code>ldd $(which ls)</code>
+and <code>cat /proc/self/maps | head</code> to see the libraries and
+address space you just read about.</li>
+<li>Without notes, tell the story of <code>./proxy</code> from keypress
+to exit in six steps, naming the syscall or kernel mechanism in each;
+check it against this file.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>02-linux/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-hardware-basics.html"><code>02-linux/02-hardware-basics.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regex Engines</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/regex-engine.html">Tiếng Việt</a></header>
+<main>
+<h1 id="regex-engines">Regex Engines</h1>
+<p>How a regex engine is actually built, and why the answer decides
+whether your WAF (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+is a defense or a denial-of-service vector.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="two-families-and-the-one-that-matters-here">Two families, and
+the one that matters here</h3>
+<p><strong>Backtracking engines</strong> (PCRE, Python <code>re</code>,
+JavaScript, Java) try one alternative, and on failure rewind and try the
+next. This buys backreferences and lookaround, and costs worst-case
+<em>exponential</em> time.</p>
+<p><strong>Automata engines</strong> (RE2, Rust's <code>regex</code>,
+Go's <code>regexp</code>) compile the pattern to an NFA and simulate it,
+tracking the <em>set</em> of states currently active rather than
+exploring one path at a time. Guaranteed O(n × m) — linear in input
+length — at the price of dropping backreferences and arbitrary
+lookaround, which are exactly the features that make linear-time
+matching impossible.</p>
+<p>For anything matching attacker-controlled input, this is not a
+preference. It is the difference between a bounded cost and a remote
+crash.</p>
+<h3 id="redos-the-failure-mode">ReDoS: the failure mode</h3>
+<p>A backtracking engine on <code>(a+)+b</code> against
+<code>"aaaaaaaaaaaaaaaaaaaaaaaaX"</code> explores every way to partition
+the <code>a</code>s between the inner and outer <code>+</code>. That is
+exponential in input length: ~25 characters is already seconds, ~35 is
+minutes. One request, one CPU core pinned indefinitely.</p>
+<p>This is a real and recurring outage class — Cloudflare's 2019 global
+outage was a WAF rule with catastrophic backtracking, and Stack
+Overflow's 2016 outage was a single trim regex. The pattern is always
+the same: a rule that looks harmless, deployed to inspect user input,
+meeting a string its author never tried.</p>
+<p>Gotcha: the <code>regex</code> crate protects you <em>by
+construction</em>, and it is easy to lose that protection by reaching
+for a backtracking crate to get backreferences
+(<code>fancy-regex</code>), or by shelling out to a PCRE-based engine.
+If a WAF rule needs a backreference, treat that as a signal the rule is
+wrong for this position in the stack, not as a reason to change
+engines.</p>
+<h3 id="thompson-construction-and-the-nfa-simulation">Thompson
+construction and the NFA simulation</h3>
+<p>Compilation goes regex → NFA via Thompson's construction: each
+operator maps to a small NFA fragment (concatenation chains them,
+alternation forks with epsilon transitions, <code>*</code> adds a loop),
+composed recursively.</p>
+<p>Simulation then advances a <em>set</em> of active states one input
+byte at a time. Since the state set can never exceed the total state
+count <code>m</code>, and each byte is processed once, the bound is O(n
+× m) with no backtracking — and the input is read strictly forward,
+which is what allows streaming.</p>
+<h3 id="dfa-construction-and-the-memory-trade">DFA construction and the
+memory trade</h3>
+<p>A DFA converts each distinct NFA state <em>set</em> into a single
+state, making matching one table lookup per byte — the fastest option.
+The catch is that the number of subsets is exponential in the worst
+case, so a naive full DFA can blow up memory on a hostile pattern.</p>
+<p>RE2 and the <code>regex</code> crate resolve this with a <strong>lazy
+DFA</strong>: build states on demand as input is consumed, cache them,
+and evict the cache when it hits a size cap, falling back to NFA
+simulation. You get DFA speed on realistic patterns and bounded memory
+on pathological ones. That fallback is why <code>regex</code> exposes
+<code>size_limit</code> and <code>dfa_size_limit</code> — set them
+explicitly when the pattern set is loaded from config rather than
+written by you.</p>
+<h3 id="literal-prefilters">Literal prefilters</h3>
+<p>The largest practical speedup is not the engine at all: extract
+required literal substrings from the pattern, scan for those first with
+a fast multi-pattern matcher (<a href="aho-corasick.html"><code>13-algorithms/aho-corasick.md</code></a> or
+memchr), and only run the full engine where a literal hit. A pattern
+like <code>\d+-admin-\w+</code> cannot match without
+<code>-admin-</code> present, so most input is rejected at memchr speed.
+The <code>regex</code> crate does this internally, and it is the same
+design you should apply across a WAF's whole rule set.</p>
+<h3 id="regexset-many-patterns-one-pass">RegexSet: many patterns, one
+pass</h3>
+<p>Matching P patterns by looping P engines is O(P × n).
+<code>RegexSet</code> compiles the alternation of all patterns into one
+automaton and reports which matched in a single pass:</p>
+<pre class="rust"><code>use regex::RegexSet;
+
+// built once at config load, shared behind an Arc
+let set = RegexSet::new(&amp;[r&quot;(?i)&lt;script&quot;, r&quot;(?i)union\s+select&quot;, r&quot;\.\./&quot;])?;
+let hits: Vec&lt;usize&gt; = set.matches(input).into_iter().collect();</code></pre>
+<p>Gotcha: <code>RegexSet</code> tells you <em>which</em> patterns
+matched, not <em>where</em>. For anomaly scoring (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+that is sufficient and much faster. Only re-run individual patterns for
+match positions when you actually need to log the offending span.</p>
+<h3 id="compiling-untrusted-patterns">Compiling untrusted patterns</h3>
+<p>If WAF rules come from config that anyone but you can edit, the
+pattern is untrusted input to the compiler. Enforce a compiled-size
+limit, a pattern length limit, and reject on compile error at
+<em>load</em> time with the old rule set left running (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+— never let a bad rule take effect or take the proxy down at reload.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Demonstrate ReDoS: match <code>(a+)+b</code> against
+<code>"a"*n + "X"</code> with a backtracking engine
+(<code>fancy-regex</code>) for n = 20, 25, 30 and plot the time. Repeat
+with the <code>regex</code> crate and confirm it stays linear.</li>
+<li>Build an NFA by Thompson construction for <code>a(b|c)*d</code> on
+paper, then trace the active state set byte by byte over
+<code>"abccd"</code>.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>, replace
+per-rule <code>Regex</code> loops with a single <code>RegexSet</code>;
+benchmark at 10, 100, and 1000 rules against a 100 KB body.</li>
+<li>Add an Aho-Corasick literal prefilter in front of the
+<code>RegexSet</code> and measure the fraction of benign requests that
+never reach the engine.</li>
+<li>Set <code>size_limit</code>/<code>dfa_size_limit</code> explicitly,
+then feed a pattern engineered to exceed them; confirm you get a clean
+load-time error rather than unbounded memory growth.</li>
+<li>Load a deliberately invalid rule via config reload and confirm the
+previous rule set stays active.</li>
+</ol>
+
+</main>
+</body>
+</html>

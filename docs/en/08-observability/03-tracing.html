@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distributed Tracing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/08-observability/03-tracing.html">Tiếng Việt</a></header>
+<main>
+<h1 id="distributed-tracing">Distributed Tracing</h1>
+<p>OpenTelemetry spans/traces vs metrics vs logs.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-three-pillars-and-what-each-is-actually-for">The three
+pillars, and what each is actually for</h3>
+<p><strong>Logs</strong> answer "what happened" for one event.
+<strong>Metrics</strong> answer "what's the aggregate trend" cheaply at
+scale. <strong>Traces</strong> answer "where did <em>this specific
+request</em> spend its time across every hop it touched" — a tree of
+spans (proxy → auth service → upstream A → upstream B) with timing for
+each. A proxy is usually the entry point of a trace, so it's responsible
+for either starting a new trace or continuing one the client already
+started.</p>
+<h3 id="trace-context-propagation-w3c-traceparent">Trace context
+propagation (W3C <code>traceparent</code>)</h3>
+<p>Distributed tracing only works if every hop passes the same trace ID
+forward. The W3C Trace Context spec defines a <code>traceparent</code>
+header:
+<code>00-&lt;32 hex trace-id&gt;-&lt;16 hex parent-span-id&gt;-&lt;flags&gt;</code>.
+If the incoming request has one, the proxy creates a <em>child</em> span
+under that trace ID and forwards a new <code>traceparent</code> (with
+its own span ID as parent) to the upstream. If not, it mints a new trace
+ID.</p>
+<pre class="rust"><code>// pseudo: extracting/propagating W3C traceparent
+fn child_traceparent(incoming: Option&lt;&amp;str&gt;, new_span_id: &amp;str) -&gt; String {
+    match incoming {
+        Some(tp) =&gt; {
+            let parts: Vec&lt;&amp;str&gt; = tp.split(&#39;-&#39;).collect(); // [version, trace_id, parent_id, flags]
+            format!(&quot;00-{}-{}-{}&quot;, parts[1], new_span_id, parts[3])
+        }
+        None =&gt; format!(&quot;00-{}-{}-01&quot;, generate_trace_id(), new_span_id),
+    }
+}</code></pre>
+<p>Gotcha: if any single hop in the chain drops or fails to forward
+<code>traceparent</code>, the trace fragments into disconnected pieces
+and you lose the ability to see the full request path — this is the most
+common distributed tracing bug in practice.</p>
+<p>Gotcha: the snippet above indexes <code>parts[1]</code> and
+<code>parts[3]</code> on attacker-supplied input — a malformed
+<code>traceparent</code> panics the request task. Validate strictly:
+exactly four dash-separated fields, correct lengths, hex-only, and an
+all-zero trace ID or span ID is invalid per spec. Reject-and-mint-new is
+the right response to anything malformed, never "use it anyway."</p>
+<p>Gotcha: <code>tracestate</code> (the companion header carrying
+vendor-specific key-value data) must be forwarded too, and it has its
+own size limits. Dropping it doesn't break the trace tree but does lose
+sampling decisions and vendor context that downstream systems rely
+on.</p>
+<h3
+id="the-async-rust-bug-that-breaks-everything-enter-across-await">The
+async Rust bug that breaks everything: <code>enter()</code> across
+<code>.await</code></h3>
+<p>This is the Rust-specific failure mode, and it silently produces
+traces that are <em>wrong</em> rather than missing — which is worse.</p>
+<pre class="rust"><code>// WRONG in async code
+let span = tracing::info_span!(&quot;request&quot;, request_id = %id);
+let _guard = span.enter();        // sets the current span for THIS THREAD
+upstream.send(req).await;          // task yields; another task resumes on this thread
+                                   // ...and inherits our span</code></pre>
+<p><code>Span::enter()</code> returns a guard that sets the thread-local
+current span. When the future yields at an <code>.await</code>, the
+guard is still held, so whatever task the executor schedules next on
+that thread logs and spans <em>inside your request's span</em>. You get
+requests nested under unrelated requests, attributes attached to the
+wrong trace, and correlation IDs that point at someone else's
+request.</p>
+<p>The fix is to attach the span to the <em>future</em> rather than the
+thread:</p>
+<pre class="rust"><code>use tracing::Instrument;
+async move { upstream.send(req).await }
+    .instrument(tracing::info_span!(&quot;request&quot;, request_id = %id))
+    .await;</code></pre>
+<p><code>#[tracing::instrument]</code> on an async fn does the right
+thing automatically. The rule: in async code, never hold an
+<code>Entered</code> guard across an <code>.await</code>;
+<code>clippy::await_holding_span_guard</code> catches it, so turn it
+on.</p>
+<h3 id="what-to-put-on-a-proxys-spans">What to put on a proxy's
+spans</h3>
+<p>A span that records only a name and a duration tells you a request
+was slow, which you already knew from metrics. The value is in the
+attributes that explain <em>why</em>, and for a proxy the interesting
+ones are all about decisions it made:</p>
+<ul>
+<li>which upstream was selected, and by which algorithm (<a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>)</li>
+<li>how long connection acquisition took vs the upstream's own response
+time (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>)
+— these are frequently confused in incident reviews and the split
+settles it</li>
+<li>retry count and whether a circuit was open (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>)</li>
+<li>cache hit/miss/stale (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>)</li>
+<li>whether the request was rate-limited or shed, and by which rule</li>
+<li>time spent in WAF inspection (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)</li>
+</ul>
+<p>Child spans for the phases (TLS handshake, WAF, upstream call) make
+the waterfall self-explanatory — someone reading the trace should be
+able to see where the time went without knowing your code.</p>
+<p>Gotcha: span attributes are subject to the same rules as log fields
+(<a href="01-logging.html"><code>08-observability/01-logging.md</code></a>) —
+no credentials, no raw bodies, no unbounded attacker-controlled strings.
+Traces are usually more widely readable than logs, not less.</p>
+<h3 id="sampling">Sampling</h3>
+<p>Tracing every request at high QPS is expensive to store and mostly
+redundant (thousands of identical fast 200s tell you nothing new).
+Head-based sampling decides at the entry point (e.g. 1% of requests, or
+all requests with <code>traceparent</code> flag already set to sampled
+by an upstream client). Tail-based sampling defers the decision until
+the trace finishes, so you can keep 100% of <em>slow or erroring</em>
+traces and drop most fast ones — better signal, but requires buffering
+spans before deciding.</p>
+<p>The decision must propagate, and it must be consistent. The sampled
+flag in <code>traceparent</code>'s last byte is how downstream hops
+learn what was already decided — a hop that re-decides independently
+produces traces with holes in them, since some spans of one trace are
+kept and others dropped. Honor the incoming flag; only decide when
+you're the entry point.</p>
+<p>Gotcha: tail sampling can't be done in the proxy alone. Deciding
+"keep this trace because it was slow" requires seeing <em>all</em> spans
+of the trace, which only a collector positioned after every service can
+do. The proxy's part is to export everything (or a generous head sample)
+and let the collector make the real decision — a design choice with real
+cost implications, so make it deliberately.</p>
+<p>Gotcha: an attacker who controls <code>traceparent</code> controls
+your sampling decision, and can force 100% sampling by setting the
+sampled flag on every request — turning your tracing pipeline into an
+amplification target (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).
+Rate-limit the honoring of client-set sampling from untrusted clients,
+or ignore the flag except from trusted peers (<a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>'s
+trust boundary again).</p>
+<h3 id="dont-let-telemetry-take-down-the-proxy">Don't let telemetry take
+down the proxy</h3>
+<p>The exporter is a network client in your request path's shadow, and
+it fails like one. Three properties to verify rather than assume:</p>
+<ul>
+<li><strong>The export must be asynchronous and bounded.</strong> A
+batch exporter with an unbounded queue turns a collector outage into an
+OOM; a synchronous export turns collector latency into request
+latency.</li>
+<li><strong>Dropping spans must be counted.</strong> A queue that
+silently discards under pressure gives you a trace pipeline that is
+quietly lying, usually during exactly the incident you're trying to
+investigate.</li>
+<li><strong>Shutdown must flush.</strong> Spans buffered when the
+process exits are lost unless the shutdown path drains them — tie this
+into <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>
+rather than leaving it to a destructor that may not run.</li>
+</ul>
+<h3 id="spans-vs-tracing-crate-spans">Spans vs tracing crate
+<code>Span</code>s</h3>
+<p>Confusingly, Rust's <code>tracing</code> crate calls its structured
+logging scopes "spans" too — and they compose well with OpenTelemetry:
+<code>tracing-opentelemetry</code> bridges <code>tracing::Span</code>s
+into OTel spans that get exported to a collector
+(Jaeger/Tempo/Honeycomb), so the same instrumentation you added for <a href="01-logging.html"><code>08-observability/01-logging.md</code></a>
+doubles as trace data.</p>
+<h3 id="wiring-the-pipeline-in-rust">Wiring the pipeline in Rust</h3>
+<p>Five crates cooperate, and their versions must match each other
+exactly. <code>opentelemetry</code>, <code>opentelemetry_sdk</code> and
+<code>opentelemetry-otlp</code> release together (0.33 at the time of
+writing), and <code>tracing-opentelemetry</code> has its own number that
+tracks one OTel release (0.34 pairs with OTel 0.33). Mixing releases
+produces baffling "expected <code>Tracer</code>, found
+<code>Tracer</code>" errors, because two copies of the same trait exist.
+Check with <code>cargo tree -i opentelemetry</code> that only one
+version is present.</p>
+<p>What each piece does, in data-flow order:</p>
+<ol type="1">
+<li>Your code creates <code>tracing</code> spans
+(<code>#[instrument]</code>, <code>info_span!</code> +
+<code>.instrument(...)</code>), exactly as in the rest of this
+file.</li>
+<li><code>tracing_opentelemetry::layer().with_tracer(tracer)</code> is a
+<code>tracing_subscriber</code> layer that turns those spans into OTel
+spans. Add it to <code>tracing_subscriber::registry()</code> next to
+your fmt layer.</li>
+<li>The tracer comes from an
+<code>opentelemetry_sdk::trace::SdkTracerProvider</code>, built with
+<code>.with_batch_exporter(exporter)</code> (batches spans off the
+request path), <code>.with_sampler(...)</code> (for example
+<code>Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(0.1)))</code>,
+which is the "honor the incoming decision, else sample 10%" policy from
+Sampling above), and <code>.with_resource(...)</code> carrying the
+service name
+(<code>Resource::builder().with_service_name("proxy")</code>). Get a
+tracer from it through the
+<code>opentelemetry::trace::TracerProvider</code> trait's
+<code>.tracer(...)</code>.</li>
+<li>The exporter is
+<code>opentelemetry_otlp::SpanExporter::builder()</code> with
+<code>.with_http()</code> (OTLP over HTTP, port 4318, the crate's
+default feature) or <code>.with_tonic()</code> (gRPC, port 4317, needs
+the <code>grpc-tonic</code> feature).</li>
+<li>On shutdown call <code>provider.shutdown()</code>. The batch
+exporter holds unsent spans in memory, and a process that exits without
+flushing loses the last few seconds of traces, which are usually the
+ones you wanted.</li>
+</ol>
+<p><strong>Propagation across a hop</strong> is separate from export.
+Register the W3C format once with
+<code>opentelemetry::global::set_text_map_propagator(opentelemetry_sdk::propagation::TraceContextPropagator::new())</code>.
+On an incoming request, extract the parent context from the headers
+(<code>opentelemetry_http::HeaderExtractor(req.headers())</code> with
+the propagator's <code>extract</code>) and attach it to your request
+span with <code>OpenTelemetrySpanExt::set_parent</code>. On the outgoing
+upstream request, inject the current span's context
+(<code>span.context()</code>) into the upstream request's headers with
+<code>HeaderInjector</code>. That writes the <code>traceparent</code>
+header whose format is at the top of this file. Two proxy instances
+chained this way show up as one trace.</p>
+<p><strong>A local viewer.</strong> Jaeger accepts OTLP directly:
+<code>docker run --rm -d --name jaeger -p 16686:16686 -p 4317:4317 -p 4318:4318 jaegertracing/jaeger:latest</code>,
+then open <code>http://localhost:16686</code>. Traces show up a few
+seconds after the requests (batching). If nothing appears, check the
+exporter's port matches its protocol (HTTP is 4318, gRPC is 4317) and
+that <code>shutdown()</code> ran.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/16-opentelemetry"><code>labs/16-opentelemetry</code></a>,
+get <code>tracing-opentelemetry</code> plus an OTLP exporter emitting
+one span to a local collector (Jaeger is enough). <strong>Done
+when</strong> the span appears in the UI.</li>
+<li>Reproduce the <code>enter()</code>-across-<code>.await</code> bug on
+purpose in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>: instrument a
+request handler with a held guard and run concurrent requests.
+<strong>Done when</strong> you can see spans nested under the wrong
+parent — then switch to <code>.instrument()</code> /
+<code>#[instrument]</code>, enable
+<code>clippy::await_holding_span_guard</code>, and confirm the tree is
+correct.</li>
+<li>Extract and propagate <code>traceparent</code> with strict
+validation. <strong>Done when</strong> a malformed header (wrong field
+count, non-hex, all-zero trace ID) is rejected and replaced rather than
+panicking or propagating, and a valid one produces a correct
+parent/child relationship.</li>
+<li>Run the proxy in front of two chained instances of <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>
+and verify end-to-end. <strong>Done when</strong> one trace ID connects
+spans from all three processes in the UI.</li>
+<li>Add proxy-decision attributes and phase child spans. <strong>Done
+when</strong> a single trace shows connection-acquisition time
+separately from upstream response time, plus upstream name, retry count,
+and cache outcome.</li>
+<li>Add head-based sampling that honors the incoming sampled flag.
+<strong>Done when</strong> the decision propagates through all three
+hops — verify that traces are never partially sampled — and an untrusted
+client cannot force 100% sampling.</li>
+<li>Break propagation deliberately on one hop. <strong>Done
+when</strong> you've seen the fragmented trace in the UI, since that is
+what the bug looks like in production.</li>
+<li>Kill the collector mid-load-test. <strong>Done when</strong> the
+proxy keeps serving with unchanged latency, memory stays flat, and a
+dropped-span counter rises — then restart it and confirm export
+resumes.</li>
+<li>Wire exporter flush into shutdown. <strong>Done when</strong> spans
+from requests completed just before <code>SIGTERM</code> still arrive at
+the collector.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-metrics.html"><code>08-observability/02-metrics.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="04-profiling.html"><code>08-observability/04-profiling.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

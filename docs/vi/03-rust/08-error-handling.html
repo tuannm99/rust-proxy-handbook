@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Error Handling</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/08-error-handling.html">English</a></header>
+<main>
+<h1 id="error-handling">Error Handling</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="result-option-và-toán-tử-"><code>Result</code>,
+<code>Option</code>, và toán tử <code>?</code></h3>
+<p><code>Result&lt;T, E&gt;</code> biểu diễn một lỗi có thể phục hồi,
+còn <code>Option&lt;T&gt;</code> biểu diễn một giá trị có thể không có.
+Toán tử <code>?</code> trả <code>Err</code>/<code>None</code> về sớm, và
+trong lúc đó convert error type qua <code>From</code>. Vì vậy error type
+của một hàm thường là một enum tự viết kèm
+<code>impl From&lt;std::io::Error&gt; for MyError</code>, chứ không phải
+<code>io::Error</code> thô: enum đó gom mọi nguồn lỗi bên trong về một
+type duy nhất ở ranh giới API.</p>
+<pre class="rust"><code>#[derive(Debug)]
+enum ProxyError { Io(std::io::Error), BadUpstream(String) }
+impl From&lt;std::io::Error&gt; for ProxyError {
+    fn from(e: std::io::Error) -&gt; Self { ProxyError::Io(e) }
+}
+fn connect() -&gt; Result&lt;std::net::TcpStream, ProxyError&gt; {
+    let s = std::net::TcpStream::connect(&quot;10.0.0.1:80&quot;)?; // io::Error auto-converted via From
+    Ok(s)
+}</code></pre>
+<h3 id="thiserror-vs-anyhow"><code>thiserror</code> vs
+<code>anyhow</code></h3>
+<p><code>thiserror</code> derive <code>Display</code>/<code>Error</code>
+cho một enum cụ thể. Dùng nó ở nơi caller cần <code>match</code> trên
+từng variant để quyết định hành vi (retry, hay trả <code>502</code>, hay
+<code>503</code>, theo <a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>).
+<code>anyhow::Error</code> là một cái hộp "lỗi nào cũng được" đã xóa
+type, có hỗ trợ nối thêm context. Dùng nó trong code glue hoặc binary
+(<code>main.rs</code>, phần khởi tạo CLI), nơi bạn chỉ cần log hoặc dừng
+chương trình mà không cần caller <code>match</code> variant. Đừng đưa
+<code>anyhow</code> vào public API của một library: mọi caller phía sau
+cũng phải phụ thuộc vào <code>anyhow</code> và không còn
+<code>match</code> được variant nữa. Đây là kiểu lạm dụng phổ biến nhất
+của hai crate này.</p>
+<pre class="rust"><code>// library-ish: concrete, matchable
+#[derive(thiserror::Error, Debug)]
+enum UpstreamError {
+    #[error(&quot;upstream unreachable: {0}&quot;)]
+    Unreachable(#[from] std::io::Error),
+    #[error(&quot;upstream timed out&quot;)]
+    Timeout,
+}
+
+// binary glue: just propagate + add context
+fn load_config(path: &amp;str) -&gt; anyhow::Result&lt;Config&gt; {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!(&quot;reading config at {path}&quot;))?;
+    Ok(toml::from_str(&amp;text)?)
+}</code></pre>
+<h3 id="panic-là-bug-không-phải-lỗi-bạn-lường-trước">Panic là bug, không
+phải lỗi bạn lường trước</h3>
+<p>Một panic nghĩa là có một invariant mà code cho là đúng nhưng thực tế
+sai: index ngoài giới hạn, một <code>.unwrap()</code> trên
+<code>None</code> mà "lẽ ra không bao giờ xảy ra", hay tràn số nguyên ở
+debug mode. Một proxy tuyệt đối không được để input sai dạng do attacker
+kiểm soát chạm tới <code>.unwrap()</code>/<code>.expect()</code>, vì đó
+là một lỗ DoS có thể kích hoạt từ xa. Hãy dành panic cho lỗi của lập
+trình viên, nơi bạn muốn có stack trace lúc phát triển. Mọi thứ đến từ
+input mạng thì trả về <code>Result</code>.</p>
+<p>Gotcha: một panic bên trong task chạy bằng <code>tokio::spawn</code>
+không làm sập process. Nó bị bắt lại và hiện ra dưới dạng một
+<code>Err</code> trên <code>JoinHandle</code> của task đó. Nhưng nếu
+không có ai await handle đó, panic bị nuốt mất, và connection chỉ biến
+mất mà không để lại dòng log nào. Cả phần bàn về spawn trong <a href="04-sync.html"><code>03-rust/04-sync.md</code></a> lẫn <a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>
+đều quay lại điểm này: luôn theo dõi đường panic của task được
+spawn.</p>
+<h3 id="mutex-poisoning-và-catch_unwind">Mutex poisoning và
+<code>catch_unwind</code></h3>
+<p>Một <code>std::sync::Mutex</code> bị "poisoned" nếu một thread panic
+khi đang giữ lock. Từ đó mọi lần <code>.lock()</code> đều trả về
+<code>Err</code>, thay vì lặng lẽ chạy tiếp với state có thể đã hỏng.
+<code>parking_lot::Mutex</code> (một lựa chọn thay thế hay gặp trong
+code proxy) không bao giờ poison. Đổi lại, bạn không phải xử lý đường
+lỗi poisoned-lock ở khắp nơi. Nhiều codebase chọn cách này như một thỏa
+hiệp thực dụng, khi các critical section đủ nhỏ và đã được audit.
+<code>std::panic::catch_unwind</code> bắt được panic tại một ranh giới
+FFI hoặc bên trong một executor tự viết, nhưng nó không phải công cụ xử
+lý lỗi đa dụng. Phần lớn code nên để ranh giới panic theo từng task của
+<code>tokio::spawn</code> lo việc này, thay vì rắc
+<code>catch_unwind</code> khắp nơi.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Thiết kế các enum <code>ProxyError</code>/<code>UpstreamError</code>
+bằng <code>thiserror</code>. Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+ánh xạ mỗi variant sang đúng HTTP status
+(<code>502</code>/<code>503</code>/<code>504</code>) theo <a href="../01-network/15-http.html"><code>01-network/15-http.md</code></a>.</li>
+<li>Viết một <code>main.rs</code> nhỏ dùng <code>anyhow::Result</code>
+và <code>.context()</code> để load config, rồi so chuỗi lỗi in ra với
+một phiên bản dùng <code>Result&lt;_, io::Error&gt;</code> thô.</li>
+<li>Chủ động panic trong một task chạy bằng <code>tokio::spawn</code> và
+xác nhận process vẫn chạy tiếp. Sau đó thêm code await
+<code>JoinHandle</code> và log panic đó, thay vì để nó biến mất âm
+thầm.</li>
+<li>Trong một ví dụ nhỏ, thay <code>std::sync::Mutex</code> bằng
+<code>parking_lot::Mutex</code>. Ở bản dùng std, panic khi đang giữ lock
+và quan sát <code>Err</code> poisoned-lock. Rồi để ý rằng
+<code>parking_lot</code> không có cơ chế nào tương đương.</li>
+<li>Tìm một <code>.unwrap()</code> trong code <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+của chính bạn đang chạy trên input do attacker kiểm soát, và chuyển nó
+thành một đường <code>Result</code> trả về lỗi parse thay vì panic.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="07-traits-and-generics.html"><code>03-rust/07-traits-and-generics.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="09-iterators-and-closures.html"><code>03-rust/09-iterators-and-closures.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

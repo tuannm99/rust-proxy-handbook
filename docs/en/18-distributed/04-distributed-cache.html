@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distributed Cache</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/18-distributed/04-distributed-cache.html">Tiếng Việt</a></header>
+<main>
+<h1 id="distributed-cache">Distributed Cache</h1>
+<p>Spreading a cache across nodes once a single-node cache (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>,
+<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>)
+is not enough. The one <a href="00-README.html"><code>18-distributed/</code></a>
+topic that connects most directly to a proxy — but still beyond the
+single-instance <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>
+deliverable.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="why-go-distributed-at-all">Why go distributed at all</h3>
+<p>A per-instance cache in a fleet of N proxies has two problems: the
+same object is cached N times (N× the memory, N× the origin misses on
+cold start), and hit rate is capped by one instance's memory. A
+distributed cache makes the fleet share one logical cache — each object
+lives on one (or a few) nodes, so aggregate capacity is the sum and each
+object is fetched from origin roughly once. This is the CDN edge-cache
+problem.</p>
+<h3 id="placement-consistent-hashing-not-modulo">Placement: consistent
+hashing, not modulo</h3>
+<p>Which node owns a key must stay stable as nodes join and leave, or
+every membership change reshuffles the whole cache and stampedes the
+origin. This is exactly the problem <a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>
+(and <a href="../13-algorithms/maglev.html"><code>13-algorithms/maglev.md</code></a>,
+<a href="../13-algorithms/rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>)
+solve: <code>hash(key)</code> maps to a point on a ring, the key belongs
+to the next node clockwise, and adding a node only moves the keys in one
+arc rather than all of them. Reuse that algorithm here directly —
+distributed caching is its headline application.</p>
+<pre class="text"><code>key &quot;GET /img/x&quot; → hash → ring position → owning node
+add a node → only keys in its arc move → ~1/N reshuffled, not all</code></pre>
+<h3 id="the-two-topologies">The two topologies</h3>
+<ul>
+<li><strong>Client-side sharding.</strong> Each proxy knows the ring and
+routes a cache lookup straight to the owning peer (or to a shared store
+like a Memcached/Redis pool sharded by consistent hash). Simple,
+low-latency, no extra hop's worth of coordination. This is the common
+proxy design.</li>
+<li><strong>Server-side / peer forwarding.</strong> A proxy that
+receives a request it does not own forwards it to the owner, which
+caches and serves. Groupcache and Nginx's shared-cache-cluster setups
+work this way.</li>
+</ul>
+<p>Gotcha: every distributed-cache lookup is now a <em>network</em>
+operation, not a memory read. A remote hit costs a round-trip; if that
+round-trip approaches the origin fetch time, the distributed cache is
+not worth it. The usual answer is two tiers — a small fast
+<em>local</em> cache (<a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a>) in
+front of the distributed one — so hot objects never leave the process
+and only the long tail goes over the network.</p>
+<h3 id="consistency-and-invalidation-are-the-hard-part">Consistency and
+invalidation are the hard part</h3>
+<p>Caches across nodes drift. When an object is purged or updated, every
+node holding it must learn — and there is no cheap strong-consistency
+answer. The practical tools: short TTLs so staleness self-heals,
+versioned keys so an update writes a <em>new</em> key rather than
+mutating, and a purge broadcast (often over gossip, <a href="02-gossip.html"><code>18-distributed/02-gossip.md</code></a>)
+accepting brief inconsistency. A proxy cache almost always chooses
+eventual consistency here — strong consistency (<a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>) on a
+data-path cache would cost more than it saves.</p>
+<h3 id="thundering-herd-across-the-fleet">Thundering herd across the
+fleet</h3>
+<p>When a popular object expires, every proxy that gets a request for it
+can hit the origin simultaneously — a fleet-wide stampede far worse than
+the single-node version (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>'s
+request coalescing). The distributed fix is that only the
+<em>owning</em> node fetches from origin and the others coalesce onto
+it, plus request-coalescing/single-flight on that owner. Placement
+(consistent hashing) is what makes "only the owner fetches"
+possible.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Extend the single-node cache from <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a> with
+consistent-hash placement (<a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>)
+across a simulated set of 3 nodes; verify a key always resolves to the
+same node.</li>
+<li>Add a node and measure the fraction of keys that move — confirm it
+is ~1/N, not everything, and contrast with <code>hash % N</code>
+placement which reshuffles all of them.</li>
+<li>Build the two-tier shape: a small local LRU in front of the
+distributed lookup, and measure how much network traffic the local tier
+absorbs on a hot-object workload.</li>
+<li>Reproduce a fleet-wide thundering herd on expiry, then fix it with
+owner-only origin fetch plus single-flight coalescing on the owner.</li>
+<li>Implement purge with versioned keys and a gossiped invalidation (<a href="02-gossip.html"><code>18-distributed/02-gossip.md</code></a>);
+reason explicitly about the staleness window and why eventual
+consistency is the right call for a proxy cache versus <a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-leader-election.html"><code>18-distributed/03-leader-election.md</code></a>
+· <a href="00-README.html">Index</a></p>
+
+</main>
+</body>
+</html>

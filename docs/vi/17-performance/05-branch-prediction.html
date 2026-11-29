@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Branch Prediction</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/17-performance/05-branch-prediction.html">English</a></header>
+<main>
+<h1 id="branch-prediction">Branch Prediction</h1>
+<p>Vì sao một branch khó đoán trên hot path tốn kém hơn nhiều so với vẻ
+ngoài của một phép so sánh đơn thuần. Giống phần còn lại của <a href="00-README.html"><code>17-performance/</code></a>, chỉ theo đuổi điều này sau
+khi một profile chỉ vào nó.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cơ-chế">Cơ chế</h3>
+<p>CPU hiện đại pipeline sâu khoảng 15–20 instruction và bắt đầu thực
+thi qua một branch <em>trước khi</em> biết nó sẽ đi hướng nào, bằng cách
+đoán hướng đi. Một dự đoán đúng gần như miễn phí. Một dự đoán sai vứt bỏ
+toàn bộ công việc suy đoán và refill pipeline — một stall khoảng 15–20
+chu kỳ. Một branch mà bộ dự đoán đoán đúng 99% thời gian gần như miễn
+phí; một branch đoán đúng 50% thời gian (một cú tung đồng xu trên dữ
+liệu) là một trong những thứ tốn kém nhất mà một vòng lặp nóng có thể
+chứa.</p>
+<h3 id="có-thể-đoán-trước-vs-không-thể-đoán-trước">Có thể đoán trước vs
+không thể đoán trước</h3>
+<p>Bộ dự đoán rất giỏi với các pattern: luôn-đúng, luôn-sai, xen kẽ,
+nhánh quay lại đầu vòng lặp (back-edge). Nó bất lực trước các branch đi
+theo <em>dữ liệu</em> khi dữ liệu đó ngẫu nhiên. Một bounds check không
+bao giờ fail, một error path gần như không bao giờ kích hoạt — rẻ, vì
+hướng đi nhất quán. Một branch dựa trên việc một byte ngẫu nhiên có
+<code>&gt;</code> một ngưỡng hay không — đắt, vì không có pattern nào để
+học.</p>
+<pre class="rust"><code>// Sắp xếp input trước làm branch này có thể đoán trước và vòng lặp
+// nhanh hơn nhiều lần — cùng instruction, cùng dữ liệu, thứ tự khác.
+for &amp;b in &amp;data {
+    if b &gt;= threshold { sum += b as u64; }  // dữ liệu ngẫu nhiên =&gt; ~50% đoán sai
+}</code></pre>
+<h3 id="chỗ-một-proxy-gặp-phải-nó">Chỗ một proxy gặp phải nó</h3>
+<p>Parse từng byte một với một branch mỗi ký tự (<a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>)
+là hot spot chân thật — một branch quyết định "đây có phải delimiter
+không" chạy hàng triệu lần. Kiểm tra policy theo từng request (rule WAF
+<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>,
+IP filtering <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>)
+là các branch trên dữ liệu request. Thường thì chúng <em>có thể đoán
+trước</em> (hầu hết traffic được cho phép, hầu hết byte không phải
+delimiter), đó là lý do vì sao chúng rẻ trong thực tế — nguy hiểm là một
+branch thực sự chia 50/50 trên dữ liệu nóng.</p>
+<h3 id="làm-cho-branch-biến-mất">Làm cho branch biến mất</h3>
+<p>Khi một branch vốn dĩ khó đoán, cách sửa nhanh nhất thường là loại bỏ
+nó — tính cả hai bên mà không cần branch:</p>
+<ul>
+<li><strong>Branchless select:</strong>
+<code>sum += (b &gt;= threshold) as u64 * b as u64;</code> biến điều
+kiện thành phép toán số học mà CPU không bao giờ đoán sai.</li>
+<li><strong>Table lookup:</strong> thay một chuỗi
+<code>if</code>/<code>match</code> trên một byte bằng một bảng tra cứu
+256 mục có index (một bảng phân loại byte), mẹo đứng sau các bộ scan
+header HTTP nhanh.</li>
+<li><strong>SIMD:</strong> xử lý 16–32 byte cùng lúc mà không cần branch
+theo từng byte nào cả — xem <a href="06-simd.html"><code>17-performance/06-simd.md</code></a>, nơi việc
+scan header cuối cùng sẽ dẫn tới.</li>
+</ul>
+<p>Gotcha: code branchless không tự động nhanh hơn. Loại bỏ một branch
+<em>có thể đoán trước</em> chỉ thêm phép toán mà bộ dự đoán đã ẩn đi
+miễn phí, và có thể chậm hơn. Branchless thắng cụ thể khi branch đó khó
+đoán. Đây là quy tắc của cả thư mục này thu nhỏ lại: đo tỷ lệ đoán sai
+trước.</p>
+<h3 id="gợi-ý-likelyunlikely">Gợi ý likely/unlikely</h3>
+<p>Với một branch bạn <em>biết</em> là lệch hẳn về một phía (một error
+path gần như không bao giờ được chạy), bạn có thể gợi ý cho compiler đặt
+nhánh lạnh ra ngoài dòng, giữ instruction của hot path dày đặc trong
+cache. Trong Rust đây là <code>likely</code>/<code>unlikely</code> của
+<code>core::hint</code> (hoặc <code>cold_path</code>) ở nơi đã stable,
+và <code>#[cold]</code> trên hàm hiếm khi được gọi. Nó giúp cho layout
+code nhiều hơn là bản thân việc dự đoán, và chỉ trên các branch thực sự
+lệch hẳn.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Tái tạo hiệu ứng đã-sắp-xếp-vs-chưa-sắp-xếp: cộng các phần tử trên
+một ngưỡng qua dữ liệu ngẫu nhiên, rồi qua dữ liệu đã sắp xếp, và đo
+khác biệt chỉ từ việc dự đoán. Đọc <code>perf stat branch-misses</code>
+cho cả hai.</li>
+<li>Viết lại vòng lặp đó theo kiểu branchless (nhân <code>as u64</code>)
+và so sánh — xác nhận nó thắng trường hợp <em>chưa sắp xếp</em> nhưng
+kiểm tra xem nó có thắng trường hợp <em>đã sắp xếp</em> (có thể đoán
+trước) không.</li>
+<li>Thay một bộ phân loại byte kiểu <code>if</code>/<code>match</code>
+trong một vòng lặp kiểu HTTP-parser (<a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>)
+bằng một bảng tra cứu 256 mục và đo.</li>
+<li>Đo một branch WAF/IP-filter (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+dưới traffic thực tế phần lớn được cho phép và xác nhận nó <em>có thể
+đoán trước</em> và do đó rẻ — luyện tập việc nhận ra một branch không
+đáng để đụng vào.</li>
+<li>Thêm <code>#[cold]</code> vào một error path thật trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>, kiểm tra xem code của hot
+path có dày đặc hơn không, và xác nhận bằng một benchmark rằng bạn không
+làm mọi thứ tệ hơn — rồi quyết định xem bước tiếp theo có phải là <a href="06-simd.html"><code>17-performance/06-simd.md</code></a> không.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="04-memory-layout.html"><code>17-performance/04-memory-layout.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="06-simd.html"><code>17-performance/06-simd.md</code></a> →</p>
+
+</main>
+</body>
+</html>

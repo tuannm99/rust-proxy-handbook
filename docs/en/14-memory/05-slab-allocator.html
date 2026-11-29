@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slab Allocator</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/14-memory/05-slab-allocator.html">Tiếng Việt</a></header>
+<main>
+<h1 id="slab-allocator">Slab Allocator</h1>
+<p>Fixed-size-class allocation: the allocator-level answer to
+fragmentation. <a href="../13-algorithms/slab.html"><code>13-algorithms/slab.md</code></a>
+covers the Rust data structure you write; this file covers the
+allocation strategy underneath it.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-idea">The idea</h3>
+<p>A general-purpose allocator must serve any size, which is what makes
+it vulnerable to fragmentation (<a href="06-fragmentation.html"><code>14-memory/06-fragmentation.md</code></a>).
+A slab allocator gives up generality: it serves exactly one object size,
+from pre-carved regions ("slabs") divided into equal slots.</p>
+<p>That restriction buys three things at once:</p>
+<ul>
+<li><strong>No external fragmentation, by construction.</strong> Every
+free slot fits every request, because every request is the same
+size.</li>
+<li><strong>O(1) alloc and free.</strong> Pop from or push to a free
+list — no size search, no coalescing, no splitting.</li>
+<li><strong>Cache locality.</strong> Objects of the same type are
+contiguous, so iterating active connections touches consecutive cache
+lines (the CPU-cache side of this is covered in <a href="../17-performance/01-cpu-cache.html"><code>17-performance/01-cpu-cache.md</code></a>).</li>
+</ul>
+<p>This originated in the Solaris kernel and is how Linux allocates its
+own fixed-size objects (<code>task_struct</code>, inodes, socket
+buffers) — the same reason applies to a proxy allocating one connection
+struct per connection.</p>
+<h3 id="structure-slabs-free-lists-and-the-cache">Structure: slabs, free
+lists, and the cache</h3>
+<p>An allocator for one size class holds a set of slabs, each typically
+one or a few pages, carved into N slots. Slabs are tracked by state —
+full, partial, empty — and allocation prefers a <em>partial</em> slab,
+so partly-used slabs fill up rather than every slab staying half-empty.
+Empty slabs are the only ones that can be returned to the OS.</p>
+<p>As in <a href="../13-algorithms/slab.html"><code>13-algorithms/slab.md</code></a>,
+the free list threads through the free slots themselves, so it costs no
+extra memory.</p>
+<p>Gotcha: allocate from partial slabs first, and free-list order
+matters more than it looks. LIFO (reuse the most recently freed slot)
+keeps the working set hot in cache; FIFO cycles through all slots and
+evicts constantly. This is a one-line difference with a measurable
+throughput effect.</p>
+<h3 id="per-cpu-caches">Per-CPU caches</h3>
+<p>The free list is shared mutable state, so a naive slab allocator
+serializes every allocation on one lock — unacceptable on a
+multi-threaded proxy where allocation is on the hot path.</p>
+<p>Real implementations keep a small per-CPU (or per-thread) magazine of
+free objects, refilled from the shared slabs in batches. The common case
+touches only thread-local state with no atomics at all; the shared lock
+is taken once per batch instead of once per allocation. This is the core
+trick in jemalloc's tcache and mimalloc alike.</p>
+<p>Gotcha: per-thread caching creates cross-thread imbalance. A proxy
+where thread A accepts connections and thread B closes them accumulates
+free objects in B's cache while A starves and keeps refilling from the
+shared pool. Allocators handle this with periodic cache flushing and
+remote-free queues; if you hand-roll a pool, this asymmetry is the bug
+you will hit, and it appears as steadily growing memory rather than as a
+crash.</p>
+<h3 id="where-this-actually-belongs-in-a-proxy">Where this actually
+belongs in a proxy</h3>
+<p>You almost certainly should not write a global slab allocator.
+jemalloc and mimalloc already implement size-class allocation with
+per-CPU caches, and swapping the global allocator (<a href="../02-linux/16-memory.html"><code>02-linux/16-memory.md</code></a>)
+gets you most of the benefit for one line of code.</p>
+<p>What is worth hand-rolling is a <strong>typed pool</strong> for the
+few objects allocated once per connection or once per request —
+connection state and I/O buffers (dedicated buffer pooling is covered in
+<a href="04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a>).
+Those are known-size, high-churn, and long-lived enough that pooling
+them removes the allocator from the hot path entirely, which is a
+different and larger win than making allocation cheaper.</p>
+<p>Gotcha: a pooled object must be fully reset on release. A connection
+struct returned to the pool still holding the previous request's headers
+or peer address is a data-disclosure bug that the type system will not
+catch, because the type is valid — only the contents are stale. Reset on
+release, not on acquire, so a leaked stale object is never handed out
+even if the acquire path is later refactored.</p>
+<h3 id="bounding-the-pool">Bounding the pool</h3>
+<p>An unbounded pool converts a traffic spike into a permanent memory
+high-water mark. Cap the pool size and let allocations past the cap fall
+through to the global allocator (degrade in performance, not in
+correctness), and export the pool's size and hit rate as metrics (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>)
+so the cap is tuned from data.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement a single-size-class slab allocator: carve a page into
+slots, thread a free list through the free ones, and implement
+alloc/free. Verify with an assertion that no two live allocations
+overlap.</li>
+<li>Track full/partial/empty slabs and confirm allocation prefers
+partial slabs; construct a workload that would leave every slab
+half-empty without that rule.</li>
+<li>Compare LIFO vs FIFO free-list order under an alloc/free-heavy
+benchmark and measure the difference in cache misses
+(<code>perf stat -e cache-misses</code>).</li>
+<li>Add a per-thread magazine and benchmark against the single-lock
+version at 1, 4, and 8 threads.</li>
+<li>Reproduce the cross-thread imbalance: allocate on one thread and
+free on another in a loop, and watch total memory grow. Then add a flush
+or remote-free path and confirm it stabilizes.</li>
+<li>Build a bounded, typed buffer pool for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>'s per-connection read buffers
+with reset-on-release, and export size/hit-rate metrics. Compare
+allocation counts under load with and without it.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a> ·
+<a href="00-README.html">Index</a> · Next: <a href="06-fragmentation.html"><code>14-memory/06-fragmentation.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

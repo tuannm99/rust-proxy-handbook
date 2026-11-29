@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load Testing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/12-testing/01-load-testing.html">Tiếng Việt</a></header>
+<main>
+<h1 id="load-testing">Load Testing</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="tools-wrk-vegeta-k6">Tools: wrk, vegeta, k6</h3>
+<p><code>wrk</code> is a small C tool good for raw HTTP/1.1 throughput
+with Lua scripting for custom request generation. <code>vegeta</code>
+(Go) reports latency as a proper histogram and is easier to script from
+CI
+(<code>echo "GET http://..." | vegeta attack -rate=500 | vegeta report</code>).
+<code>k6</code> is heavier but lets you script realistic multi-step user
+flows in JS. For this handbook, start with <code>wrk</code> or
+<code>vegeta</code> against <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+— you don't need scripted flows to find basic bottlenecks.</p>
+<h3 id="throughput-vs-latency-percentiles">Throughput vs latency
+percentiles</h3>
+<p>Requests/sec alone hides tail latency — a proxy can hit high RPS
+while p99 is terrible because a few slow upstream calls queue up behind
+fast ones. Always report p50/p90/p99/p999, not just mean or RPS. A load
+balancer bug (e.g. one upstream getting 10x traffic) often shows up as a
+fat p99 tail long before it shows up in the average.</p>
+<h3 id="the-load-generator-is-not-free">The load generator is not
+free</h3>
+<p><code>wrk</code>/<code>vegeta</code> running on the same machine as
+the proxy competes for CPU and can bottleneck <em>itself</em> — the
+numbers then measure the generator, not your proxy. Watch the
+generator's own CPU/network usage, and prefer running it on a separate
+machine (or at least a separate CPU affinity) for numbers you trust. A
+generator with too few connections/threads will also under-drive the
+proxy and report artificially "good" latency.</p>
+<h3 id="closed-loop-vs-open-loop-load">Closed-loop vs open-loop
+load</h3>
+<p>Most simple tools (default <code>wrk</code>) are closed-loop: they
+wait for a response before sending the next request, which means a slow
+server automatically throttles the offered load and hides the real
+backlog. <code>vegeta attack -rate=N</code> and <code>wrk2</code> are
+open-loop: they send at a fixed rate regardless of response time, which
+is what real traffic (and real incidents) look like. Prefer open-loop
+when you want to know "what happens at 500 req/s" rather than "how fast
+can this go end to end."</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>wrk -t4 -c100 -d30s</code> against <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>
+serving a static file; record RPS and p50/p99.</li>
+<li>Run the same test against <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+with 2 upstreams and compare — the proxy hop should add latency,
+quantify how much.</li>
+<li>Switch to <code>vegeta attack -rate=200</code> (open-loop) against
+the same target and compare p99 to the closed-loop <code>wrk</code> run
+at similar throughput.</li>
+<li>Introduce an artificial slow path in one upstream (e.g.
+<code>sleep</code> before responding to 10% of requests) and confirm it
+shows up in p99 well before it moves the mean — cross-reference <a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>
+for how you'd alert on this in production.</li>
+<li>Watch <code>top</code>/<code>htop</code> on the load generator
+itself during a high-rate run and confirm it isn't CPU-saturated (which
+would invalidate the results).</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>12-testing/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-fuzzing.html"><code>12-testing/02-fuzzing.md</code></a> →</p>
+
+</main>
+</body>
+</html>

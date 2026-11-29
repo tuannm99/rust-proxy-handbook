@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Virtual Host / Multi-Tenant Routing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/05-http-stack/12-vhost-routing.html">Tiếng Việt</a></header>
+<main>
+<h1 id="virtual-host--multi-tenant-routing">Virtual Host / Multi-Tenant
+Routing</h1>
+<p>Routing to different backends by <em>which site</em> a request is
+for, not just its path — the thing <a href="04-router.html"><code>04-router.md</code></a> assumes has already
+been decided.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="host-header-routing-post-tls-http-layer">Host-header routing
+(post-TLS, HTTP layer)</h3>
+<p><a href="04-router.html"><code>04-router.md</code></a> covers matching
+path and method within one backend's route table. A proxy fronting
+multiple sites/tenants first has to pick <em>which</em> route table to
+use at all, based on the <code>Host</code> header (HTTP/1.1) or the
+<code>:authority</code> pseudo-header (HTTP/2, see <a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>)
+— both carry the same information, just framed differently. This lookup
+happens after TLS termination, since the header is inside the encrypted
+request.</p>
+<pre class="rust"><code>use std::collections::HashMap;
+
+struct VirtualHost {
+    upstream_pool: UpstreamPoolId,
+}
+
+fn route_by_host&lt;&#39;a&gt;(
+    vhosts: &amp;&#39;a HashMap&lt;String, VirtualHost&gt;,
+    host_header: &amp;str,
+) -&gt; Option&lt;&amp;&#39;a VirtualHost&gt; {
+    // strip a trailing :port — clients often send &quot;example.com:443&quot;
+    let host = host_header.split(&#39;:&#39;).next().unwrap_or(host_header);
+    vhosts.get(host)
+}</code></pre>
+<p>Gotcha: default to rejecting (404, or a dedicated catch-all vhost)
+any <code>Host</code> that doesn't match a known entry. Silently falling
+through to some "default" backend is exactly how Host-header injection
+and cache-poisoning bugs happen — an attacker sends an unexpected
+<code>Host</code> and gets routed somewhere unintended, or a cache keyed
+loosely on Host serves the wrong tenant's response to someone else.</p>
+<p>Gotcha: normalize before lookup, the same way <a href="04-router.html"><code>04-router.md</code></a> normalizes paths.
+Hostnames are case-insensitive (<code>EXAMPLE.com</code> must match
+<code>example.com</code>), a trailing dot is legal and means the same
+thing (<code>example.com.</code>), and IDN/punycode forms
+(<code>xn--...</code>) must map to one canonical representation. A
+lookup table keyed on raw bytes treats each variant as a different
+tenant — which is either a 404 for a legitimate user or, if one variant
+falls through to a default, a routing bypass.</p>
+<p>Gotcha: the port split above is wrong for IPv6 literals
+(<code>[::1]:8443</code>), which contain colons. Handle the bracketed
+form explicitly rather than splitting on the first colon.</p>
+<h3 id="the-host-vs-sni-mismatch-domain-fronting">The Host vs SNI
+mismatch (domain fronting)</h3>
+<p>Under TLS, the client tells you the hostname <strong>twice</strong>:
+once in the ClientHello's SNI extension, in the clear, before the
+handshake completes; and once in the
+<code>Host</code>/<code>:authority</code> header, encrypted, after.
+Nothing in the protocol forces them to agree.</p>
+<p>An attacker exploits the gap: connect with
+<code>SNI: allowed.example.com</code> — which is what any network
+middlebox, SNI-based firewall, or SNI-routing layer sees and permits —
+then send <code>Host: internal.example.com</code> inside the encrypted
+request, which is what your proxy actually routes on. This is domain
+fronting, and it turns an SNI-based access control into decoration.</p>
+<p>If your proxy terminates TLS and routes on <code>Host</code>,
+validate that the two match and reject when they don't. If a legitimate
+client genuinely needs them to differ, that should be an explicit
+configuration, not an accident.</p>
+<p>Gotcha: this is the same check <a href="04-router.html"><code>04-router.md</code></a> describes for
+<code>Host</code>/<code>:authority</code>/SNI consistency. Do it once,
+in one place, at the point where the connection's TLS metadata is still
+available alongside the request — not in two components that can
+disagree about which is authoritative.</p>
+<h3 id="sni-based-routing-pre-tls-without-decrypting">SNI-based routing
+(pre-TLS, without decrypting)</h3>
+<p>TLS's ClientHello carries the target hostname in cleartext in the SNI
+extension — even under TLS 1.3, until Encrypted Client Hello (ECH) is
+common. A proxy can peek at just the ClientHello, read SNI, and decide
+<em>which TLS-terminating backend</em> to forward the still-encrypted
+bytes to, without holding any of that backend's private key itself. This
+is how a passthrough layer in front of several independent TLS
+terminators (each with its own cert) routes traffic without becoming a
+fourth party to the TLS session.</p>
+<p>Gotcha: peeking means reading bytes off the socket that you must then
+forward <em>including</em> the bytes you consumed — the backend needs
+the complete ClientHello. Buffer and replay it rather than consuming it,
+and bound both the buffer and the time you'll wait for a complete
+ClientHello, or a client that connects and sends 3 bytes forever is a
+connection-exhaustion vector (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).</p>
+<p>Gotcha: SNI is optional. A client connecting by IP, an old client, or
+a deliberate probe may send none at all — decide whether that's a
+default backend or a rejection, and be aware that "default backend" is
+the same fall-through risk as an unmatched <code>Host</code>.</p>
+<h3 id="sni-routing-vs-host-header-routing-are-not-interchangeable">SNI
+routing vs Host-header routing are not interchangeable</h3>
+<p>SNI routing decides <em>before</em> decryption and only sees the
+hostname — it can't see path, method, or any header. Host-header routing
+decides <em>after</em> decryption and sees the full request, but
+requires the proxy doing the routing to also be the one terminating TLS
+(holding the cert). A proxy can do either, or both in sequence
+(SNI-route to the right TLS-terminating instance, which then Host-routes
+to the right tenant's upstream pool) — know which one a given deployment
+actually needs before building it.</p>
+<h3 id="certificate-selection-at-multi-tenant-scale">Certificate
+selection at multi-tenant scale</h3>
+<p>Terminating TLS for many hostnames means picking a certificate
+<em>during</em> the handshake, from SNI, before you know anything else
+about the request. rustls exposes this as a resolver callback
+(<code>ResolvesServerCert</code>), and three practical concerns
+follow:</p>
+<ul>
+<li><strong>The callback is on the handshake hot path.</strong> Loading
+and parsing a cert from disk there adds latency to every new connection;
+keep parsed certs in memory, keyed by hostname, and reload on config
+change (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+rather than per-handshake.</li>
+<li><strong>Wildcards and exact matches must have defined
+precedence.</strong> With both <code>example.com</code> and
+<code>*.example.com</code> configured, an exact match should win;
+wildcards match exactly one label (<code>*.example.com</code> covers
+<code>a.example.com</code> but not <code>a.b.example.com</code>).</li>
+<li><strong>Expiry is per-tenant and silent.</strong> One tenant's
+expired cert fails only that tenant's handshakes, so overall traffic
+looks fine. Export time-to-expiry as a per-certificate metric (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>);
+this is the mTLS gotcha from <a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>
+multiplied by tenant count.</li>
+</ul>
+<h3
+id="wildcardmulti-domain-certs-interact-with-both">Wildcard/multi-domain
+certs interact with both</h3>
+<p>A wildcard cert (<code>*.example.com</code>) or a SAN cert covering
+many hostnames lets one TLS-terminating instance answer for many vhosts
+under one handshake — simplifying Host-header routing (one cert, many
+<code>Host</code> values) but making SNI routing moot for those
+hostnames (they're all the same backend by definition). See <a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a> for
+the handshake mechanics this depends on.</p>
+<h3 id="isolation-between-tenants-not-just-routing">Isolation between
+tenants, not just routing</h3>
+<p>Routing separates tenants' <em>traffic</em>; it does nothing to
+separate their <em>resource consumption</em>. One tenant's traffic spike
+consumes the shared connection budget (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>),
+the shared upstream pool concurrency, the shared cache capacity (<a href="08-cache.html"><code>05-http-stack/08-cache.md</code></a>), and the
+worker threads — so every other tenant degrades. That's the
+noisy-neighbor problem, and in a multi-tenant proxy it's the default
+behavior unless you design against it.</p>
+<p>The controls are per-tenant versions of things you already have: rate
+limits keyed by tenant (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>),
+a concurrency cap per vhost so one tenant can't hold every upstream
+connection, and cache accounting per tenant so one tenant's large
+objects don't evict another's working set.</p>
+<p>Gotcha: make the tenant identity part of every cross-cutting key, and
+do it early. Retrofitting a tenant dimension into cache keys, metric
+labels (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>),
+and rate-limit keys after the fact is a large, error-prone change — and
+the failure mode of getting it wrong is serving one tenant's cached
+response to another.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>, add a vhost map
+keyed by normalized <code>Host</code> (lowercased, trailing dot
+stripped, port removed with IPv6 handled), loaded from config.
+<strong>Done when</strong> <code>EXAMPLE.com.</code>,
+<code>example.com:443</code>, and <code>example.com</code> all resolve
+to the same tenant.</li>
+<li>Reject unmatched hosts explicitly. <strong>Done when</strong> a
+request with an unknown <code>Host</code> gets a 404 or catch-all
+response and never reaches any real tenant's backend — verify with
+upstream-side logging, not just the client's view.</li>
+<li>Add <code>Host</code>/SNI consistency validation. <strong>Done
+when</strong> a connection with <code>SNI: a.example.com</code> carrying
+<code>Host: b.example.com</code> is rejected; use
+<code>openssl s_client -servername</code> to construct it.</li>
+<li>Add per-hostname certificate selection via a rustls resolver backed
+by an in-memory map. <strong>Done when</strong> two hostnames present
+different certs on the same listener, exact matches beat wildcards, and
+the resolver makes no filesystem access per handshake.</li>
+<li>Export per-certificate time-to-expiry as a metric. <strong>Done
+when</strong> a cert expiring in 7 days is visible without anyone having
+to check manually.</li>
+<li>Add a config-reload test for the vhost map (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>).
+<strong>Done when</strong> swapping the map under concurrent load
+changes routing for new requests without affecting any in-flight
+one.</li>
+<li>Add per-tenant concurrency caps and rate limits, with tenant as a
+label on metrics and a component of cache keys. <strong>Done
+when</strong> one tenant driving a saturating load test leaves another
+tenant's p99 unchanged — measure both, since this is the whole
+point.</li>
+<li>(Stretch) Implement SNI-peeking passthrough: buffer the ClientHello,
+extract SNI, forward the raw bytes including what you buffered.
+<strong>Done when</strong> a TLS connection terminates at the correct
+backend with the proxy never holding its private key, and a client that
+stalls mid-ClientHello is timed out rather than held.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="11-grpc.html"><code>05-http-stack/11-grpc.md</code></a> · <a href="00-README.html">Index</a></p>
+
+</main>
+</body>
+</html>

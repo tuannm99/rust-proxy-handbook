@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU Scheduling Algorithm</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/22-theory/04-cpu-scheduling.html">English</a></header>
+<main>
+<h1 id="cpu-scheduling-algorithm">CPU Scheduling Algorithm</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="các-metric-thực-sự-dùng-để-đánh-giá-scheduling">Các metric thực
+sự dùng để đánh giá scheduling</h3>
+<p>Turnaround time (hoàn thành − đến), waiting time (turnaround −
+service time), và response time (phản hồi đầu tiên − đến) đo những thứ
+khác nhau, và một scheduler tối ưu cái này có thể làm tệ cái khác. Phần
+thảo luận thực dụng về CFS của <a href="../16-kernel/07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>
+giả định các metric này; file này định nghĩa chúng đủ chính xác để tính
+tay.</p>
+<h3 id="fcfs-và-convoy-effect">FCFS và convoy effect</h3>
+<p>First-come-first-served là chính sách đơn giản nhất và tệ nhất dưới
+workload hỗn hợp: một job dài đứng trước nhiều job ngắn làm mọi job ngắn
+phải chờ sau nó — convoy effect. Đây là mô hình trực tiếp cho một bug
+proxy rất thật: một request upstream chậm chiếm một worker thread trước
+nhiều request nhanh (nguy cơ blocking-thread của <a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>
+là cùng dạng, ở một tầng cao hơn trong stack).</p>
+<h3
+id="sjfsrtf-chứng-minh-được-tối-ưu-cho-waiting-time-trung-bình-và-vì-sao-không-ai-chạy-nó-nguyên-bản">SJF/SRTF:
+chứng minh được tối ưu cho waiting time trung bình, và vì sao không ai
+chạy nó nguyên bản</h3>
+<p>Shortest-Job-First (non-preemptive) hoặc
+Shortest-Remaining-Time-First (preemptive) tối thiểu hóa waiting time
+trung bình — chứng minh được, đây là tốt nhất có thể nếu bạn tối ưu
+thuần túy metric đó. Cái bẫy: nó cần biết trước độ dài job, không có sẵn
+cho hầu hết workload thật, và nó starve job dài vô hạn dưới sự đến liên
+tục của job ngắn.</p>
+<h3 id="round-robin-và-trade-off-kích-thước-quantum">Round-robin và
+trade-off kích thước quantum</h3>
+<p>Mỗi process nhận một time slice cố định (quantum) trước khi bị
+preempt lại vào queue. Quantum quá lớn suy biến về gần FCFS, với convoy
+effect của nó; quantum quá nhỏ lãng phí thời gian vào overhead
+context-switch so với công việc thật được làm. Không có quantum đúng phổ
+quát — nó là một trade-off trực tiếp giữa responsiveness và throughput,
+tune theo từng workload.</p>
+<pre class="text"><code>quantum quá lớn  -&gt; hành xử như FCFS, job dài block job ngắn
+quantum quá nhỏ  -&gt; hầu hết thời gian CPU tốn vào context-switch, không tính toán</code></pre>
+<h3
+id="multi-level-feedback-queue-mlfq-xấp-xỉ-sjf-mà-không-cần-biết-độ-dài-job">Multi-Level
+Feedback Queue (MLFQ): xấp xỉ SJF mà không cần biết độ dài job</h3>
+<p>MLFQ chạy nhiều queue ở các mức priority khác nhau với quantum khác
+nhau; một process dùng hết quantum của nó (hành xử như job dài) bị giảm
+xuống một queue priority thấp hơn, quantum dài hơn, còn một process
+yield sớm (hành xử như job ngắn I/O-bound) giữ priority cao. Cách này
+xấp xỉ lợi ích của SJF chỉ dùng hành vi <em>quan sát được</em> thay vì
+cần biết trước — nguyên lý thiết kế đằng sau nhiều scheduler OS đa dụng
+(Windows, BSD/Solaris đời cũ). Linux đi đường khác: CFS (fair share theo
+virtual runtime) và, từ kernel 6.6, EEVDF (earliest eligible virtual
+deadline first) — cả hai ưu ái task ngắn, I/O-bound qua cơ chế
+accounting chứ không qua queue priority rõ ràng, nên <em>mục tiêu</em>
+giống MLFQ dù cơ chế thì không.</p>
+<h3 id="nơi-cái-này-nối-với-bài-toán-scheduling-của-chính-proxy">Nơi cái
+này nối với bài toán scheduling của chính proxy</h3>
+<p>Scheduler work-stealing của một tokio runtime (<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>)
+và budget cooperative-yield (phần coop của <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>) đang
+giải một phiên bản của chính xác bài toán này ở một tầng trên kernel:
+nhiều task chia sẻ một số nhỏ worker thread, cần fairness mà không biết
+trước độ dài task. Lý thuyết tầng kernel ở đây là tổ tiên trực tiếp của
+chính thiết kế scheduling của tokio.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Tính tay turnaround/waiting/response time cho một tập job cố định
+nhỏ (cho arrival time và burst time) dưới FCFS, rồi dưới SJF — xác nhận
+waiting time trung bình của SJF thấp hơn.</li>
+<li>Mô phỏng convoy effect: một job dài theo sau bởi năm job ngắn dưới
+FCFS so với SJF, và tính sự khác biệt tổng waiting time.</li>
+<li>Implement round-robin trên cùng tập job ở hai kích thước quantum
+khác nhau (rất nhỏ, rất lớn) và vẽ số context-switch so với thời gian
+hoàn thành cho mỗi cái.</li>
+<li>Implement một MLFQ 3-mức tối thiểu (quy tắc: dùng hết quantum -&gt;
+giảm mức; yield sớm -&gt; giữ mức) trên một workload tổng hợp
+CPU-bound/IO-bound trộn lẫn, và so sánh waiting time trung bình với
+round-robin thường.</li>
+<li>Đọc <a href="../16-kernel/07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>
+và <a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>
+liền nhau và viết một đoạn ánh xạ ý tưởng cốt lõi của MLFQ (priority dựa
+trên hành vi, không cần biết trước) lên budget scheduling cooperative
+của tokio.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-page-replacement.html"><code>22-theory/03-page-replacement.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-congestion-control-math.html"><code>22-theory/05-congestion-control-math.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

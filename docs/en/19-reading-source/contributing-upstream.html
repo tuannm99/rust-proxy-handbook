@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing Upstream</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/19-reading-source/contributing-upstream.html">Tiếng Việt</a></header>
+<main>
+<h1 id="contributing-upstream">Contributing Upstream</h1>
+<p>How to go from reading tokio, hyper, rustls, quinn, or pingora to
+contributing to them. This is the last step of the loop in <a href="../00-introduction/03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>:
+building your own proxy is what earns you enough context to be useful to
+these projects, and contributing is what makes that knowledge
+durable.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="pick-the-ecosystem-you-already-know">Pick the ecosystem you
+already know</h3>
+<p>Contribute where you have context. After this handbook, that means
+the crates your proxy is built on — tokio, hyper, h2, rustls, quinn,
+pingora, and their smaller neighbors (<code>httparse</code>,
+<code>bytes</code>, <code>tokio-rustls</code>, <code>hyper-util</code>).
+You've already hit their APIs, their error messages, and probably their
+rough edges. Contributing to an unrelated crate you've never used means
+learning its domain from scratch at the same time.</p>
+<h3 id="contributions-that-dont-start-with-code">Contributions that
+don't start with code</h3>
+<p>The fastest way to become useful is often not a pull request:</p>
+<ul>
+<li><strong>Reproduce bug reports.</strong> Many issues sit unconfirmed.
+A minimal reproduction — a small program that triggers the bug reliably,
+with versions noted — is one of the most valued contributions a
+maintainer can receive.</li>
+<li><strong>Narrow a bug down.</strong> "It happens with HTTP/2 but not
+HTTP/1.1, only when the body exceeds the initial window" turns a vague
+report into a fixable one.</li>
+<li><strong>Fix documentation you found confusing.</strong> You are the
+ideal author: you just experienced the confusion.</li>
+<li><strong>Answer questions</strong> in the project's discussions from
+your own recent experience.</li>
+</ul>
+<h3 id="finding-a-first-code-change">Finding a first code change</h3>
+<p>Look for issues labeled <code>good first issue</code>,
+<code>E-easy</code>, <code>help wanted</code>, or <code>A-docs</code> in
+the project's tracker. Before writing code: comment that you'd like to
+take it and outline your intended approach. Maintainers often know a
+constraint you don't, and a two-line reply saving you a week of work in
+the wrong direction is common.</p>
+<p>Gotcha: a first PR that also "cleans up" unrelated code in the same
+files is much harder to review and much more likely to stall. Keep the
+change to exactly the issue; propose other cleanups separately.</p>
+<h3 id="what-a-mergeable-pr-looks-like-in-these-projects">What a
+mergeable PR looks like in these projects</h3>
+<ul>
+<li><strong>A test that fails before your change and passes
+after.</strong> For a bug fix this is non-negotiable in
+tokio/hyper-class projects.</li>
+<li><strong>CI passing locally first:</strong> <code>cargo fmt</code>,
+<code>cargo clippy --all-targets</code>, the full test suite, and — in
+crates with <code>unsafe</code> — Miri. tokio also tests concurrency
+with <code>loom</code> (a model checker that explores thread
+interleavings); if you touch synchronization code, expect to need a loom
+test.</li>
+<li><strong>A description that explains why</strong>, links the issue,
+and states what you tested.</li>
+<li><strong>Patience with review.</strong> Maintainers are volunteers or
+have other priorities; a week's silence isn't rejection. Respond to
+review comments by changing the code or explaining your reasoning, not
+by defending it.</li>
+</ul>
+<h3 id="reading-a-large-codebase-quickly">Reading a large codebase
+quickly</h3>
+<p>The reading guides in this directory (<a href="tokio/reading-guide.html"><code>tokio/reading-guide.md</code></a>,
+<a href="hyper/reading-guide.html"><code>hyper/reading-guide.md</code></a>,
+<a href="pingora/reading-guide.html"><code>pingora/reading-guide.md</code></a>)
+apply one method you can reuse anywhere: start from a public API you've
+called, follow it inward one layer at a time, and keep a running list of
+questions. Two tools make this far faster: an editor with
+rust-analyzer's "go to definition" and "find references," and the
+repository's own tests — a test is a runnable example of exactly how the
+authors expect a piece to be used.</p>
+<h3 id="design-discussions-and-rfcs">Design discussions and RFCs</h3>
+<p>Larger changes in these projects begin as an issue or design
+document, not a PR. Writing one well is a skill in itself: state the
+problem with a concrete use case, list the alternatives you considered
+and why you rejected them, and call out what breaks. This is the same
+reasoning every "why this design" section in this handbook asks of you —
+the habit transfers directly.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Pick one crate your proxy depends on and read its
+<code>CONTRIBUTING.md</code>. <strong>Done when</strong> you can run its
+full test suite and clippy locally with no failures.</li>
+<li>Find one open, unconfirmed bug report in that crate and try to
+reproduce it. <strong>Done when</strong> you've posted a comment with a
+minimal reproduction, or with a note that it doesn't reproduce on
+current versions and what you tried.</li>
+<li>Find one piece of documentation in that crate that confused you
+while building a lab, and open a PR improving it.</li>
+<li>Take one <code>good first issue</code>, comment with your approach
+before coding, and carry it through review. <strong>Done when</strong>
+it's merged — or closed with an explanation you understand.</li>
+<li>After finishing <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>, write
+a short design note on one thing you'd change about a pingora or hyper
+API, using the problem/alternatives/trade-offs structure above. You
+don't need to submit it; writing it is the exercise.</li>
+</ol>
+
+</main>
+</body>
+</html>

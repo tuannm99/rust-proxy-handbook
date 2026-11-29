@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Health Check</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/06-proxy/03-healthcheck.html">Tiếng Việt</a></header>
+<main>
+<h1 id="health-check">Health Check</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="active-health-checks">Active health checks</h3>
+<p>The proxy periodically sends its own probe request (TCP connect, or
+an HTTP GET to <code>/healthz</code>) to each upstream on a timer,
+independent of real traffic. This is the only way to detect a dead
+upstream that simply isn't receiving live requests right now.</p>
+<pre class="rust"><code>async fn probe_loop(upstream: std::sync::Arc&lt;Upstream&gt;, interval: std::time::Duration) {
+    let mut ticker = tokio::time::interval(interval);
+    loop {
+        ticker.tick().await;
+        let ok = tokio::time::timeout(std::time::Duration::from_secs(2), tcp_probe(&amp;upstream.addr))
+            .await
+            .is_ok();
+        upstream.healthy.store(ok, std::sync::atomic::Ordering::Relaxed);
+    }
+}</code></pre>
+<p>Gotcha: the probe timeout must be shorter than the probe interval, or
+slow probes pile up. Always bound the probe with
+<code>tokio::time::timeout</code>.</p>
+<p>A second, subtler gotcha with <code>tokio::time::interval</code>: its
+default <code>MissedTickBehavior::Burst</code> fires immediately and
+repeatedly to "catch up" if a tick was missed (because a probe ran
+long). That converts one slow probe into a burst of back-to-back probes
+against an upstream that is already struggling.
+<code>ticker.set_missed_tick_behavior(MissedTickBehavior::Delay)</code>
+is almost always what a health checker wants.</p>
+<h3 id="what-each-probe-type-actually-proves">What each probe type
+actually proves</h3>
+<p>Probe depth is a real design decision, not a detail:</p>
+<ul>
+<li><strong>TCP connect</strong> proves the kernel accepted a
+connection. It does <em>not</em> prove any application is behind the
+socket — a process stuck in an infinite loop, or one whose accept
+backlog is being drained by the kernel alone, still passes (<a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>).</li>
+<li><strong>HTTP GET <code>/healthz</code> returning 200</strong> proves
+the HTTP server loop is alive and scheduling work. It does not prove the
+upstream can serve <em>real</em> requests if <code>/healthz</code> is a
+static handler that touches nothing.</li>
+<li><strong>A deep check</strong> (the handler verifies its database,
+cache, or downstream dependency) proves the upstream can do real work —
+and introduces the failure mode below.</li>
+</ul>
+<p>Gotcha: the most common health check in the wild is a static 200
+handler, which detects exactly one class of failure (process dead) that
+TCP connect already detects more cheaply. If your <code>/healthz</code>
+doesn't touch anything the real request path touches, you have a
+liveness check, not a health check — know which one you built.</p>
+<h3 id="deep-checks-and-correlated-failure">Deep checks and correlated
+failure</h3>
+<p>A deep check makes each upstream's health depend on a <em>shared</em>
+dependency, so when that dependency has a blip, every upstream in the
+fleet fails its probe at the same instant. The proxy dutifully marks all
+of them unhealthy and now has zero candidates — converting a degraded
+database into a total outage, with the proxy as the mechanism that did
+it.</p>
+<p>Every serious proxy has a guard for this. Envoy calls it the
+<strong>panic threshold</strong>: if the fraction of healthy hosts falls
+below a threshold (50% by default), Envoy <em>ignores health status
+entirely</em> and load balances across all hosts, on the reasoning that
+if most of the fleet looks dead, the more likely explanation is that the
+health signal is wrong. Implement the equivalent before you ship deep
+checks:</p>
+<pre class="rust"><code>// pick among healthy upstreams, but fall back to the whole pool
+// once too few are healthy to trust the signal
+let healthy: Vec&lt;_&gt; = pool.iter().filter(|u| u.is_healthy()).collect();
+let candidates = if (healthy.len() as f64) &lt; 0.5 * pool.len() as f64 {
+    pool.all()      // panic mode: health signal is not credible
+} else {
+    healthy
+};</code></pre>
+<p>Gotcha: fail-open is right for a <em>shared</em> dependency and wrong
+for a per-upstream one. If upstreams fail independently (bad deploy on
+one host, one disk full), panic mode sends traffic to genuinely dead
+hosts. Deep checks should test dependencies the upstream owns
+exclusively; shared dependencies belong in an alert (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>),
+not in a per-host health verdict.</p>
+<h3 id="passive-detection-damping-and-slow-start">Passive detection,
+damping, and slow start</h3>
+<p>Active probes are only half the picture. Real request failures detect
+a bad upstream faster than any probe interval, thresholds keep a single
+blip from draining a host, and a ramp keeps a recovered host from being
+stampeded the instant it comes back.</p>
+<p>All three live in <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>.
+The division: this file is "we went and asked"; that one is "we noticed
+from the traffic we were already sending, and we damped our
+reaction."</p>
+<h3 id="probe-cost-at-fleet-scale">Probe cost at fleet scale</h3>
+<p>Probe traffic is <code>proxies × upstreams × (1 / interval)</code>
+requests per second, and it is paid whether or not any real traffic
+exists. Twenty proxy instances probing 100 upstreams every second is
+2000 req/s of pure overhead hitting the fleet, and every one of those
+probes lands at the same instant if every proxy started from a config
+deploy that rolled out together.</p>
+<p>Jitter the interval per upstream (a random offset on the first tick
+is enough) so probes spread across the window instead of hammering in
+lockstep — the same synchronization problem as retry storms in <a href="05-retry.html"><code>05-retry.md</code></a>, with the same fix.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+add an active TCP-connect probe loop per upstream with
+<code>tokio::time::interval</code>, bounded by
+<code>tokio::time::timeout</code> and using
+<code>MissedTickBehavior::Delay</code>. <strong>Done when</strong> a
+dummy upstream you <code>kill -STOP</code> (not kill — stopped, so the
+socket stays open) is still reported healthy, and you can explain why
+from the probe-depth section above.</li>
+<li>Replace it with an HTTP <code>/healthz</code> probe. <strong>Done
+when</strong> the <code>kill -STOP</code> case now correctly reports
+unhealthy.</li>
+<li>Add the panic-threshold fallback. <strong>Done when</strong> a test
+that makes <em>every</em> upstream fail its probe still routes traffic
+(rather than returning 503 to everything), and a test that fails only
+one upstream still excludes exactly that one.</li>
+<li>Add per-upstream jitter to the probe schedule. <strong>Done
+when</strong> probe arrival timestamps at one upstream, from 3
+concurrently running proxy instances, are spread across the interval
+instead of clustered.</li>
+<li>Measure probe cost. <strong>Done when</strong> you can state the
+requests per second your probes generate at your fleet size, and it is a
+number you are willing to pay.</li>
+<li>Work through <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>
+for passive detection, flap damping, and slow start. <strong>Done
+when</strong> an upstream that fails real requests is ejected before the
+next probe fires, and a recovered one ramps back rather than being
+stampeded.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="04-outlier-detection.html"><code>06-proxy/04-outlier-detection.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

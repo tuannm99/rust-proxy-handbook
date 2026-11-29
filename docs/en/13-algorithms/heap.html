@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binary Heap</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/heap.html">Tiếng Việt</a></header>
+<main>
+<h1 id="binary-heap">Binary Heap</h1>
+<p><a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>'s
+least-outstanding-requests variant needs to always know which upstream
+currently has the fewest in-flight requests. A binary heap is the
+structure that answers "what's the minimum" in O(log n) per update
+instead of scanning every upstream on every request.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-structure-a-complete-tree-packed-into-an-array">The
+structure: a complete tree packed into an array</h3>
+<p>A binary heap stores a complete binary tree directly in a
+<code>Vec</code>, with no pointers: for index <code>i</code>, the parent
+is at <code>(i - 1) / 2</code> and children are at <code>2i + 1</code>
+and <code>2i + 2</code>. The heap invariant — every parent is
+<code>&lt;=</code> (min-heap) or <code>&gt;=</code> (max-heap) than its
+children — is maintained by two operations: <strong>sift-up</strong> (a
+new or decreased element bubbles toward the root while smaller than its
+parent) and <strong>sift-down</strong> (the root, after removal, sinks
+while larger than its smallest child).</p>
+<pre class="rust"><code>// conceptually what std::collections::BinaryHeap does internally,
+// as a min-heap over (outstanding_count, upstream_id)
+fn sift_down(heap: &amp;mut Vec&lt;(u32, usize)&gt;, mut i: usize) {
+    loop {
+        let (l, r) = (2 * i + 1, 2 * i + 2);
+        let mut smallest = i;
+        if l &lt; heap.len() &amp;&amp; heap[l] &lt; heap[smallest] { smallest = l; }
+        if r &lt; heap.len() &amp;&amp; heap[r] &lt; heap[smallest] { smallest = r; }
+        if smallest == i { break; }
+        heap.swap(i, smallest);
+        i = smallest;
+    }
+}</code></pre>
+<p>Peek-min is O(1) (it's always the root, index 0); insert and
+remove-min are both O(log n).</p>
+<h3 id="the-gap-stds-binaryheap-leaves-open-decrease-key">The gap std's
+<code>BinaryHeap</code> leaves open: decrease-key</h3>
+<p>Least-outstanding-requests needs to <em>change</em> an upstream's key
+(its outstanding count goes up on dispatch, down on completion) and keep
+the heap valid — a "decrease-key" operation Rust's
+<code>std::collections::BinaryHeap</code> doesn't expose at all; it only
+supports push and pop-max/min. Two practical fixes:</p>
+<ul>
+<li><strong>Lazy deletion</strong>: push a new entry with the updated
+count, leave the stale one in place, and when popping, skip (discard)
+any entry that no longer matches the upstream's current count (tracked
+separately in a <code>HashMap&lt;UpstreamId, u32&gt;</code>). Simple,
+but the heap can accumulate stale entries between real pops.</li>
+<li><strong>An indexed heap</strong>: maintain a side table mapping key
+→ heap index, and update that table on every swap during sift-up/down,
+so a decrease-key can find its element directly and sift it in O(log n)
+without a scan. More bookkeeping, no stale-entry accumulation.</li>
+</ul>
+<h3 id="d-ary-heaps-fewer-levels-better-cache-behavior">d-ary heaps:
+fewer levels, better cache behavior</h3>
+<p>A heap with <code>d</code> children per node (instead of 2) has depth
+<code>log_d(n)</code> — fewer levels to sift through — at the cost of
+comparing up to <code>d</code> children per sift-down step instead of 2.
+For small <code>d</code> (4, sometimes 8) this is a net win in practice
+because it does fewer cache-line-crossing jumps for a similar total
+comparison count; production priority-queue implementations (some OS
+schedulers, some LB implementations) use d-ary heaps specifically for
+this reason. See <a href="../17-performance/01-cpu-cache.html"><code>17-performance/01-cpu-cache.md</code></a>
+before micro-tuning <code>d</code> — measure first.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>,
+implement least-outstanding-requests using a min-heap keyed by
+outstanding count; start with the lazy-deletion approach for
+decrease-key.</li>
+<li>Reproduce the stale-entry problem: dispatch and complete requests
+rapidly and confirm the heap's size grows relative to the number of real
+upstreams; measure how much it costs before a pop clears it out.</li>
+<li>Replace lazy deletion with an indexed heap (a <code>HashMap</code>
+from upstream ID to current heap index, updated on every swap) and
+confirm the heap size stays bounded at the number of upstreams.</li>
+<li>(Stretch) Implement a 4-ary heap variant and benchmark sift-down
+cost against the binary version at a few hundred upstreams.</li>
+</ol>
+
+</main>
+</body>
+</html>

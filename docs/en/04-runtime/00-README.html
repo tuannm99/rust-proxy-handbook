@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Async Runtime</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/04-runtime/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="async-runtime">Async Runtime</h1>
+<p>Phase 4. How tokio turns <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>'s
+readiness notifications and <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>'s
+state machines into a working scheduler — and what that means for code
+you write on top of it.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-tokio.html"><code>01-tokio.md</code></a> — the
+multi-threaded scheduler, work stealing, <code>spawn</code>,
+blocking-pool offload</li>
+<li><a href="02-waker.html"><code>02-waker.md</code></a> —
+<code>Poll::Pending</code>, wakers, what <code>.await</code> actually
+registers</li>
+<li><a href="03-runtime-config.html"><code>03-runtime-config.md</code></a>
+— <code>multi_thread</code> vs <code>current_thread</code>,
+<code>LocalSet</code>/<code>spawn_local</code>, blocking-pool sizing,
+<code>tokio-console</code></li>
+<li><a href="04-structured-concurrency.html"><code>04-structured-concurrency.md</code></a>
+— <code>JoinHandle</code>/<code>JoinSet</code>, cancellation-safety with
+real APIs, <code>task_local!</code></li>
+<li><a href="05-runtime-comparisons.html"><code>05-runtime-comparisons.md</code></a>
+— work-stealing vs thread-per-core
+(<code>glommio</code>/<code>monoio</code>), and why <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> picked tokio</li>
+</ul>
+<h2 id="where-it-goes-next">Where it goes next</h2>
+<p>Everything from <a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a> onward runs on
+this. The two failure modes to carry forward: blocking a worker thread
+stalls every connection multiplexed on it (see <a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>
+and <code>tokio-console</code> for finding it), and a dropped future is
+a cancelled operation, which <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+turns into a concrete bug — <a href="04-structured-concurrency.html"><code>04-structured-concurrency.md</code></a>
+is where that turns into a <code>JoinSet</code>-based fix rather than
+just a conceptual warning. <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>
+leans directly on <a href="04-structured-concurrency.html"><code>04-structured-concurrency.md</code></a>'s
+cancellation machinery, and <a href="05-runtime-comparisons.html"><code>05-runtime-comparisons.md</code></a>
+is the pointer to reach for if a specific hot path ever seems to outgrow
+tokio's default model.</p>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-tokio.html"><code>04-runtime/01-tokio.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>
