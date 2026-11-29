@@ -17,7 +17,7 @@ cargo run -p tcp-server
 
 ## HTML version
 
-`docs/index.html` is a single self-contained reader for `instruction/` (English) and `instruction-vi/` (Vietnamese): sidebar, language switch, and continuous scrolling (the next page loads when you reach the end of the current one). Open the file directly or serve `docs/` with GitHub Pages. Regenerate it after editing any Markdown:
+`docs/index.html` is a single self-contained reader for `instruction/` (English) and `instruction-vi/` (Vietnamese): sidebar, language switch, and continuous scrolling (the next page loads when you reach the end of the current one). Open the file directly or serve `docs/` with GitHub Pages. It is rebuilt automatically by `.github/workflows/build-docs.yml` when Markdown on `master` changes. To rebuild locally:
 
 ```bash
 python3 scripts/build_html.py --repo-url https://github.com/tuannm99/rust-proxy-handbook/blob/master
