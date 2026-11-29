@@ -9,8 +9,10 @@ hoạt động — và điều đó có nghĩa gì cho code bạn viết trên n
 - [`01-tokio.md`](01-tokio.md) — scheduler multi-threaded, work stealing, `spawn`, offload sang blocking-pool
 - [`02-waker.md`](02-waker.md) — `Poll::Pending`, waker, `.await` thực sự đăng ký cái gì
 - [`03-runtime-config.md`](03-runtime-config.md) — `multi_thread` vs `current_thread`, `LocalSet`/`spawn_local`, định cỡ blocking-pool, `tokio-console`
-- [`04-structured-concurrency.md`](04-structured-concurrency.md) — `JoinHandle`/`JoinSet`, cancellation-safety với API thật, `task_local!`
+- [`04-structured-concurrency.md`](04-structured-concurrency.md) — `JoinHandle`/`JoinSet`, cancellation-safety với API thật, `CancellationToken`/`TaskTracker`, `task_local!`
 - [`05-runtime-comparisons.md`](05-runtime-comparisons.md) — work-stealing vs thread-per-core (`glommio`/`monoio`), và vì sao [`proxy`](../../proxy) chọn tokio
+- [`06-async-io.md`](06-async-io.md) — `AsyncRead`/`AsyncWrite` và hợp đồng của chúng (EOF, short write, flush vs shutdown), `split`, `copy_bidirectional`, backpressure
+- [`07-tower-service.md`](07-tower-service.md) — `tower::Service`/`Layer`, `poll_ready` và gotcha về clone, `Service` riêng của hyper
 
 ## Đi tiếp theo đâu
 
@@ -24,7 +26,7 @@ trên `JoinSet` thay vì chỉ là một lời cảnh báo mang tính khái ni�
 [`09-architecture/04-graceful-shutdown.md`](../09-architecture/04-graceful-shutdown.md) dựa trực tiếp vào cơ chế
 cancellation của [`04-structured-concurrency.md`](04-structured-concurrency.md), và
 [`05-runtime-comparisons.md`](05-runtime-comparisons.md) là điểm để quay lại nếu một hot path cụ thể
-có vẻ vượt quá mô hình mặc định của tokio.
+có vẻ vượt quá mô hình mặc định của tokio. [`06-async-io.md`](06-async-io.md) nên đọc trước [`labs/00-tcp-server`](../../labs/00-tcp-server) và [`labs/07-tls`](../../labs/07-tls): cả hai đều xây trên `AsyncRead`/`AsyncWrite`. [`07-tower-service.md`](07-tower-service.md) làm nền cho thiết kế middleware của [`labs/14-plugin`](../../labs/14-plugin).
 
 ---
 

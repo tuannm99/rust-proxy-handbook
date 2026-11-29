@@ -22,6 +22,7 @@ client closes the connection.
 - [`instruction/01-network/12-tcp.md`](../../instruction/01-network/12-tcp.md) — 3-way handshake, byte-stream framing (short reads/writes)
 - [`instruction/03-rust/01-ownership.md`](../../instruction/03-rust/01-ownership.md), [`instruction/03-rust/05-async.md`](../../instruction/03-rust/05-async.md) — one owned task per connection
 - [`instruction/04-runtime/01-tokio.md`](../../instruction/04-runtime/01-tokio.md) — multi-threaded scheduler, `tokio::spawn` per connection
+- [`instruction/04-runtime/06-async-io.md`](../../instruction/04-runtime/06-async-io.md) — `AsyncRead`/`AsyncWrite`, short writes, EOF vs an empty buffer, backpressure; [`instruction/03-rust/19-send-and-sync.md`](../../instruction/03-rust/19-send-and-sync.md) — why a spawned handler must be `Send`
 - [`instruction/02-linux/14-epoll.md`](../../instruction/02-linux/14-epoll.md) — what tokio's reactor is doing under the hood (read this alongside the lab, there's no separate raw-epoll lab in this workspace)
 - [`instruction/12-testing/06-lab-environment.md`](../../instruction/12-testing/06-lab-environment.md) — the `nc`/`python3`/`ulimit` recipes for every `Done when` item above ("Driving a TCP server by hand")
 - [`instruction/12-testing/05-debugging.md`](../../instruction/12-testing/05-debugging.md) — `nc`, `ss`, `strace`, `tcpdump`; its Practice section uses this lab

@@ -32,7 +32,7 @@ làm bạn rối, hãy hỏi xem nó thật sự đang nói về cái nào trong
    chúng. [`03-unsafe.md`](03-unsafe.md)
 5. `Arc` chia sẻ ownership giữa các thread; `Mutex`/`RwLock`/atomic làm cho việc
    sửa dữ liệu an toàn; **`Send`** = được chuyển sang thread khác, **`Sync`** =
-   `&T` được chia sẻ giữa các thread. [`04-sync.md`](04-sync.md)
+   `&T` được chia sẻ giữa các thread. [`04-sync.md`](04-sync.md), [`19-send-and-sync.md`](19-send-and-sync.md)
 6. Một `async fn` là một **state machine** không làm gì cho tới khi được poll;
    `.await` là điểm tạm dừng; **drop một future là hủy nó**. [`05-async.md`](05-async.md)
 7. **`Pin`** tồn tại vì một future giữ reference vào chính nó sẽ hỏng nếu bị
@@ -111,6 +111,13 @@ Trả lời từng câu mà không xem ghi chú, rồi mới mở file kiểm tr
 - Padding là gì, và `repr(C)` thay đổi điều gì? (`15`)
 - Vì sao `async fn` trong một trait không tự dùng được như `dyn Trait`? (`18`)
 
+**19-20** (auto trait, conversion)
+- Vì sao `tokio::spawn` đòi `Send`, và quy tắc đó áp dụng cho những giá trị nào? *
+- `Arc<RefCell<T>>` bị từ chối nhưng `Arc<Mutex<RefCell<T>>>` được chấp nhận. Vì sao? *
+- Khi bạn viết `unsafe impl Send`, compiler hứa gì với bạn, và bạn hứa gì với nó? (`19`)
+- `AsRef` và `Borrow` khác nhau thế nào, và cái nào làm cho `HashMap<String, V>::get(&str)` chạy được? * (`20`)
+- Vì sao `x as u16` nguy hiểm với một độ dài lấy từ network, và nên thay bằng gì? (`20`)
+
 ### Vẽ lại từ trí nhớ
 Vẽ các hình sau ra giấy, không xem ghi chú, rồi so lại:
 - Một `Vec<u8>` trên stack và heap (`ptr, len, cap`) cùng một slice `&[u8]` trỏ vào nó, rồi vẽ `push` làm gì với cả hai.
@@ -124,6 +131,7 @@ gì). Rồi chạy và đọc hết thông báo.
 - Spawn một task bằng `tokio::spawn(async { println!("{n}") })` với `n` là biến local, có và không có `move`.
 - Giữ một `std::sync::MutexGuard` qua một `.await` bên trong `tokio::spawn`.
 - Đưa một `Rc` vào `thread::spawn`.
+- Viết `70_000usize as u16` và `u16::try_from(70_000usize)` rồi in cả hai.
 
 ### Gotcha: compiler là người thầy, nhưng chỉ khi bạn chịu đọc
 Phần lớn người mới lướt qua lỗi rồi thử luôn cách sửa đầu tiên được gợi ý. Hãy

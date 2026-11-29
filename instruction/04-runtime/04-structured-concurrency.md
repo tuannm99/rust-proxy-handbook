@@ -47,6 +47,31 @@ REQUEST_ID.scope(request_id, async move {
 }).await;
 ```
 
+### `CancellationToken` and `TaskTracker`: cooperative shutdown
+`JoinSet` cancels by dropping, which stops a task at its next `.await`. Sometimes you want the task to notice the request and clean up. The `tokio-util` crate has two small tools for that:
+
+```rust
+let token = tokio_util::sync::CancellationToken::new();
+let tracker = tokio_util::task::TaskTracker::new();
+
+for conn in listeners {
+    let t = token.child_token();                 // cancelling `token` cancels every child
+    tracker.spawn(async move {
+        tokio::select! {
+            _ = t.cancelled() => { /* stop reading, finish the response in flight */ }
+            _ = serve(conn) => {}
+        }
+    });
+}
+
+token.cancel();          // ask everyone to stop (idempotent)
+tracker.close();         // no more tasks will be added
+tracker.wait().await;    // returns when every tracked task has finished
+```
+`token.cancelled()` is cancel-safe, so it is a good arm of a `select!`. Compared with a `watch` channel carrying a boolean, a token is idempotent, cloneable, and has a parent/child tree, so cancelling a listener can cancel only its own connections. `TaskTracker` answers "are all tasks done?", which `JoinSet` answers too but without being able to hand out `spawn` calls from several places.
+
+Gotcha: cancellation here is cooperative. A task that never awaits `cancelled()` is never told, and a task blocked in a long `.await` on something else only notices when that `.await` returns. Pair the token with a deadline (`tokio::time::timeout(grace, tracker.wait())`) and fall back to dropping or aborting the stragglers.
+
 ### Graceful shutdown as structured concurrency
 [`09-architecture/04-graceful-shutdown.md`](../09-architecture/04-graceful-shutdown.md)'s core problem — stop accepting new connections, let in-flight ones finish, then exit — is a cancellation/completion-tracking problem at heart: a `JoinSet`, or a `tokio::sync::watch` shutdown signal raced via `select!` inside each connection's loop, is the concrete mechanism this design pattern compiles down to.
 
@@ -56,6 +81,7 @@ REQUEST_ID.scope(request_id, async move {
 3. Replace a manual `Vec<JoinHandle>` in [`06-proxy/03-healthcheck.md`](../06-proxy/03-healthcheck.md)'s exercise with a `JoinSet`, then prove the structured-cancellation property: return early from the owning function and confirm (via a per-task log line on drop) that in-flight checks are aborted.
 4. Write a hand-rolled two-`.await`-point "protocol" (send header, then body, each behind a `tokio::time::sleep` standing in for real I/O), race it against a short timeout with `select!`, and demonstrate the peer ends up with a half-sent message.
 5. Wire `tokio::task_local!` for a request ID into [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy), and confirm every log line anywhere in that request's call graph can read it without it being passed as a parameter.
+6. In [`proxy`](../../proxy) (or a scratch crate), make every connection task select on a child `CancellationToken`, and shut down with `token.cancel()`, `tracker.close()`, and `tracker.wait()` under a 5 s timeout. **Done when** an idle connection is closed immediately, a connection mid-response finishes, and a task that ignores the token is reported after the timeout.
 
 ---
 

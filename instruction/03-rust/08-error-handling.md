@@ -17,6 +17,25 @@ fn connect() -> Result<std::net::TcpStream, ProxyError> {
 }
 ```
 
+### The `std::error::Error` trait and error sources
+Every error type that plays well with the ecosystem implements `std::error::Error`, which requires `Debug + Display` and offers one optional method, `source()`, that returns the underlying cause. Following `source()` repeatedly gives you the *chain*: "upstream request failed" caused by "connection reset by peer" caused by an `io::Error`. `Display` should describe only its own layer; the chain is printed by whoever reports the error.
+
+```rust
+fn report(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = err.to_string();
+    let mut cur = err.source();
+    while let Some(e) = cur {
+        out.push_str(": ");
+        out.push_str(&e.to_string());
+        cur = e.source();
+    }
+    out
+}
+```
+`thiserror` fills in `source()` for you from `#[source]` and `#[from]` fields (see below), and `anyhow` prints the whole chain with `{:#}` or `{:?}`. `Box<dyn Error + Send + Sync + 'static>` is the type-erased form; any error that is `Error + Send + Sync + 'static` converts into it through `?`. The `Send + Sync` part matters for async code: an error returned from a spawned task crosses threads ([`03-rust/19-send-and-sync.md`](19-send-and-sync.md)), and `anyhow` requires the same bounds.
+
+Gotcha: do not put the source's text into your own `Display` and also return it from `source()`. A reporter that walks the chain prints it twice ("connection reset: connection reset"). Either wrap the cause with `#[source]` and keep the message short, or format it into the message and do not expose it as a source.
+
 ### `thiserror` vs `anyhow`
 `thiserror` derives `Display`/`Error` for a concrete enum — use it where callers need to match on a specific variant and decide behavior (retry vs. `502` vs. `503`, per [`01-network/15-http.md`](../01-network/15-http.md)). `anyhow::Error` is a type-erased, context-chaining "any error" box — use it in binary/glue code (`main.rs`, CLI setup) where you just want to log or bail without callers needing to match a variant. Putting `anyhow` in a library's public API forces every downstream caller to also depend on `anyhow` and lose the ability to match variants — that mismatch is the most common misuse of the two crates.
 
@@ -52,6 +71,7 @@ A `std::sync::Mutex` becomes "poisoned" if a thread panics while holding the loc
 3. Deliberately panic inside a `tokio::spawn`ed task, confirm the process keeps running, then add code that awaits the `JoinHandle` and logs the panic instead of letting it disappear silently.
 4. Swap a `std::sync::Mutex` for `parking_lot::Mutex` in a small example; panic while holding the lock in the std version and observe the poisoned-lock `Err`, then note `parking_lot` has no equivalent mechanism at all.
 5. Find one `.unwrap()` in your own [`labs/01-http-parser`](../../labs/01-http-parser) code that runs on attacker-controlled input, and convert it to a `Result` path that returns a parse error instead of panicking.
+6. Add a `source()` chain to your `UpstreamError` (an `io::Error` underneath), then write a `report` function that prints the whole chain. Confirm each layer appears exactly once, and that converting your error to `Box<dyn Error + Send + Sync>` and back out of a `tokio::spawn`ed task compiles.
 
 ---
 

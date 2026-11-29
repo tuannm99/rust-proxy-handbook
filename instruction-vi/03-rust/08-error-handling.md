@@ -21,6 +21,25 @@ fn connect() -> Result<std::net::TcpStream, ProxyError> {
 }
 ```
 
+### Trait `std::error::Error` và chuỗi nguyên nhân (source)
+Mọi error type hợp tác tốt với hệ sinh thái đều implement `std::error::Error`. Trait này đòi `Debug + Display` và cung cấp một method tùy chọn, `source()`, trả về nguyên nhân bên dưới. Theo `source()` nhiều lần cho bạn một *chuỗi*: "upstream request failed" do "connection reset by peer" do một `io::Error`. `Display` chỉ nên mô tả đúng tầng của nó; việc in cả chuỗi là của bên báo cáo lỗi.
+
+```rust
+fn report(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = err.to_string();
+    let mut cur = err.source();
+    while let Some(e) = cur {
+        out.push_str(": ");
+        out.push_str(&e.to_string());
+        cur = e.source();
+    }
+    out
+}
+```
+`thiserror` điền `source()` giùm bạn từ các field `#[source]` và `#[from]` (xem bên dưới), còn `anyhow` in cả chuỗi bằng `{:#}` hoặc `{:?}`. `Box<dyn Error + Send + Sync + 'static>` là dạng đã xóa type; mọi error là `Error + Send + Sync + 'static` đều chuyển được vào nó qua `?`. Phần `Send + Sync` quan trọng với code async: một lỗi trả về từ một task đã spawn đi qua ranh giới thread ([`03-rust/19-send-and-sync.md`](19-send-and-sync.md)), và `anyhow` đòi đúng các bound này.
+
+Gotcha: đừng vừa đưa text của source vào `Display` của mình vừa trả nó từ `source()`. Một bên báo cáo đi theo chuỗi sẽ in nó hai lần ("connection reset: connection reset"). Hoặc bọc nguyên nhân bằng `#[source]` và giữ message ngắn, hoặc format nó vào message và đừng phơi nó ra như một source.
+
 ### `thiserror` vs `anyhow`
 `thiserror` derive `Display`/`Error` cho một enum cụ thể. Dùng nó ở nơi caller
 cần `match` trên từng variant để quyết định hành vi (retry, hay trả `502`, hay
@@ -93,6 +112,7 @@ lỗi đa dụng. Phần lớn code nên để ranh giới panic theo từng tas
 5. Tìm một `.unwrap()` trong code [`labs/01-http-parser`](../../labs/01-http-parser)
    của chính bạn đang chạy trên input do attacker kiểm soát, và chuyển nó thành
    một đường `Result` trả về lỗi parse thay vì panic.
+6. Thêm một chuỗi `source()` vào `UpstreamError` của bạn (bên dưới là một `io::Error`), rồi viết hàm `report` in cả chuỗi. Xác nhận mỗi tầng xuất hiện đúng một lần, và việc chuyển lỗi của bạn thành `Box<dyn Error + Send + Sync>` rồi trả ra khỏi một task `tokio::spawn` compile được.
 
 ---
 

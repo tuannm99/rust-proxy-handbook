@@ -53,6 +53,27 @@ là bốn type đó nằm trên cùng một dải: kiểm tra lúc compile (`&`/
 kiểm tra lúc chạy cho một thread (`Cell`/`RefCell`), và chặn cho nhiều thread
 (`Mutex`/`RwLock`).
 
+### `Weak<T>`: một reference không giữ giá trị sống
+`Arc::downgrade(&arc)` tạo ra một `Weak<T>`. Nó không được tính vào strong count, thứ quyết định khi nào giá trị bị drop, và `weak.upgrade()` trả về `Option<Arc<T>>`: `Some` khi giá trị còn sống, `None` sau khi `Arc` cuối cùng đã mất. `Rc` cũng có cặp tương tự.
+
+Lý do cần nó là vòng tham chiếu. Nếu một pool sở hữu các connection qua `Arc<Conn>` và mỗi connection giữ một `Arc<Pool>` trỏ ngược lại, thì không count nào về 0 và cả hai bị leak. Hãy làm cho tham chiếu ngược trở nên yếu:
+
+```rust
+struct Pool { conns: Mutex<Vec<Arc<Conn>>> }
+struct Conn { pool: Weak<Pool> }          // một Arc<Pool> ở đây sẽ tạo ra vòng
+
+impl Conn {
+    fn release(self: &Arc<Self>) {
+        if let Some(pool) = self.pool.upgrade() {   // None nếu pool đã biến mất
+            pool.give_back(self.clone());
+        }
+    }
+}
+```
+Những chỗ khác proxy dùng nó: một task observer hoặc health-check không được giữ một upstream sống, và các cache entry trỏ tới một giá trị dùng chung mà không sở hữu nó. Luôn xử lý trường hợp `None` từ `upgrade()`: đó là một kết quả bình thường, không phải lỗi.
+
+Gotcha: với `Arc::new`, giá trị và các bộ đếm nằm chung một allocation. Drop `Arc` cuối cùng chạy destructor của giá trị, nhưng bộ nhớ chỉ được giải phóng sau khi `Weak` cuối cùng cũng biến mất. Một `Weak` sống lâu trỏ tới một giá trị lớn sẽ giữ allocation đó lại.
+
 ### `Cow<'a, T>`: chỉ clone khi thật sự cần
 `Cow` ("clone on write") giữ hoặc một borrowed reference hoặc một giá trị owned, và
 chỉ clone khi thật sự phải sửa. Trên đường header-normalization
@@ -89,6 +110,7 @@ fn normalize_header(v: &str) -> std::borrow::Cow<str> {
 5. Đọc docs của `Arc::get_mut` và giải thích khi nào nó thành công (nó cần quyền
    truy cập độc quyền). Từ đó, nói vì sao nó hiếm khi được dùng trong một proxy mà
    các `Arc` được chia sẻ giữa nhiều task.
+6. Dựng vòng pool/connection bằng hai `Arc` và quan sát strong count (`Arc::strong_count`) vẫn lớn hơn 0 sau khi cả hai bị drop. Phá vòng bằng `Weak`, rồi in `upgrade().is_some()` trước và sau khi pool bị drop.
 
 ---
 

@@ -85,4 +85,4 @@ công cụ đúng.
 ---
 
 <!-- nav -->
-← Trước: [`04-runtime/04-structured-concurrency.md`](04-structured-concurrency.md) · [Mục lục](00-README.md)
+← Trước: [`04-runtime/04-structured-concurrency.md`](04-structured-concurrency.md) · [Mục lục](00-README.md) · Tiếp theo: [`04-runtime/06-async-io.md`](06-async-io.md) →

@@ -31,7 +31,7 @@ confuses you, ask which of those five it is really about.
    compiler cannot verify, and **you** own them. [`03-unsafe.md`](03-unsafe.md)
 5. `Arc` shares ownership across threads; `Mutex`/`RwLock`/atomics make
    mutation safe; **`Send`** = may move to another thread, **`Sync`** = `&T`
-   may be shared across threads. [`04-sync.md`](04-sync.md)
+   may be shared across threads. [`04-sync.md`](04-sync.md), [`19-send-and-sync.md`](19-send-and-sync.md)
 6. An `async fn` is a **state machine** that does nothing until polled;
    `.await` is a suspension point; **dropping a future cancels it**.
    [`05-async.md`](05-async.md)
@@ -110,6 +110,13 @@ ones people most often get wrong.
 - What is padding, and what does `repr(C)` change? (`15`)
 - Why does `async fn` in a trait not work as `dyn Trait` for free? (`18`)
 
+**19-20** (auto traits, conversions)
+- Why does `tokio::spawn` require `Send`, and which values does the rule apply to? *
+- `Arc<RefCell<T>>` is rejected but `Arc<Mutex<RefCell<T>>>` is accepted. Why? *
+- What does the compiler promise you when you write `unsafe impl Send`, and what are you promising it? (`19`)
+- What is the difference between `AsRef` and `Borrow`, and which one makes `HashMap<String, V>::get(&str)` work? * (`20`)
+- Why is `x as u16` dangerous on a length from the network, and what replaces it? (`20`)
+
 ### Draw it from memory
 Reproduce these on paper, no notes, then compare:
 - A `Vec<u8>` on the stack and heap (`ptr, len, cap`) with one `&[u8]` slice into it, then what `push` does to both.
@@ -123,6 +130,7 @@ what it prints). Then run it and read the full message.
 - Spawn a task with `tokio::spawn(async { println!("{n}") })` where `n` is a local, with and without `move`.
 - Hold a `std::sync::MutexGuard` across an `.await` inside `tokio::spawn`.
 - Put an `Rc` into `thread::spawn`.
+- Write `70_000usize as u16` and `u16::try_from(70_000usize)` and print both.
 
 ### Gotcha: the compiler is a tutor, but only if you read it
 Most beginners skim the error and try the first suggested fix. Read the whole
@@ -140,4 +148,4 @@ words what rule it enforces, and only then change code. If a fix is
 ---
 
 <!-- nav -->
-← Previous: [`03-rust/18-async-traits.md`](18-async-traits.md) · [Index](00-README.md)
+← Previous: [`03-rust/20-conversion-traits.md`](20-conversion-traits.md) · [Index](00-README.md)
