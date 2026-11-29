@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cache Stampede</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/05-http-stack/09-cache-stampede.html">English</a></header>
+<main>
+<h1 id="cache-stampede">Cache Stampede</h1>
+<p>Sự cố nơi một cache, đúng vào lúc nó ngừng giúp ích, chủ động làm mọi
+thứ tệ hơn. <a href="08-cache.html"><code>05-http-stack/08-cache.md</code></a> bao quát
+semantics caching HTTP; file này bao quát bài toán concurrency bên dưới
+bất kỳ cache nào, và vì sao single-flight là một yêu cầu chứ không phải
+một tối ưu.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="sự-cố-trông-như-thế-nào">Sự cố trông như thế nào</h3>
+<p>Một entry phổ biến expire. Trong mili giây tiếp theo, 1.000 request
+đồng thời đều thấy một miss, và cả 1.000 cùng đi tới origin — chính điều
+mà cache tồn tại để ngăn, xảy ra vào thời điểm tệ nhất có thể.</p>
+<p>Nó tự khuếch đại: origin chậm lại dưới tải đó, nên lần fetch mất lâu
+hơn, nên cửa sổ miss mở lâu hơn, nên nhiều request chồng vào hơn. Key
+càng phổ biến, spike càng tệ — nên các entry mà cache của bạn bảo vệ tốt
+nhất lại là những cái gây đau nhất khi expire.</p>
+<p>Gotcha: đây không chỉ là vấn đề expire. Một cold start (<a href="../09-architecture/05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>
+— mỗi lần restart làm rỗng một cache trong memory), một lần purge, hay
+một lần eviction dưới áp lực memory đều tạo ra cùng điều kiện
+miss-đồng-thời, cho mọi key cùng lúc thay vì một.</p>
+<h3 id="single-flight-một-lần-fetch-cho-mỗi-key">Single-flight: một lần
+fetch cho mỗi key</h3>
+<p>Cách sửa là request coalescing: request đầu tiên cho một key trở
+thành cái đi fetch; mọi request khác chờ kết quả của nó.</p>
+<pre class="rust"><code>// one in-flight fetch per key; the rest await the same shared future
+enum Entry {
+    Ready(CachedResponse),
+    InFlight(tokio::sync::broadcast::Sender&lt;CachedResponse&gt;),
+}</code></pre>
+<p>Việc check-rồi-insert phải atomic với các request khác cho cùng key —
+hai request cùng thấy "không có entry" và cùng bắt đầu một lần fetch đã
+đánh bại cơ chế này. Với một map đã shard (<code>dashmap</code>), điều
+đó nghĩa là giữ guard của shard xuyên suốt quá trình chuyển từ absent
+sang <code>InFlight</code>, không phải check rồi mới insert.</p>
+<p>nginx gọi cái này là <code>proxy_cache_lock</code>; Go có
+<code>singleflight</code>; pattern này đã cũ và việc thiếu nó là một sự
+cố lặp đi lặp lại.</p>
+<p>Gotcha: bên chờ cần một <strong>timeout</strong>. Một lần fetch
+origin bị treo không được để hàng nghìn request chờ vô thời hạn — mỗi
+bên chờ nên tự bỏ cuộc theo deadline riêng (request timeout của <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>)
+và tự quyết định fail hay thử tự fetch.</p>
+<p>Gotcha: khi fetch <strong>thất bại</strong>, mọi bên chờ phải được
+wake up kèm lỗi. Một leader trả về sớm — một panic, một nhánh chưa xử
+lý, một future bị drop do client hủy — để các bên chờ phải đợi mãi một
+kết quả sẽ không bao giờ đến. Cấu trúc leader sao cho việc thông báo xảy
+ra trong một <code>Drop</code> guard, cùng kỷ luật với connection
+counter của <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>.</p>
+<p>Gotcha: map in-flight được key theo dữ liệu attacker có thể ảnh
+hưởng, nên nó cần cùng giới hạn như bất kỳ map nào tương tự (<a href="../13-algorithms/count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>).</p>
+<h3 id="serve-stale-trong-khi-refresh">Serve stale trong khi
+refresh</h3>
+<p>Single-flight giảm N lần fetch xuống một, nhưng các bên chờ vẫn phải
+chờ. Với <code>stale-while-revalidate</code> (<a href="08-cache.html"><code>05-http-stack/08-cache.md</code></a>) việc chờ
+biến mất hoàn toàn: serve ngay bản stale cho tất cả mọi người, refresh
+một lần ở nền, swap nó vào khi xong.</p>
+<p>Đây là tổ hợp tốt hơn hẳn, và nó thay đổi kiểu sự cố từ "1.000
+request chờ origin" thành "1.000 request nhận một câu trả lời hơi cũ."
+Chỉ các request cho một key <em>hoàn toàn không có</em> giá trị cache
+nào — thực sự nguội, không chỉ stale — mới phải chờ.</p>
+<p>Gotcha: một lần refresh nền mà không ai chờ vẫn cần một timeout, một
+đường xử lý lỗi, và một giới hạn số lượng chạy đồng thời. Nếu không, một
+lần origin sập để lại một đống task refresh ngày càng lớn, mỗi cái giữ
+một connection (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>),
+tất cả đều vô ích.</p>
+<h3 id="dàn-trải-expire-để-không-bị-synchronize">Dàn trải expire để
+không bị synchronize</h3>
+<p>Các key được điền cùng lúc sẽ expire cùng lúc. Điền một cache từ cold
+start và mọi thứ bạn load trong giây đầu tiên expire trong cùng giây đó,
+một giờ sau — một stampede tự gây ra, lặp lại với chu kỳ bằng TTL của
+bạn.</p>
+<p>Thêm jitter vào TTL lúc lưu (±10% là đủ) để việc expire dàn trải ra
+trên một cửa sổ thay vì rơi đồng loạt. Đây là cùng vấn đề đồng bộ
+(synchronization) như chu kỳ probe (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>)
+và retry storm (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>),
+với cùng cách sửa.</p>
+<h3 id="negative-caching">Negative caching</h3>
+<p>Một origin trả về 404 hoặc 500 cho một key nóng, không được cache,
+nhận mọi request cho nó mãi mãi — một stampede mà không cần cả expire để
+kích hoạt. Cache cả response âm tính, trong thời gian ngắn (vài giây),
+để một miss nóng chỉ tốn một request origin mỗi khoảng thay vì tất
+cả.</p>
+<p>Gotcha: giữ TTL âm ngắn và tách biệt với TTL dương. Một 404 được
+cache 5 phút cho một resource vừa được tạo là một bug người dùng thấy
+được, và sự bất đối xứng này là cố ý: sai về việc-vắng-mặt rẻ để sửa hơn
+sai về nội dung.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>,
+tái tạo stampede: cache một response origin cố tình chậm, làm nó expire,
+và bắn 500 request đồng thời. <strong>Done when</strong> bạn có thể chỉ
+ra khoảng 500 lần chạm origin bằng một counter phía origin.</li>
+<li>Thêm single-flight coalescing với một phép check-and-insert atomic.
+<strong>Done when</strong> cùng test đó tạo ra đúng một lần chạm origin
+và cả 500 client nhận một response đúng.</li>
+<li>Thêm timeout cho bên chờ và lan truyền lỗi. <strong>Done
+when</strong> một origin bị treo mãi mãi để các bên chờ fail theo
+deadline riêng thay vì bị block vô thời hạn, và một origin trả lỗi wake
+up mọi bên chờ kèm lỗi đó.</li>
+<li>Giết leader giữa lúc fetch (hủy future của nó, mô phỏng client
+disconnect connection). <strong>Done when</strong> các bên chờ vẫn nhận
+được một kết quả hoặc một lỗi sạch, thay vì bị treo — viết nó trước khi
+có <code>Drop</code> guard và xem chúng bị treo.</li>
+<li>Thêm <code>stale-while-revalidate</code> lên trên. <strong>Done
+when</strong> cùng test 500 request đó trả về ngay từ cache stale với
+một lần refresh nền, và chỉ một key thực sự nguội mới khiến ai đó phải
+chờ.</li>
+<li>Giới hạn số lần refresh nền đồng thời. <strong>Done when</strong>
+một lần origin sập tạo ra một số lượng task refresh in-flight có giới
+hạn thay vì một đống ngày càng lớn.</li>
+<li>Thêm jitter cho TTL. <strong>Done when</strong> một cache được điền
+trong một đợt cho thấy việc expire dàn trải trên một cửa sổ thay vì một
+đợt spike — vẽ biểu đồ tốc độ request origin qua một chu kỳ TTL đầy đủ
+để thấy nó.</li>
+<li>Thêm negative caching ngắn. <strong>Done when</strong> một 404 nóng
+chỉ tốn một request origin mỗi khoảng negative-TTL, và một resource được
+tạo ngay sau một 404 đã cache trở nên thấy được trong vài giây.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="08-cache.html"><code>05-http-stack/08-cache.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

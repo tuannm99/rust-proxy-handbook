@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gossip</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/18-distributed/02-gossip.html">English</a></header>
+<main>
+<h1 id="gossip">Gossip</h1>
+<p>Lan truyền state kiểu epidemic — cách một fleet lớn biết về
+membership và health mà không cần một coordinator trung tâm.
+Optional/advanced so với <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>;
+liên quan nếu bạn chạy nhiều instance proxy cần biết về nhau.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ý-tưởng-và-khác-biệt-với-consensus">Ý tưởng, và khác biệt với
+consensus</h3>
+<p>Trong một gossip protocol, mỗi node định kỳ chọn vài peer ngẫu nhiên
+và trao đổi state; thông tin lan như một dịch bệnh, đến toàn fleet trong
+<code>O(log N)</code> round. Điểm mấu chốt là nó cung cấp
+<em>eventual</em> consistency, không phải sự đồng thuận mạnh của Raft
+(<a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>) — các
+node có thể bất đồng trong chốc lát, và đó là sự đánh đổi có chủ đích để
+lấy scale và khả năng chịu partition. Consensus dành cho state không bao
+giờ được lệch; gossip dành cho state mà "mọi người converge trong vài
+giây" là ổn, đúng chính xác cho membership và health.</p>
+<h3 id="nó-được-dùng-để-làm-gì">Nó được dùng để làm gì</h3>
+<p>Use case kinh điển là cluster membership và failure detection — node
+nào tồn tại và node nào còn sống. Đây là thứ Consul, Serf, và Cassandra
+dùng (Consul và Serf xây trên SWIM; Cassandra có một gossip protocol
+riêng với phi-accrual failure detector). Với một fleet proxy, lợi ích là
+nhận biết health phân tán: thay vì mỗi proxy tự poll từng backend (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>),
+các node gossip các quan sát health, nên fleet converge về "backend X đã
+down" với tổng traffic probe ít hơn nhiều.</p>
+<h3 id="swim-bộ-phát-hiện-fail-đáng-biết">SWIM: bộ phát hiện fail đáng
+biết</h3>
+<p>SWIM (Scalable Weakly-consistent Infection-style Membership) là chuẩn
+hiện đại vì nó tách hai vấn đề mà gossip ngây thơ trộn lẫn:</p>
+<ul>
+<li><strong>Failure detection</strong> bằng ping trực tiếp, với probing
+<em>gián tiếp</em> như cơ hội thứ hai — nếu A không reach được B, A hỏi
+vài node khác ping B giúp nó trước khi tuyên bố B đã chết. Đây là thứ
+triệt tiêu false positive từ một đường link tệ đơn lẻ.</li>
+<li><strong>Dissemination</strong> các thay đổi membership được
+piggyback trên các message ping đó, nên detection và propagation chia sẻ
+traffic.</li>
+</ul>
+<pre class="text"><code>A ──ping──▶ B      (không có reply)
+A ──&quot;ping B giúp tôi&quot;──▶ C, D   (probe gián tiếp trước khi tuyên bố B chết)</code></pre>
+<p>Gotcha: bước probe gián tiếp là toàn bộ lý do SWIM dùng được trong
+production. Không có nó, một đường mạng chập chờn giữa hai node đánh dấu
+một node healthy là chết và tin sai đó gossip khắp fleet. Bất kỳ hệ
+thống gossip nào bạn xây hoặc cấu hình phải có cơ chế ý-kiến-thứ-hai
+này, không thì nó sẽ flap.</p>
+<h3 id="anti-entropy-so-với-rumor-mongering">Anti-entropy so với
+rumor-mongering</h3>
+<p>Hai kiểu propagation, thường kết hợp: <em>rumor-mongering</em> lan
+một fact mới ráo riết trong một thời gian rồi dừng (nhanh, nhưng một
+node bỏ lỡ nó vẫn stale), và <em>anti-entropy</em> định kỳ reconcile
+toàn bộ state giữa các peer (chậm, nhưng đảm bảo eventual convergence và
+sửa các rumor bị bỏ lỡ). Hệ thống production chạy cả hai — rumor để
+nhanh, anti-entropy như lưới an toàn.</p>
+<h3 id="mô-hình-chi-phí">Mô hình chi phí</h3>
+<p>Gossip đổi latency và consistency để lấy scalability và resilience:
+không có single point of failure, load trải đều, nhưng convergence tốn
+vài round và các node tạm thời inconsistent. Tune fanout (số peer mỗi
+round) và period theo kích thước fleet — quá dày thì lãng phí bandwidth,
+quá thưa thì làm chậm convergence và failure detection.</p>
+<h3 id="không-tự-viết-tay">Không tự viết tay</h3>
+<p>Giống Raft, gossip đúng đắn là tinh vi (triệt tiêu false-positive,
+khuếch đại message, incarnation number để giải quyết state
+cũ-so-với-mới). Dùng <code>memberlist</code> (Go, qua Serf) làm tham
+chiếu, hoặc một crate SWIM Rust, thay vì tự sáng chế. Hiểu nó cho bạn
+biết khi nào health phân tán thắng polling tập trung — mà với một fleet
+proxy nhỏ, thường là không.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Mô phỏng lan truyền rumor: N node, mỗi round mỗi node "đã nhiễm" nói
+cho <code>k</code> peer ngẫu nhiên; đo số round để phủ toàn bộ và xác
+nhận đường cong <code>O(log N)</code> khi bạn scale N.</li>
+<li>Thêm một đường link chập chờn giữa hai node và chỉ ra detection trực
+tiếp thuần túy tạo ra một verdict "chết" sai; rồi thêm probing gián tiếp
+kiểu SWIM và chỉ ra nó triệt tiêu false positive đó.</li>
+<li>So sánh tổng traffic probe cho health fleet theo hai cách: mọi proxy
+poll mọi backend (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>)
+so với các quan sát health được gossip, khi số fleet và backend
+tăng.</li>
+<li>Suy luận về convergence so với consistency: dựng một thời điểm hai
+proxy bất đồng về health của một backend và quyết định sự bất đồng tạm
+thời đó có chấp nhận được cho traffic <em>của bạn</em> không (thường
+được với load balancing, không được với billing).</li>
+<li>Chỉ nếu bạn chạy một fleet đa instance: nối một library SWIM vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> cho membership của instance và
+quan sát một instance bị kill được phát hiện và loại bỏ — không tự
+implement protocol.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-raft.html"><code>18-distributed/01-raft.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-leader-election.html"><code>18-distributed/03-leader-election.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

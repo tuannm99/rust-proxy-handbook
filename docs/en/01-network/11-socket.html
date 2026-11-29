@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Socket Programming</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/11-socket.html">Tiếng Việt</a></header>
+<main>
+<h1 id="socket-programming">Socket Programming</h1>
+<p>Study bind/listen/accept/connect/send/recv/shutdown.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-syscall-lifecycle">The syscall lifecycle</h3>
+<p><code>socket()</code> creates a file descriptor; <code>bind()</code>
+attaches it to a local address/port; <code>listen()</code> marks it as a
+passive listening socket with a backlog queue; <code>accept()</code>
+pulls a completed connection off that backlog and returns a <em>new</em>
+fd for that connection (the listening fd keeps listening). On the client
+side, <code>connect()</code> performs the TCP 3-way handshake. This maps
+directly onto <code>TcpListener::bind</code> + <code>.accept()</code>
+and <code>TcpStream::connect</code> in Rust, but knowing the raw
+syscalls is what makes a raw-<code>libc</code> epoll loop (see <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>'s
+exercise) comprehensible instead of magic.</p>
+<h3 id="blocking-vs-non-blocking">Blocking vs non-blocking</h3>
+<p>A blocking socket's
+<code>read</code>/<code>write</code>/<code>accept</code> parks the
+calling thread until data/connections are ready. A non-blocking socket
+returns <code>EWOULDBLOCK</code>/ <code>EAGAIN</code> immediately
+instead — which is the foundation an event loop (epoll, see <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>) is
+built on: register the fd, block on <em>many</em> fds at once in
+<code>epoll_wait</code>, and only call
+<code>read</code>/<code>write</code> when told the fd is ready. Tokio's
+<code>TcpListener</code>/<code>TcpStream</code> are non-blocking
+underneath and integrate with its reactor automatically.</p>
+<h3 id="so_reuseaddr-and-so_reuseport">SO_REUSEADDR and
+SO_REUSEPORT</h3>
+<p><code>SO_REUSEADDR</code> lets you rebind a port still in
+<code>TIME_WAIT</code> from a previous process instance (essential for
+fast restarts — without it your proxy fails to bind for ~60s after a
+restart). <code>SO_REUSEPORT</code> lets <em>multiple</em> independent
+sockets bind the <em>same</em> port, with the kernel load-balancing
+incoming connections across them — used to run one listener per worker
+thread/process instead of a single shared-fd listener with a lock.</p>
+<pre class="rust"><code>let socket = tokio::net::TcpSocket::new_v4()?;
+socket.set_reuseaddr(true)?;
+socket.bind(&quot;0.0.0.0:8080&quot;.parse()?)?;
+let listener = socket.listen(1024)?;</code></pre>
+<h3 id="the-backlog-and-connection-storms">The backlog and connection
+storms</h3>
+<p>The <code>listen()</code> backlog is a bounded queue of connections
+that have completed the TCP handshake but haven't been
+<code>accept()</code>-ed yet. If your accept loop falls behind (e.g.
+blocked doing something else), the backlog fills and the kernel starts
+dropping or resetting new SYNs — this shows up as mysterious client-side
+connection resets under load, not an obvious error in your proxy. Sizing
+the backlog and never blocking the accept loop matters more than it
+looks like at small scale.</p>
+<h3 id="shutdown-vs-close">shutdown() vs close()</h3>
+<p><code>shutdown(fd, SHUT_WR)</code> sends a TCP FIN, telling the peer
+"I'm done writing", while keeping the fd open for reading — this is how
+you signal end-of-request-body without hanging up the whole connection.
+<code>close()</code> releases the fd entirely. Tokio exposes this as
+<code>AsyncWriteExt::shutdown</code>. Getting this wrong is a common
+source of "half the response got cut off" bugs in a hand-rolled
+proxy.</p>
+<h3 id="addresses-and-asking-a-socket-about-itself">Addresses, and
+asking a socket about itself</h3>
+<p>A socket address is a <code>sockaddr</code>: family
+(<code>AF_INET</code>, <code>AF_INET6</code>, <code>AF_UNIX</code>),
+address and port, in <strong>network byte order</strong> (big-endian) —
+which is why raw <code>libc</code> code calls
+<code>htons</code>/<code>htonl</code> and Rust's <code>SocketAddr</code>
+hides it. Binding to <code>0.0.0.0</code> (or <code>[::]</code>) listens
+on every interface; <code>127.0.0.1</code> only on loopback, so a server
+bound there is unreachable from another machine or from a container's
+own network namespace (<a href="../02-linux/19-netfilter-and-linux-networking.html"><code>02-linux/19-netfilter-and-linux-networking.md</code></a>).
+Port <code>0</code> asks the kernel to pick a free port
+(<code>local_addr()</code> then tells you which) — the idiom for tests.
+<code>getsockname</code> returns <em>your</em> end of a connection and
+<code>getpeername</code> the <em>other</em> end
+(<code>peer_addr()</code>); behind a NAT or load balancer the peer is
+the middlebox, not the client (<a href="15-http.html"><code>15-http.md</code></a>).</p>
+<h3
+id="non-blocking-connect-and-the-buffers-behind-a-socket">Non-blocking
+connect and the buffers behind a socket</h3>
+<p><code>connect()</code> on a non-blocking socket returns
+<code>EINPROGRESS</code> immediately; the handshake finishes in the
+background and the socket becomes <strong>writable</strong> when it is
+done (check <code>SO_ERROR</code> for failure) — which is exactly what
+tokio's <code>TcpStream::connect(..).await</code> wraps, and why a
+connect <em>timeout</em> has to be added by you (<a href="../02-linux/11-time-and-timers.html"><code>02-linux/11-time-and-timers.md</code></a>).
+Every socket has a kernel <strong>send buffer</strong> and
+<strong>receive buffer</strong>: <code>write</code> succeeds when bytes
+fit in the send buffer (not when the peer got them, <a href="12-tcp.html"><code>12-tcp.md</code></a>); <code>read</code> drains
+the receive buffer. They are sized by
+<code>SO_SNDBUF</code>/<code>SO_RCVBUF</code>, but setting them disables
+Linux's autotuning (<a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>) —
+leave them alone unless measuring.</p>
+<h3 id="backlog-in-numbers">Backlog, in numbers</h3>
+<p><code>listen(fd, backlog)</code> sets the accept-queue size, but the
+kernel <strong>silently clamps it to
+<code>net.core.somaxconn</code></strong> (4096 on recent kernels, 128 on
+old ones), so <code>listen(1024)</code> may give less than you asked.
+Watch it: <code>ss -ltn</code> shows <code>Recv-Q</code> (connections
+currently waiting) against <code>Send-Q</code> (the effective limit) (<a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>);
+<code>nstat -az TcpExtListenOverflows TcpExtListenDrops</code> counts
+connections dropped because the queue was full. A growing overflow
+counter means the accept loop is too slow (<a href="../04-runtime/00-README.html"><code>04-runtime/</code></a>), not that the network
+is bad.</p>
+<h3 id="so_linger-and-what-close-really-does">SO_LINGER and what
+<code>close</code> really does</h3>
+<p>By default <code>close()</code> returns immediately and the kernel
+keeps sending any unsent data in the background, then does the orderly
+FIN. <code>SO_LINGER</code> with a nonzero timeout makes
+<code>close</code> block until the data is sent or the timeout passes;
+with <strong>zero</strong> timeout it aborts the connection with an
+immediate <strong>RST</strong>, discarding unsent data (<a href="12-tcp.html"><code>12-tcp.md</code></a>) — occasionally used to shed
+misbehaving clients without piling up <code>TIME_WAIT</code>, dangerous
+otherwise.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trace <code>strace -f</code> on a simple <code>nc -l</code> session
+and identify the
+<code>socket</code>/<code>bind</code>/<code>listen</code>/<code>accept</code>
+syscalls in order.</li>
+<li>Implement <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>
+using tokio's <code>TcpListener</code>, then compare it against the
+raw-<code>libc</code>-epoll echo server you'll build in <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>'s
+exercise (a scratch project, not part of this workspace) — same
+behavior, very different code.</li>
+<li>In that raw-epoll version, deliberately try a non-blocking
+<code>read()</code> before data is ready and confirm you get
+<code>EAGAIN</code>; handle it correctly instead of treating it as an
+error.</li>
+<li>Set <code>SO_REUSEADDR</code> on your echo server and verify (via
+<code>SIGKILL</code> + immediate restart) that it no longer fails with
+"Address already in use".</li>
+<li>Overwhelm your own accept loop on purpose (sleep before each
+<code>accept</code>) and use <code>ss -ltn</code> to watch the backlog
+queue fill up.</li>
+<li>Bind to port <code>0</code>, print <code>local_addr()</code>, then
+compare <code>ss -ltn</code> for <code>listen(5)</code> vs
+<code>listen(65535)</code> against
+<code>sysctl net.core.somaxconn</code>, and confirm the effective
+<code>Send-Q</code> is the clamped value.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="10-packet-capture-and-tools.html"><code>01-network/10-packet-capture-and-tools.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="12-tcp.html"><code>01-network/12-tcp.md</code></a> →</p>
+
+</main>
+</body>
+</html>

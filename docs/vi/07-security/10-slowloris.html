@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tấn công Slow-Client</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/07-security/10-slowloris.html">English</a></header>
+<main>
+<h1 id="tấn-công-slow-client">Tấn công Slow-Client</h1>
+<p>Kiểu denial-of-service rẻ nhất: giữ connection mở bằng cách chậm,
+không phải bằng cách ồn ào. <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a> bao quát phía
+volumetric và connection-flood; file này bao quát nhóm tấn công tốn gần
+như không bandwidth của attacker.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vì-sao-sự-chậm-chạp-là-một-cuộc-tấn-công">Vì sao sự chậm chạp là
+một cuộc tấn công</h3>
+<p>Mỗi connection mở tốn proxy một file descriptor, kernel socket
+buffer, và state riêng của connection (phép tính trần tài nguyên của <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a>). Một attacker
+mở connection và giữ chúng <em>về mặt kỹ thuật vẫn sống</em> — gửi vừa
+đủ để tránh mọi timeout — tiêu tốn các tài nguyên đó với chi phí gần như
+bằng 0 cho chính họ. Vài ngàn connection từ một host có thể làm cạn một
+proxy vốn thừa sức chịu cả triệu request mỗi giây.</p>
+<p>Sự bất cân xứng chi phí ở đây tệ nhất trong cả phần này: một socket
+attacker gửi một byte mỗi phút, đổi lấy một connection của bạn, vô
+hạn.</p>
+<h3 id="ba-biến-thể-và-vì-sao-chỉ-phòng-thủ-một-cái-là-không-đủ">Ba biến
+thể, và vì sao chỉ phòng thủ một cái là không đủ</h3>
+<ul>
+<li><strong>Slow header (Slowloris kinh điển).</strong> Attacker mở một
+connection và nhỏ từng byte header một, không bao giờ gửi dòng trắng kết
+thúc header. Request không bao giờ hoàn thành, nên một "request timeout"
+đo từ lúc request <em>hoàn thành</em> không bao giờ bắt đầu.</li>
+<li><strong>Slow body (R-U-Dead-Yet).</strong> Header hoàn thành bình
+thường và khai báo một <code>Content-Length</code> lớn; body sau đó đến
+từng byte một mỗi khoảng thời gian. Một deadline ở phase header không
+còn áp dụng nữa — header đã ổn. Nó còn giữ chặt bất kỳ body buffering
+nào bạn làm cho WAF inspection (<a href="06-waf.html"><code>07-security/06-waf.md</code></a>) hoặc retry
+replay (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>)
+trong suốt cả lần upload chậm.</li>
+<li><strong>Slow read.</strong> Attacker gửi một request hoàn toàn bình
+thường cho một response lớn, rồi đọc response ở tốc độ một byte mỗi
+khoảng thời gian, giữ chặt send buffer của bạn và bất kỳ response bạn đã
+buffer. Nó vô hình với mọi timeout phía <em>request</em> bạn có, vì
+request hoàn hảo.</li>
+</ul>
+<p>Phần lớn hệ thống chỉ phòng thủ biến thể đầu tiên, và đó là lý do hai
+biến thể còn lại vẫn hiệu quả.</p>
+<h3 id="một-deadline-là-không-đủ-bạn-cần-một-rate-floor">Một deadline là
+không đủ; bạn cần một rate floor</h3>
+<p>Cách sửa hiển nhiên là một timeout tổng cho request. Một attacker
+tính toán khéo tránh nó bằng cách hoàn thành ngay dưới mức đó, rồi mở
+connection kế tiếp. Và tăng timeout tổng lên là đi ngược hoàn toàn: nó
+làm cuộc tấn công rẻ hơn.</p>
+<p>Điều thực sự đặc trưng cho cuộc tấn công là
+<strong>throughput</strong>, không phải duration. Vậy hãy enforce một
+rate dữ liệu tối thiểu ở mỗi phase — "phải có ít nhất N byte đến trong T
+giây, và lại như vậy sau mỗi lần đọc" — cùng với một deadline theo
+phase. Một client truyền dữ liệu có ý nghĩa thì tiếp tục; một client giữ
+socket mở với một dòng slow-drip bị disconnect bất kể nó chờ bao kiên
+nhẫn.</p>
+<pre class="rust"><code>// về mặt khái niệm, mỗi phase: byte phải tiếp tục đến đủ nhanh
+// để có thể là một client thật, không chỉ đủ nhanh để tránh một deadline
+struct RateFloor {
+    min_bytes: usize,
+    window: std::time::Duration,
+}</code></pre>
+<p>Gotcha: một rate floor calibrate trong datacenter sẽ disconnect user
+thật. Mạng di động, đường truyền congestion, và client ở nửa vòng trái
+đất thực sự chậm. Đặt floor đủ thấp để rõ ràng là bất thường (vài chục
+byte mỗi giây, không phải kilobyte), và dựa vào deadline theo phase để
+bắt phần còn lại — hai thứ kết hợp phân biệt tốt hơn nhiều so với dùng
+riêng lẻ.</p>
+<p>Gotcha: áp floor cho cả phía <em>viết</em>, hoặc slow read vẫn chưa
+được xử lý. Nghĩa là một deadline tiến độ trên response write: nếu
+socket không nhận được byte nào trong T giây dù đang có data chờ gửi,
+client không đọc.</p>
+<h3 id="các-giới-hạn-này-nằm-ở-đâu">Các giới hạn này nằm ở đâu</h3>
+<p>Đây là vấn đề vòng đời connection, không phải xử lý request, nên nó
+thuộc về connection manager (<a href="../09-architecture/01-components.html"><code>09-architecture/01-components.md</code></a>)
+— phải áp dụng trước và độc lập với bất cứ thứ gì giả định một request
+đã hoàn chỉnh. <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+và <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a> là
+nơi một request thực sự được feed từng byte một, và nơi floor của phase
+header phải được enforce.</p>
+<p>Gotcha: miễn trừ cho các connection upgraded và streaming (<a href="../05-http-stack/10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>,
+<a href="../05-http-stack/11-grpc.html"><code>05-http-stack/11-grpc.md</code></a>)
+khỏi các deadline theo dạng request nhưng <em>không</em> khỏi liveness
+checking — một WebSocket idle là hợp lệ, một cái không phản hồi thì
+không, đó là mục đích của ping/pong deadline.</p>
+<h3 id="http2-có-phiên-bản-riêng-của-nó">HTTP/2 có phiên bản riêng của
+nó</h3>
+<p>Multiplexing thay đổi hình thức nhưng không thay đổi nguyên lý. Một
+attacker có thể mở nhiều stream trên một connection và bỏ chúng chưa
+hoàn thành, hoặc điều khiển flow-control window để buộc server giữ data
+mà nó không thể gửi. <code>SETTINGS_MAX_CONCURRENT_STREAMS</code> của
+HTTP/2 bound cái đầu; per-connection memory accounting bound cái sau.
+Xem <a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>,
+cũng bao quát Rapid Reset — cuộc tấn công nghịch, nơi stream được mở và
+hủy nhanh nhất có thể.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Viết ba attacker dưới dạng test client nhắm vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>: slow header, slow body, slow
+read. <strong>Done when</strong> cả ba đều giữ được một connection mở
+nhiều phút chống lại config hiện tại của bạn — bạn cần cuộc tấn công
+hoạt động trước khi biện pháp phòng thủ có ý nghĩa.</li>
+<li>Thêm một deadline phase-header cùng một rate floor theo byte.
+<strong>Done when</strong> client slow-headers bị disconnect trong
+deadline và một client bình thường không bị ảnh hưởng.</li>
+<li>Mở rộng floor sang phase body. <strong>Done when</strong> client
+slow-body bị ngắt connection, và một upload lớn hợp lệ ở vài trăm KB/s
+hoàn thành được.</li>
+<li>Thêm một deadline tiến độ write. <strong>Done when</strong> client
+slow-read bị ngắt connection và một download streaming lớn tới một
+client bình thường vẫn hoạt động.</li>
+<li>Xác minh với một client chậm-nhưng-hợp-lệ giả lập (throttle xuống
+vài KB/s bằng <code>tc</code> hoặc một proxy rate-limit). <strong>Done
+when</strong> nó <em>không</em> bị disconnect — nếu bị, floor của bạn
+đang đặt theo giả định datacenter.</li>
+<li>Chạy cả ba cuộc tấn công đồng thời với một load test bình thường (<a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>).
+<strong>Done when</strong> p99 latency hợp lệ không đổi và số connection
+vẫn bounded.</li>
+<li>Xác nhận các miễn trừ. <strong>Done when</strong> một WebSocket idle
+sống sót vô hạn trong khi một cái không phản hồi (không pong) bị
+đóng.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

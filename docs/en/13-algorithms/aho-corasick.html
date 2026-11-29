@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aho-Corasick</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/aho-corasick.html">Tiếng Việt</a></header>
+<main>
+<h1 id="aho-corasick">Aho-Corasick</h1>
+<p>Multi-pattern string matching in one pass. The algorithm that makes a
+WAF (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+affordable: match 5000 signatures against a request body in the time a
+naive loop matches one.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-problem-it-solves">The problem it solves</h3>
+<p>A WAF with P signatures, checked naively, runs P separate searches
+over each request — O(P × n) for a body of length n, and it re-reads the
+same bytes P times, destroying cache locality. Aho-Corasick finds
+<em>all</em> occurrences of <em>all</em> patterns in O(n + matches),
+independent of P, in a single pass that touches each input byte
+once.</p>
+<p>The cost is a preprocessing step over the pattern set, done once at
+startup or config reload — not per request.</p>
+<h3 id="the-automaton-trie-plus-failure-links">The automaton: trie plus
+failure links</h3>
+<p>Build a trie of all patterns. Then add a <strong>failure
+link</strong> from each node to the node representing the longest proper
+suffix of the current match that is also a prefix of some pattern.
+Matching then never backtracks over the input: on a mismatch, follow the
+failure link and continue with the <em>same</em> input byte.</p>
+<p>The classic example: patterns <code>he</code>, <code>she</code>,
+<code>his</code>, <code>hers</code>. Matching <code>"ushers"</code>, the
+automaton reaches <code>sh</code>→<code>she</code> and reports
+<code>she</code>; the failure link from that node points into
+<code>he</code>, so it reports <code>he</code> at the same position
+without rewinding — then continues into <code>hers</code>.</p>
+<p><strong>Output links</strong> handle the case where one pattern is a
+suffix of another (<code>he</code> inside <code>she</code>): a node must
+report not only its own pattern but every pattern reachable through its
+failure chain, or nested matches are silently missed.</p>
+<p>Gotcha: this is the bug people ship. If your test set has no pattern
+that is a substring of another, a broken output-link implementation
+passes every test — then misses real matches in production the day
+someone adds an overlapping signature.</p>
+<h3 id="construction">Construction</h3>
+<p>Failure links are computed by BFS over the trie, level by level: a
+node's failure target is derived from its parent's failure target, which
+BFS guarantees is already resolved. Root children fail to the root.</p>
+<p>For matching speed the trie is usually converted to a
+<strong>DFA</strong>: precompute a full transition for every (state,
+byte) pair so matching is one table lookup per byte with no failure-link
+chasing. The tradeoff is memory — <code>states × 256</code> entries —
+which is why <code>aho-corasick</code> offers NFA and DFA variants and
+picks based on pattern set size.</p>
+<pre class="rust"><code>use aho_corasick::AhoCorasick;
+
+// built once at startup / config reload, then shared read-only
+let ac = AhoCorasick::new(&amp;[&quot;&#39; OR &#39;1&#39;=&#39;1&quot;, &quot;&lt;script&quot;, &quot;../&quot;])?;
+for m in ac.find_iter(request_body) {
+    // m.pattern() -&gt; which signature; m.start() -&gt; where
+}</code></pre>
+<p>Gotcha: building the automaton is expensive relative to matching.
+Build it once and share it behind an <code>Arc</code>; rebuilding per
+request (or worse, per rule) discards the entire advantage. On config
+reload, build the new automaton fully, then swap the <code>Arc</code> —
+never mutate a live one.</p>
+<h3 id="normalization-must-happen-before-matching">Normalization must
+happen before matching</h3>
+<p>Aho-Corasick matches bytes literally. <code>&lt;ScRiPt&gt;</code>
+does not match <code>&lt;script</code>, and <code>%2e%2e%2f</code> does
+not match <code>../</code>. The normalization pipeline from <a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a> —
+URL-decode, lowercase, collapse whitespace — is what makes literal
+matching viable, and it must be applied identically to the patterns at
+build time and the input at match time.</p>
+<p>Gotcha: normalize once into a buffer, then match. Normalizing lazily
+per pattern reintroduces the O(P × n) cost you adopted this algorithm to
+avoid. Watch for double-decoding too — decoding <code>%252e</code> twice
+yields <code>.</code>, and whether an attacker can exploit that depends
+on what the <em>upstream</em> does, which is the same class of
+parser-mismatch bug as <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>.</p>
+<h3 id="where-the-literal-match-boundary-is">Where the literal-match
+boundary is</h3>
+<p>Aho-Corasick handles literal strings, not regex. Real WAF rules need
+both: use Aho-Corasick as a fast <strong>prefilter</strong> — if none of
+a rule's literal substrings appear, the rule's regex cannot match, so
+skip it. This is exactly how the <code>regex</code> crate accelerates
+alternations internally, and it turns "run 5000 regexes" into "run the 3
+regexes whose literals were present." See <a href="regex-engine.html"><code>13-algorithms/regex-engine.md</code></a>
+for the engine side.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>, replace
+per-rule substring scanning with a single <code>AhoCorasick</code> built
+from all signature literals; benchmark both against a 100 KB body at 10,
+100, and 1000 patterns and confirm the AC timing is flat in pattern
+count.</li>
+<li>Write the overlapping-pattern test: include <code>he</code>,
+<code>she</code>, <code>his</code>, <code>hers</code> and assert
+<code>"ushers"</code> reports both <code>she</code> and <code>he</code>.
+This is the output-link check.</li>
+<li>Build the trie and failure links by hand (no crate) for those four
+patterns and draw the automaton; verify your BFS order resolves each
+node's failure target before its children need it.</li>
+<li>Wire normalization: confirm <code>&lt;ScRiPt&gt;</code> and
+<code>%3Cscript</code> both match the <code>&lt;script</code> signature,
+and that patterns and input are normalized by the same code path.</li>
+<li>Use AC as a prefilter in front of your regex rules; measure the
+percentage of rules skipped on benign traffic.</li>
+<li>Reload the signature set under concurrent load by building a new
+automaton and swapping an <code>Arc</code> — confirm no request sees a
+partially built one.</li>
+</ol>
+
+</main>
+</body>
+</html>

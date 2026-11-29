@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDoS &amp; Volumetric Mitigation</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/07-security/09-ddos.html">Tiếng Việt</a></header>
+<main>
+<h1 id="ddos--volumetric-mitigation">DDoS &amp; Volumetric
+Mitigation</h1>
+<p>The layer below <a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> and <a href="06-waf.html"><code>06-waf.md</code></a>: attacks that try to exhaust
+connections or bandwidth before any request is even parsed.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-governing-idea-cost-asymmetry">The governing idea: cost
+asymmetry</h3>
+<p>Every defense in this file is an answer to one question — <em>what
+does this request cost the attacker, and what does it cost me?</em> An
+attack works when that ratio is lopsided: a SYN costs the attacker one
+packet and costs you a socket; a gzip bomb costs them 10 KB of upload
+and costs you 10 GB of RAM; a search query costs them a URL and costs
+you a full table scan.</p>
+<p>Read every mitigation below as an attempt to restore symmetry —
+either by making rejection cheap (drop at the kernel, reject before
+parsing) or by making the expensive path unavailable until the client
+has proven something. When you evaluate a defense of your own, price
+both sides before deciding it works.</p>
+<h3 id="where-this-differs-from-rate-limiting-and-waf">Where this
+differs from rate limiting and WAF</h3>
+<p><a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> and <a href="06-waf.html"><code>06-waf.md</code></a> operate on parsed HTTP
+requests — they assume the connection is already accepted and the proxy
+is reading bytes off it. A volumetric or connection-exhaustion attack
+(SYN flood, a flood of legitimate-looking connection attempts,
+slow-client attacks) tries to win <em>before</em> that point, by
+exhausting file descriptors, memory, or CPU on the accept path itself.
+Defenses here have to be cheaper per-attempt than an HTTP-layer rate
+limiter, because you can't afford to fully parse a request just to
+reject it.</p>
+<h3 id="syn-floods-are-usually-not-the-proxys-problem-to-solve">SYN
+floods are usually not the proxy's problem to solve</h3>
+<p>A SYN flood is answered by the kernel's SYN cookie mechanism
+(<code>net.ipv4.tcp_syncookies</code>) or by infrastructure in front of
+the proxy (a cloud provider's L3/L4 DDoS scrubbing, an anycast edge). A
+single Rust process cannot out-scale a real volumetric flood — trying to
+handle it entirely in application code is the wrong layer to fight at.
+The proxy's job is defense-in-depth for what actually reaches it as an
+established connection, not replacing a scrubbing layer.</p>
+<p>Know the mechanism anyway, because it explains the boundary: SYN
+cookies let the kernel stop allocating state for half-open connections
+by encoding the connection parameters into the sequence number itself,
+so the SYN backlog (<a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>)
+can't be exhausted. The cost is that TCP options negotiated in the SYN
+are partially lost — which is why it's a fallback triggered under
+pressure rather than a default.</p>
+<h3 id="know-your-actual-resource-ceilings">Know your actual resource
+ceilings</h3>
+<p>"Exhaustion" is a specific number, and you should know yours before
+an attacker finds it for you. Per connection, a proxy spends: one file
+descriptor (<code>ulimit -n</code>, frequently still 1024 by default in
+a container — check, don't assume), kernel socket buffers on both send
+and receive (<a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>:
+tens of KB each, and <em>not</em> counted in your process's RSS), your
+own read/write buffers (<a href="../14-memory/04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a>),
+and a task with its state machine.</p>
+<p>At 100k concurrent connections, a modest 64 KB of kernel buffers per
+connection is 6.4 GB of kernel memory alone. Do this multiplication for
+your own configuration, then set the connection cap below to a number
+you have actually proven you can hold — a cap set above your real
+ceiling is not a cap.</p>
+<h3
+id="accept-rate-limiting-the-proxys-actual-line-of-defense">Accept-rate
+limiting: the proxy's actual line of defense</h3>
+<p>What the proxy <em>can</em> police cheaply: how fast it accepts new
+connections and how many it holds concurrently, independent of any
+per-client HTTP rate limit. A semaphore around the accept loop caps
+concurrent connections in flight; a token bucket on
+<code>accept()</code> itself caps the rate of new connections, rejecting
+(closing immediately) once either limit is hit — far cheaper than
+reading any bytes from the client first.</p>
+<pre class="rust"><code>use tokio::sync::Semaphore;
+use std::sync::Arc;
+
+async fn accept_loop(listener: tokio::net::TcpListener, max_inflight: usize) {
+    let permits = Arc::new(Semaphore::new(max_inflight));
+    loop {
+        let (socket, _addr) = match listener.accept().await {
+            Ok(pair) =&gt; pair,
+            Err(_) =&gt; continue,
+        };
+        let permits = permits.clone();
+        match permits.clone().try_acquire_owned() {
+            Ok(permit) =&gt; {
+                tokio::spawn(async move {
+                    let _permit = permit; // held until the connection task ends
+                    handle_connection(socket).await;
+                });
+            }
+            Err(_) =&gt; drop(socket), // over capacity: reject immediately, don&#39;t queue
+        }
+    }
+}</code></pre>
+<p>Gotcha: rejecting by dropping the socket immediately is intentional —
+queuing rejected connections (or worse, doing any parsing before
+rejecting) just moves the exhaustion point from file descriptors to
+whatever resource the queue consumes.</p>
+<p>Gotcha: <code>listener.accept()</code> returning <code>Err</code>
+deserves more care than <code>continue</code>.
+<code>EMFILE</code>/<code>ENFILE</code> (out of file descriptors) is
+<em>persistent</em> — the next <code>accept()</code> fails immediately
+too, and this loop spins at 100% CPU producing nothing, turning fd
+exhaustion into a total CPU stall. Match on the error kind: back off
+briefly on <code>EMFILE</code>, and consider keeping one "sacrificial"
+fd open that you can close to accept-and-immediately-reject a
+connection, which is the classic technique for degrading gracefully
+instead of spinning.</p>
+<p>Gotcha: when you stop accepting, connections queue in the kernel's
+accept backlog and then get refused — that is correct behavior, not a
+bug to paper over. Pushing backpressure into the kernel is the whole
+point; accepting connections you cannot serve just relocates the failure
+into your own memory.</p>
+<h3 id="slow-client-attacks">Slow-client attacks</h3>
+<p>An attacker that sends one byte every 10 seconds can hold a
+connection open indefinitely under a naive "no total timeout" policy, at
+essentially zero cost to themselves — the worst cost asymmetry in this
+file. The family has three members (slow headers, slow body, slow read),
+and the defense is a minimum data <em>rate</em> per phase rather than a
+total deadline a well-paced attacker simply waits out.</p>
+<p>See <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a> for
+the three variants and the rate-floor design.</p>
+<h3 id="layer-7-the-expensive-endpoint-flood">Layer 7: the
+expensive-endpoint flood</h3>
+<p>The most efficient attack is usually not volumetric at all — it's
+finding the endpoint where one cheap request costs you the most. A
+search query with no index, an endpoint that renders a report, a regex
+over a large input (<a href="../13-algorithms/regex-engine.html"><code>13-algorithms/regex-engine.md</code></a>),
+an image resize. A few hundred requests per second — trivially below any
+sane rate limit — saturate the upstream while looking like ordinary
+traffic.</p>
+<p>Defenses are per-endpoint rather than global: separate, tighter rate
+limits on expensive routes (<a href="07-ratelimit.html"><code>07-ratelimit.md</code></a> keyed by route,
+not just by client), concurrency caps per route so one endpoint can't
+consume the whole upstream pool, and — the structural fix — treating
+"which endpoints are expensive" as something you <em>measure</em> (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>
+per-route latency and upstream time) rather than guess.</p>
+<h3 id="decompression-bombs">Decompression bombs</h3>
+<p>If the proxy accepts <code>Content-Encoding: gzip</code> on request
+bodies and decompresses them to inspect (<a href="06-waf.html"><code>06-waf.md</code></a>) or transform, then a 10 KB
+upload can expand to 10 GB. The compression ratio is the attacker's
+leverage and it is enormous — this is the single worst cost asymmetry
+available at layer 7.</p>
+<p>The fix is to bound the <em>output</em>, not the input: decompress
+through a reader capped at a maximum decompressed size and abort the
+moment it's exceeded, rather than decompressing into a <code>Vec</code>
+and checking afterward (by which point you've already allocated it).</p>
+<pre class="rust"><code>// cap what you are willing to materialize, before you materialize it
+let mut limited = decoder.take(MAX_DECOMPRESSED_BYTES);
+let n = limited.read_to_end(&amp;mut buf)?;   // stops at the cap, not at the bomb&#39;s size</code></pre>
+<p>Gotcha: also bound the <em>ratio</em>, not only the absolute size. A
+body that expands 1000:1 is hostile even if it lands under your cap, and
+the ratio is a much better signal than size alone for distinguishing an
+attack from a legitimately large upload. See <a href="../05-http-stack/07-compression.html"><code>05-http-stack/07-compression.md</code></a>
+for the response-side mirror of this.</p>
+<h3 id="load-shedding-beats-queueing">Load shedding beats queueing</h3>
+<p>When arriving work exceeds capacity, queueing the excess turns an
+overload into a latency death spiral — by the time a queued request is
+served, its client has timed out and retried. Rejecting immediately,
+cheaply, and as early in the pipeline as possible is what keeps useful
+throughput from collapsing.</p>
+<p>See <a href="11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+for the shed-vs-queue argument, time-based bounds, priority shedding,
+and adaptive concurrency limits.</p>
+<h3 id="pushing-decisions-down-the-stack">Pushing decisions down the
+stack</h3>
+<p>Everything above runs after a TCP (and often TLS) handshake you
+already paid for. Once you have <em>identified</em> an attacker, the
+cheap place to drop them is far lower: an
+<code>nftables</code>/<code>ipset</code> entry, or XDP at the driver (<a href="../16-kernel/10-xdp.html"><code>16-kernel/10-xdp.md</code></a>),
+where a packet dies before a socket exists.</p>
+<p>This is the feedback loop <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/17-ebpf"><code>labs/17-ebpf</code></a> builds: the
+proxy has the application context to decide who is abusive, the kernel
+has the position to drop them for free. Keep the decision in the proxy
+and the enforcement as low as you can reach.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>Compute your ceilings first. <strong>Done when</strong> you have
+written down, for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>'s
+configuration: <code>ulimit -n</code>, kernel socket buffer size per
+connection, your own per-connection buffer allocation, and the resulting
+maximum connections — and have verified the number by actually holding
+that many idle connections open.</li>
+<li>Add the accept-rate/concurrency limiter, with metrics separate from
+application-level 429s (<a href="07-ratelimit.html"><code>07-ratelimit.md</code></a>). <strong>Done
+when</strong> exceeding the cap closes new connections immediately and
+the rejection count is visible as its own metric.</li>
+<li>Handle <code>EMFILE</code> properly in the accept loop. <strong>Done
+when</strong> lowering <code>ulimit -n</code> to a small number and
+flooding connections produces backoff and clean rejections rather than a
+100%-CPU spin — watch <code>top</code> to confirm.</li>
+<li>Work through <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a>'s
+exercises. <strong>Done when</strong> all three slow-client variants are
+shed and a genuinely slow legitimate client is not.</li>
+<li>Add a decompression limit on request bodies with both an absolute
+cap and a ratio cap. <strong>Done when</strong> a gzip bomb is rejected
+having allocated only up to your cap (measure RSS during the test to
+prove it), and a legitimately compressible 50 MB body still works.</li>
+<li>Work through <a href="11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>'s
+exercises. <strong>Done when</strong> overloading one expensive route
+returns 503 quickly instead of queueing, and other routes keep serving
+normally.</li>
+<li>Write down, in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>'s
+README, which attack classes <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> mitigates itself vs which
+require infrastructure in front of it. <strong>Done when</strong> the
+boundary is explicit — this is the actual design decision, not a detail
+to skip.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

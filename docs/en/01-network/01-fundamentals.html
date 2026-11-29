@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Networking Fundamentals</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/01-fundamentals.html">Tiếng Việt</a></header>
+<main>
+<h1 id="networking-fundamentals">Networking Fundamentals</h1>
+<p>Lesson one of the networking path, and the one every later file leans
+on. It assumes nothing: if you already know the layered model, skim it
+in twenty minutes; if not, read it twice and do the Practice before
+moving on. Networking is a stack of small, separate ideas — the fastest
+way to forget them is to learn them as a pile of acronyms, so this file
+gives you the <em>map</em> first and the later files fill in the
+territory.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="two-processes-talking-over-bytes">Two processes, talking over
+bytes</h3>
+<p>Strip away every acronym and networking is this: two programs,
+possibly on different machines, exchanging bytes over a wire (or radio).
+One listens, one connects. Everything else in this directory — TCP, TLS,
+HTTP, DNS — is a set of rules layered on top of "send bytes, receive
+bytes" so that two programs written independently, on different
+computers, agree on what those bytes mean.</p>
+<p><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> is, structurally, just
+a program that sits in the middle: it's the "server" to whoever connects
+to it, and the "client" to whoever it connects to next. Every protocol
+file in this directory describes behavior from one or both of those two
+roles.</p>
+<h3 id="the-layered-model-the-map-everything-else-hangs-on">The layered
+model: the map everything else hangs on</h3>
+<p>Sending bytes across the planet is too big a problem to solve at
+once, so it is split into <strong>layers</strong>. Each layer solves
+exactly one problem <em>for the layer above it</em>, using only the
+layer below, and talks to its <strong>peer layer on the other
+machine</strong> through a small header — that header is the layer's
+whole contract. Two models name the layers:</p>
+<table>
+<thead>
+<tr class="header">
+<th>OSI #</th>
+<th>TCP/IP layer</th>
+<th>The one problem it solves</th>
+<th>Unit</th>
+<th>Addressed by</th>
+<th>Examples</th>
+<th>Box that works here</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>7 (also 6, 5)</td>
+<td><strong>Application</strong></td>
+<td>what the bytes <em>mean</em></td>
+<td>message</td>
+<td>name / URL</td>
+<td>HTTP, DNS, TLS, gRPC</td>
+<td>proxy, API gateway</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td><strong>Transport</strong></td>
+<td>which <em>process</em>, and (TCP) reliable and ordered</td>
+<td>segment (TCP), datagram (UDP)</td>
+<td>port</td>
+<td>TCP, UDP, QUIC</td>
+<td>L4 load balancer, firewall</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td><strong>Internet</strong></td>
+<td>which <em>host</em>, across many networks</td>
+<td>packet</td>
+<td>IP address</td>
+<td>IP, ICMP</td>
+<td>router</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td><strong>Link</strong></td>
+<td>next <em>neighbor</em> on one local network</td>
+<td>frame</td>
+<td>MAC address</td>
+<td>Ethernet, Wi-Fi, ARP</td>
+<td>switch</td>
+</tr>
+<tr class="odd">
+<td>1</td>
+<td>(Link)</td>
+<td>bits on a wire, fibre or radio</td>
+<td>bit</td>
+<td>—</td>
+<td>cable, radio</td>
+<td>cable, hub</td>
+</tr>
+</tbody>
+</table>
+<p>Remember it as a ladder of ever-wider scope: <strong>frame -&gt; next
+hop, packet -&gt; right host, segment -&gt; right process, message -&gt;
+right meaning.</strong> The OSI model (7 layers) is the
+<em>vocabulary</em> people use — "L4 load balancer", "L7 proxy" — while
+TCP/IP (4 layers) is what is actually implemented; OSI's layers 5 and 6
+don't exist as separate software in practice. Treat the model as a map,
+not a law: <strong>TLS</strong> sits awkwardly between 4 and 7,
+<strong>QUIC</strong> does transport and more over UDP (<a href="18-http3.html"><code>18-http3.md</code></a>), and
+<strong>NAT</strong> edits transport-layer ports from a network-layer
+box (<a href="02-addressing.html"><code>02-addressing.md</code></a>). When
+a protocol "doesn't fit a layer", that is the model being approximate,
+not you misunderstanding.</p>
+<h3
+id="encapsulation-one-request-wrapped-like-nested-envelopes">Encapsulation:
+one request, wrapped like nested envelopes</h3>
+<p>Your proxy calls <code>write(fd, b"GET / HTTP/1.1...")</code>. Going
+<strong>down</strong> the stack each layer wraps what it received from
+above in its own header (the sender <em>encapsulates</em>); going
+<strong>up</strong> at the receiver each layer strips its header and
+hands the payload up (it <em>decapsulates</em>).</p>
+<pre class="text"><code>application   [ HTTP: GET / HTTP/1.1 ... ]
+transport     [ TCP hdr | HTTP ... ]                      &lt;- adds ports, sequence numbers
+internet      [ IP hdr  | TCP hdr | HTTP ... ]            &lt;- adds source/dest IP
+link          [ Eth hdr | IP hdr | TCP hdr | HTTP ... | FCS ]  &lt;- adds MACs; this is the frame
+wire          0101101...</code></pre>
+<p>Each device reads only as far as its job needs: a
+<strong>switch</strong> reads the Ethernet header; a
+<strong>router</strong> reads up to the IP header, then <em>throws the
+Ethernet header away and builds a new one</em> for the next link; a
+<strong>L4 load balancer</strong> reads up to TCP; a <strong>L7
+proxy</strong> reads everything. "How deep does this box look into the
+nested envelopes?" is the entire difference between L2, L3, L4 and L7
+devices (<a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a>).</p>
+<h3 id="hop-by-hop-vs-end-to-end">Hop-by-hop vs end-to-end</h3>
+<p>Layers 1–3 work <strong>hop by hop</strong>: the MAC addresses change
+at every router, and every router makes its own forwarding choice (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>, <a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>). Layer 4
+and up work <strong>end to end</strong>: a TCP connection's sequence
+numbers and retransmissions are between the two endpoints only, and
+routers in the middle never look at them. A proxy changes that on
+purpose: it <em>terminates</em> a transport connection and opens a
+second one, so it becomes a new "end" — the client's TCP/TLS session
+ends at the proxy, and the upstream's begins there. This single idea
+explains why proxies can add TLS, pool connections, retry, and why they
+must also re-send the client's IP in a header (<a href="15-http.html"><code>15-http.md</code></a>).</p>
+<h3 id="debugging-bottom-up-which-layer-is-it">Debugging bottom-up:
+which layer is it?</h3>
+<p>Because each layer depends on the one below, diagnose from the
+bottom:</p>
+<ol type="1">
+<li><strong>Link/IP</strong> — can I reach the host at all?
+(<code>ping</code>, <code>ip route</code>, ARP)</li>
+<li><strong>Transport</strong> — does the port answer?
+(<code>connection refused</code> = host fine, nothing listening; a hang
+= packets dropped) (<code>ss</code>, <code>tcpdump</code>)</li>
+<li><strong>Application</strong> — does it speak the protocol correctly?
+(a <code>403</code>, a TLS alert, a malformed header)</li>
+</ol>
+<p>A <code>403</code> is never a routing problem and a timeout is rarely
+an HTTP-header problem. <a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>
+teaches the tools and <a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>
+ends with a symptom-to-layer table.</p>
+<h3 id="the-five-pieces-and-where-each-lives">The five pieces, and where
+each lives</h3>
+<p>The next layer of this primer is split into short files rather than
+one long one, because each piece is a genuinely separate idea and you'll
+want to jump back to individual ones later rather than re-reading a wall
+of text:</p>
+<ul>
+<li><strong><a href="02-addressing.html"><code>02-addressing.md</code></a></strong> — how
+a host and a process on it get identified: IP addresses, ports, CIDR
+notation, and NAT (why the address a packet arrives with often isn't the
+address it was sent from).</li>
+<li><strong><a href="03-byte-streams.html"><code>03-byte-streams.md</code></a></strong> —
+what TCP actually hands your program (a stream, not messages), TCP vs
+UDP, and handshakes as a recurring pattern.</li>
+<li><strong><a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a></strong>
+— four numbers people conflate: latency, bandwidth, throughput, RTT —
+and why a "fast" connection can still feel slow.</li>
+<li><strong><a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a></strong>
+— forward proxy vs reverse proxy vs NAT gateway vs load balancer vs L4
+vs L7. This repo builds one specific point in that space, and this file
+is where "which one, and why" gets answered explicitly.</li>
+<li><strong><a href="06-crypto-basics.html"><code>06-crypto-basics.md</code></a></strong>
+— symmetric vs asymmetric encryption, hashing, HMAC, digital signatures,
+certificates/PKI. Not cryptography as a field — just enough that <a href="19-tls.html"><code>19-tls.md</code></a>'s handshake and <a href="../07-security/02-jwt.html"><code>07-security/02-jwt.md</code></a>'s
+signatures stop being magic.</li>
+</ul>
+<p>Read them in that order once; after that, treat each as a standalone
+lookup.</p>
+<p>These five explain <em>what</em> a connection and a packet are. The
+next group (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>
+through <a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>)
+goes one level down — how a packet physically moves, and how to look at
+it — and <a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>
+at the end of the directory retells the whole stack as one request.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>ss -tlnp</code> (or <code>netstat -tlnp</code>) on your
+own machine and identify every listening port and which process owns it
+— confirm you can explain, for at least three of them, why that program
+picked that port.</li>
+<li>Run <code>curl -v http://example.com</code> and identify, in the
+output, where the TCP handshake happens, where the HTTP request is sent,
+and where the response headers vs body are — curl labels each
+phase.</li>
+<li>Read files 02–06 in order, then come back here and explain, in one
+sentence each: what a socket is, why TCP feels like a file, what NAT
+does to a source address, and which proxy category <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+falls into.</li>
+<li>From memory, draw the five-layer stack and, for each of these, list
+which layers' headers are present and which device reads how deep: an
+ARP request, a <code>ping</code>, a DNS query over UDP,
+<code>curl http://example.com</code>. Check against the table
+above.</li>
+<li>Capture one <code>curl http://example.com</code> with
+<code>sudo tcpdump -i any -n -e -X port 80</code> (<a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>
+explains the flags) and point at the Ethernet, IP and TCP headers and
+the HTTP text in the hex dump, naming the layer of each.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>01-network/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-addressing.html"><code>01-network/02-addressing.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

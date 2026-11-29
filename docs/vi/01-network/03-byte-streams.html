@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Byte Stream, Packet và Connection</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/03-byte-streams.html">English</a></header>
+<main>
+<h1 id="byte-stream-packet-và-connection">Byte Stream, Packet và
+Connection</h1>
+<p>File này thuộc nhóm fundamentals. Xem <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+để có mục lục đầy đủ. Nó nói về mental model quan trọng nhất cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> và
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ảo-giác-byte-stream">Ảo giác byte stream</h3>
+<p>TCP đưa cho ứng dụng của bạn thứ <em>trông giống như</em> một dòng
+byte liên tục. Bạn gọi <code>read()</code> thì nhận byte, gọi
+<code>write()</code> thì byte được gửi đi. Cảm giác như đang ghi vào một
+file.</p>
+<p>Ở bên dưới, mạng không hoạt động như vậy. Dữ liệu thực ra di chuyển
+dưới dạng các <strong>packet</strong> rời rạc (ở tầng IP) mang các
+<strong>segment</strong> TCP. Mỗi packet có header riêng, được route độc
+lập, và có thể đến theo thứ tự khác với lúc gửi. TCP sắp xếp lại chúng
+cho đúng thứ tự trước khi đưa byte cho chương trình của bạn.</p>
+<p>TCP giữ cho bạn hai điều: <em>thứ tự</em> và <em>tính đầy đủ</em>.
+Byte bạn đọc được đúng theo thứ tự chúng được ghi, và không thiếu byte
+nào. TCP <strong>không hứa gì về việc gom nhóm</strong>. Giả sử bên gửi
+gọi <code>write()</code> một lần với 10.000 byte. Bên nhận có thể
+thấy:</p>
+<ul>
+<li>một <code>read()</code> 10.000 byte, hoặc</li>
+<li>năm lần <code>read()</code>, mỗi lần 2.000 byte, hoặc</li>
+<li>một <code>read()</code> 3 byte rồi một <code>read()</code> 9.997
+byte còn lại.</li>
+</ul>
+<p>Mạng, buffer của kernel và thời điểm đều ảnh hưởng đến kết quả. Ứng
+dụng của bạn không kiểm soát được, và không được giả định gì về nó.</p>
+<p>Đây chính là lý do guide của <code>01-http-parser</code> đòi hỏi
+parse theo kiểu incremental (<code>ParseStatus::Partial</code>), thay vì
+"đọc cả request trong một lần". Không hề có thứ gọi là "cả request trong
+một lần". Một <code>read()</code> chỉ trả về 3 byte của một request dài
+2.000 byte không phải bug hay edge case. Đó là hành vi TCP hoàn toàn
+bình thường, và code của bạn phải xử lý nó mọi lúc, không chỉ vào những
+ngày xui xẻo.</p>
+<h3 id="packet-segment-datagram-cùng-một-ý-tưởng-khác-layer">Packet,
+segment, datagram: cùng một ý tưởng, khác layer</h3>
+<p>Tên gọi thay đổi theo layer bạn đang nói đến. Bạn sẽ gặp cả ba, nên
+cần biết cái nào là cái nào:</p>
+<ul>
+<li><strong>Packet</strong>: thuật ngữ chung, thường chỉ một IP packet,
+gồm một IP header cộng với bất cứ thứ gì layer trên đặt vào bên
+trong.</li>
+<li><strong>Segment</strong>: cụ thể là một TCP packet. Nó gồm TCP
+header (sequence number, ack number, flags, window size) cộng một đoạn
+byte của stream.</li>
+<li><strong>Datagram</strong>: một UDP packet. Nó gồm UDP header nhỏ hơn
+nhiều, cộng một message hoàn chỉnh, tự chứa. Khác với TCP segment, một
+UDP datagram không phải một phần của stream nào. Ứng dụng nhận nó nguyên
+vẹn hoặc không nhận gì.</li>
+</ul>
+<h3 id="connection-oriented-và-connectionless">Connection-oriented và
+connectionless</h3>
+<p>TCP là <strong>connection-oriented</strong>. Trước khi dữ liệu nào
+được gửi, hai bên trao đổi một handshake (xem mục sau) để thống nhất
+rằng cả hai đều sẵn sàng và có chung state. Sau đó, cả hai đầu theo dõi
+state của connection suốt vòng đời của nó: sequence number, dữ liệu chưa
+được ack, kích thước buffer.</p>
+<p>Chính state này làm cho reliability và thứ tự khả thi. Cũng chính nó
+làm cho một TCP connection trở thành một <em>tài nguyên</em> thật, có
+state, trên cả hai máy. Xem <a href="../16-kernel/03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a>
+để biết state đó tốn kém thế nào ở quy mô lớn, và <a href="02-addressing.html"><code>02-addressing.md</code></a> để biết
+4-tuple định danh nó.</p>
+<p>UDP là <strong>connectionless</strong>. Một datagram chỉ đơn giản
+được gửi đi: không có handshake, không có acknowledgment, không đảm bảo
+thứ tự, không tự retransmit. Nếu bạn cần những tính chất đó trên UDP,
+application layer phải tự xây chúng.</p>
+<p>Nghe có vẻ tệ hơn nhiều, và với một request/response thông thường thì
+đúng là vậy. Nhưng đó cũng là lý do <strong>QUIC</strong> (transport bên
+dưới HTTP/3, xem <a href="18-http3.html"><code>01-network/18-http3.md</code></a>) được xây
+trên UDP thay vì TCP. Reliability của TCP nằm trong kernel và áp dụng
+cho cả connection. Điều đó gây ra head-of-line blocking, vấn đề mà
+HTTP/2 vẫn phải chịu khi multiplex nhiều stream (<a href="17-http2.html"><code>01-network/17-http2.md</code></a>). QUIC làm
+lại reliability <em>riêng cho từng stream</em>, ở userspace, để tránh
+vấn đề này. Bạn không làm được điều đó trên TCP, vì đảm bảo thứ tự của
+TCP áp dụng cho cả connection, không phải cho từng stream logic.</p>
+<h3
+id="handshake-thống-nhất-state-trước-khi-trao-đổi-dữ-liệu">Handshake:
+thống nhất state trước khi trao đổi dữ liệu</h3>
+<p>Một "handshake" là bất kỳ cuộc trao đổi nào mà hai bên dùng để thống
+nhất state chung trước khi dữ liệu thật được gửi. Bạn sẽ gặp từ này ba
+lần trong thư mục này, mỗi lần là một ví dụ của cùng một ý tưởng:</p>
+<ul>
+<li><strong>3-way handshake của TCP</strong> (<a href="12-tcp.html"><code>12-tcp.md</code></a>) thống nhất state của
+connection và sequence number ban đầu.</li>
+<li><strong>Handshake của TLS</strong> (<a href="19-tls.html"><code>19-tls.md</code></a>) thống nhất encryption key,
+và protocol version/cipher sẽ dùng.</li>
+<li><strong>Handshake <code>Upgrade</code> của HTTP/1.1</strong> (<a href="../05-http-stack/10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>)
+thống nhất việc ngừng nói HTTP và chuyển sang nói một protocol khác trên
+cùng connection.</li>
+</ul>
+<p>Khi nhận ra "đây là một handshake", bạn biết nên kỳ vọng gì: một cuộc
+trao đổi qua lại theo thứ tự cố định, một state mà cả hai bên giờ phải
+thống nhất, và một kiểu lỗi trong đó một bên nghĩ handshake đã thành
+công còn bên kia thì không. Rất nhiều bug thật nằm ở đúng chỗ này.</p>
+<h3 id="stateful-và-stateless-ở-application-layer">Stateful và
+stateless, ở application layer</h3>
+<p>Sự khác biệt ở tầng connection phía trên (TCP có state, UDP thì
+không) có một phiên bản lặp lại ở application layer.</p>
+<ul>
+<li>Protocol <strong>stateless</strong> (HTTP/1.1 request/response thuần
+túy, xét ở mức ngữ nghĩa, xem <a href="15-http.html"><code>01-network/15-http.md</code></a>) xử lý mỗi
+request độc lập và không nhớ gì về các request trước.</li>
+<li>Tương tác <strong>stateful</strong> (một phiên WebSocket, một
+session đã xác thực được theo dõi qua cookie) đòi hỏi server phải nhớ
+điều gì đó giữa các lần trao đổi.</li>
+</ul>
+<p>Một proxy load-balance request stateless có thể gửi mỗi request đi
+bất cứ đâu (round robin trong <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>).
+Một proxy đứng trước tương tác stateful cần affinity (consistent
+hashing), hoặc state phải nằm ở một nơi dùng chung chứ không nằm riêng
+trên từng instance.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>,
+viết một test client gửi payload 10.000 byte bằng đúng một lần gọi
+<code>write_all</code>, nhưng cho <em>server</em> đọc bằng buffer 256
+byte và log xem cần bao nhiêu lần <code>read()</code> để nhận hết. Xác
+nhận con số đó không đúng bằng <code>10000 / 256</code>, và giải thích
+vì sao dựa vào mục byte stream ở trên.</li>
+<li>Bắt một cuộc trao đổi UDP (ví dụ một DNS query: chạy
+<code>tcpdump -i lo udp port 53</code> trong khi chạy
+<code>dig @127.0.0.1 example.com</code> nhắm vào một resolver local,
+hoặc bất kỳ traffic UDP nào bạn tạo ra được) và một cuộc trao đổi TCP
+song song. Xác định handshake trong bản bắt TCP, và xác nhận không có
+handshake nào trong bản UDP.</li>
+<li>Viết ra, mỗi ý một câu, state nào một TCP connection đang theo dõi
+mà một "connection" UDP thì không. ("Connection" UDP ở đây chỉ là một
+4-tuple cố định mà bạn chọn dùng lại.)</li>
+<li>Đọc mục 3-way handshake trong <a href="12-tcp.html"><code>01-network/12-tcp.md</code></a> và mục handshake
+trong <a href="19-tls.html"><code>01-network/19-tls.md</code></a> liền
+nhau. Liệt kê mỗi cái đang thống nhất điều gì, theo cách diễn giải của
+file này.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="02-addressing.html"><code>01-network/02-addressing.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="04-latency-throughput.html"><code>01-network/04-latency-throughput.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Algorithms</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/00-README.html">English</a></header>
+<main>
+<h1 id="algorithms">Algorithms</h1>
+<p>Các cấu trúc dữ liệu và thuật toán mà phần còn lại của handbook được
+xây trên đó. Routing cần trie/radix tree, WAF cần Aho-Corasick, rate
+limiting cần token bucket, caching cần LRU/TinyLFU, load balancing cần
+smooth WRR/consistent hash/Maglev, DDoS mitigation cần
+count-min-sketch/HyperLogLog. Thư mục này nói về bản thân thuật toán; <a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a>, <a href="../06-proxy/00-README.html"><code>06-proxy/</code></a>, và <a href="../07-security/00-README.html"><code>07-security/</code></a> nói về cách nó được
+lắp vào proxy và trỏ ngược lại đây để đào sâu.</p>
+<h2 id="đã-viết">Đã viết</h2>
+<p>Phần lớn các file này làm nền trực tiếp cho một bài tập cụ thể trong
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a>; một vài file (<a href="dfa.html"><code>dfa.md</code></a>, <a href="fsm.html"><code>fsm.md</code></a>, <a href="skiplist.html"><code>skiplist.md</code></a>, <a href="priority-queue.html"><code>priority-queue.md</code></a>) là nền tảng
+tổng quát không có lab riêng — file của từng cái tự nói rõ nó áp dụng ở
+đâu:</p>
+<ul>
+<li><a href="smooth-wrr.html"><code>smooth-wrr.md</code></a> — thuật toán
+current-weight của nginx, effective weight, phản ứng khi lỗi thụ
+động</li>
+<li><a href="consistent-hash.html"><code>consistent-hash.md</code></a> —
+cách sizing virtual node, bài toán load balancing, bounded loads</li>
+<li><a href="rendezvous-hash.html"><code>rendezvous-hash.md</code></a> —
+HRW: gián đoạn tối thiểu mà không cần ring hay shared state</li>
+<li><a href="maglev.html"><code>maglev.md</code></a> — bảng lookup O(1),
+cách xây permutation, vòng lặp population</li>
+<li><a href="lru.html"><code>lru.md</code></a> — LRU dùng arena, vấn đề
+mỗi lần đọc cũng là một lần ghi lock, CLOCK, khả năng chống scan</li>
+<li><a href="token-bucket.html"><code>token-bucket.md</code></a> — refill
+lazy, GCRA, cập nhật lock-free, giới hạn số key tăng vô hạn</li>
+<li><a href="aho-corasick.html"><code>aho-corasick.md</code></a> — trie +
+failure link, output link, prefilter theo literal</li>
+<li><a href="count-min-sketch.html"><code>count-min-sketch.md</code></a> —
+đếm tần suất xấp xỉ trong bộ nhớ cố định, error bound, decay</li>
+<li><a href="regex-engine.html"><code>regex-engine.md</code></a> —
+backtracking so với automata, ReDoS, lazy DFA,
+<code>RegexSet</code></li>
+<li><a href="slab.html"><code>slab.md</code></a> — intrusive free list,
+generational handle, vấn đề shrink</li>
+<li><a href="sliding-window.html"><code>sliding-window.md</code></a> — bug
+boundary-burst của fixed window, sliding log, xấp xỉ two-counter</li>
+<li><a href="leaky-bucket.html"><code>leaky-bucket.md</code></a> — dạng
+meter (ảnh gương của token bucket) so với dạng queue (làm mượt
+output)</li>
+<li><a href="lfu.html"><code>lfu.md</code></a> — cấu trúc frequency-bucket
+O(1), vấn đề stale winner, aging</li>
+<li><a href="arc.html"><code>arc.md</code></a> — T1/T2/B1/B2, điều chỉnh
+tỉ lệ recency/frequency từ các lần hit ở ghost-list</li>
+<li><a href="tinylfu.html"><code>tinylfu.md</code></a> — admission thay vì
+eviction, tần suất bằng count-min-sketch, doorkeeper, cửa sổ LRU của
+W-TinyLFU</li>
+<li><a href="dfa.html"><code>dfa.md</code></a> — matching theo bảng,
+subset construction, minimization</li>
+<li><a href="fsm.html"><code>fsm.md</code></a> — máy Mealy/Moore,
+enum+match so với typestate pattern</li>
+<li><a href="trie.html"><code>trie.md</code></a> — tra cứu prefix theo
+segment, được <a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>
+dùng</li>
+<li><a href="radix-tree.html"><code>radix-tree.md</code></a> — trie nén,
+cách tách longest-common-prefix, cái mà router production thật sự
+dùng</li>
+<li><a href="ring-buffer.html"><code>ring-buffer.md</code></a> — circular
+buffer kích thước cố định, logging SPSC lock-free, được <a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>
+dùng</li>
+<li><a href="heap.html"><code>heap.md</code></a> — binary heap dựa trên
+mảng, decrease-key qua lazy deletion hoặc indexed heap</li>
+<li><a href="priority-queue.html"><code>priority-queue.md</code></a> —
+timer wheel, vì sao <code>tokio::time</code> không dùng heap cho
+timeout</li>
+<li><a href="hashmap.html"><code>hashmap.md</code></a> — chaining so với
+open addressing, SwissTable, hash flooding khi key do attacker kiểm
+soát</li>
+<li><a href="skiplist.html"><code>skiplist.md</code></a> — level xác suất,
+vì sao lock-free skip list phổ biến ở nơi lock-free tree thì không</li>
+<li><a href="bloom-filter.html"><code>bloom-filter.md</code></a> — kiểm
+tra membership không có false negative, cách sizing, dùng làm doorkeeper
+của TinyLFU</li>
+<li><a href="hyperloglog.html"><code>hyperloglog.md</code></a> — ước lượng
+cardinality trong bộ nhớ cố định, mergeable giữa các shard, được <a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>
+dùng</li>
+</ul>
+
+</main>
+</body>
+</html>

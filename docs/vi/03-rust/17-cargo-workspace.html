@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cargo Workspaces, Features, and Build Scripts</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/17-cargo-workspace.html">English</a></header>
+<main>
+<h1 id="cargo-workspaces-features-and-build-scripts">Cargo Workspaces,
+Features, and Build Scripts</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cargotoml-của-workspace"><code>Cargo.toml</code> của
+workspace</h3>
+<p>Một section <code>[workspace]</code> với
+<code>members = ["labs/*", "proxy"]</code> (đúng như repo này) làm cho
+mọi crate được liệt kê dùng chung một <code>Cargo.lock</code> và một thư
+mục <code>target/</code>. Version của mỗi dependency được resolve một
+lần cho cả workspace, không phải cho từng crate. Vì vậy khi thêm
+<code>tokio</code> vào một crate <code>labs/NN-*</code> mới, Cargo không
+resolve dependency lại từ đầu; nó dùng lại version mà phần còn lại của
+workspace đã chốt.</p>
+<pre class="toml"><code># Cargo.toml ở gốc repo
+[workspace]
+members = [&quot;labs/*&quot;, &quot;proxy&quot;]
+resolver = &quot;2&quot;</code></pre>
+<p>Gotcha: một <em>package</em> dùng edition 2021 tự ngầm hiểu
+<code>resolver = "2"</code> (edition 2024 là <code>"3"</code>). Nhưng
+một workspace <em>virtual</em> như gốc repo này không có edition riêng,
+và nếu bạn không set rõ thì nó lặng lẽ rơi về resolver 1. Đó là lý do
+dòng trên có mặt. Điều này quan trọng cho việc hợp nhất feature (feature
+unification) bên dưới: resolver v1 hợp nhất feature qua dev-dependency,
+build-dependency và dependency theo target theo những cách khó đoán
+hơn.</p>
+<h3
+id="workspacedependencies-một-version-khai-báo-một-lần"><code>[workspace.dependencies]</code>:
+một version, khai báo một lần</h3>
+<p>Khai báo version của một dependency một lần dưới
+<code>[workspace.dependencies]</code>, rồi để mỗi crate thành viên tham
+chiếu nó bằng <code>dep.workspace = true</code>. Cách này giữ mọi crate
+ở cùng một version, và bạn khỏi phải lặp chuỗi version qua 18 file
+<code>Cargo.toml</code>, nơi nó chắc chắn sẽ lệch dần.</p>
+<pre class="toml"><code># workspace root
+[workspace.dependencies]
+tokio = { version = &quot;1&quot;, features = [&quot;full&quot;] }
+
+# labs/05-reverse-proxy/Cargo.toml
+[dependencies]
+tokio = { workspace = true }</code></pre>
+<h3
+id="feature-flag-mang-tính-cộng-dồn-và-điều-đó-có-hệ-quả-thật">Feature
+flag mang tính cộng dồn, và điều đó có hệ quả thật</h3>
+<p>Feature của Cargo được hợp nhất trên cả <em>lần build</em>, không
+phải theo từng crate. Nếu crate A bật feature <code>client</code> của
+<code>hyper</code> và crate B (build trong cùng lần build workspace) bật
+<code>server</code>, thì <code>hyper</code> được compile sẽ có cả hai.
+Vì thế, bỏ một feature khỏi <code>Cargo.toml</code> của một crate có thể
+không làm binary nhỏ đi, nếu một thành viên khác của workspace vẫn bật
+nó. Và một library crate gần như không bao giờ nên bật một feature "cho
+chắc", vì nó âm thầm trở thành bắt buộc cho mọi consumer được build
+cùng.</p>
+<p>Gotcha: feature phải thuần cộng dồn, nghĩa là bật một feature không
+bao giờ được làm mất chức năng. Cargo cưỡng chế điều này ngay từ thiết
+kế chứ không phải một gợi ý về style, chính vì nếu không thì việc hợp
+nhất sẽ khiến kết quả build phụ thuộc vào việc crate nào khác tình cờ
+được compile cùng crate của bạn.</p>
+<h3 id="buildrs-sinh-code-trước-khi-rustc-chạy"><code>build.rs</code>:
+sinh code trước khi <code>rustc</code> chạy</h3>
+<p><code>build.rs</code> ở gốc một crate được compile và chạy trước
+chính crate đó, và có thể ghi file vào <code>OUT_DIR</code> để code của
+crate <code>include!</code> vào. Handbook này cần nó cho một trường hợp
+cụ thể: <code>tonic-build</code>/<code>prost-build</code> compile file
+<code>.proto</code> thành struct Rust để hỗ trợ gRPC (<a href="../05-http-stack/11-grpc.html"><code>05-http-stack/11-grpc.md</code></a>).
+Code client/server được sinh ra không tồn tại dưới dạng source bạn viết
+tay; nó được sinh lại mỗi lần build từ schema <code>.proto</code>.</p>
+<pre class="rust"><code>// build.rs
+fn main() {
+    tonic_build::compile_protos(&quot;proto/health.proto&quot;).unwrap();
+}</code></pre>
+<p>Gotcha: một <code>build.rs</code> làm việc nặng thật (parse schema,
+gọi <code>protoc</code>) sẽ cộng thêm thời gian thật vào mỗi lần clean
+build và mỗi lần chạy CI. Hãy giữ nó nhanh, và nếu build time bắt đầu
+khó chịu, cân nhắc commit luôn code đã sinh cho các crate mà nhiều
+consumer downstream build thường xuyên.</p>
+<h3 id="conditional-compilation-với-cfg-và-feature">Conditional
+compilation với <code>cfg</code> và feature</h3>
+<p><code>#[cfg(feature = "tls")]</code> đưa cả một module vào hoặc ra
+khỏi quá trình compile tùy theo một feature flag. Nhờ vậy một crate hỗ
+trợ được chức năng tùy chọn (một backend TLS tùy chọn, một exporter
+metric Prometheus tùy chọn) mà không ép mọi consumer phải kéo về và
+compile dependency đó.</p>
+<pre class="toml"><code>[features]
+default = []
+tls = [&quot;dep:tokio-rustls&quot;]</code></pre>
+<pre class="rust"><code>#[cfg(feature = &quot;tls&quot;)]
+mod tls_listener;</code></pre>
+<p>Gotcha: bản thân dependency phải được khai báo là
+<code>tokio-rustls = { version = "...", optional = true }</code>, vì
+<code>dep:</code> chỉ hoạt động với dependency tùy chọn. Thiếu
+<code>optional = true</code> thì mọi consumer vẫn phải compile
+<code>tokio-rustls</code> dù feature đang tắt. Thiếu tiền tố
+<code>dep:</code> thì Cargo tự tạo thêm một feature public ngầm tên
+<code>tokio-rustls</code>, làm lộ tên dependency ra trong feature API
+của crate bạn.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Thêm <code>[workspace.dependencies]</code> cho <code>tokio</code> và
+<code>bytes</code> ở gốc workspace của repo này, và chuyển hai crate
+<code>labs/*</code> sang dùng <code>dep.workspace = true</code> thay vì
+lặp lại version.</li>
+<li>Thêm một feature flag vào một crate <code>labs/*</code> để compile
+có điều kiện một module tùy chọn (<code>#[cfg(feature = "...")]</code>).
+Dùng <code>cargo build --no-default-features</code> và
+<code>cargo build --features ...</code> để xác nhận module thật sự bị
+loại ra hoặc đưa vào.</li>
+<li>Tự quan sát feature unification: chỉ bật một feature ở
+dev-dependency của một crate, build cả workspace, rồi xác nhận (qua
+<code>cargo tree -e features</code> hoặc tương tự) rằng một crate khác
+dùng cùng dependency đó cũng bị bật feature này.</li>
+<li>Nối <code>build.rs</code> với <code>tonic-build</code> trong crate
+làm bài tập <a href="../05-http-stack/11-grpc.html"><code>05-http-stack/11-grpc.md</code></a>
+để compile một file <code>.proto</code>, rồi xem code được sinh ra dưới
+<code>target/*/build/*/out/</code>.</li>
+<li>Đo thời gian clean build trước và sau khi thêm bước compile schema
+vào <code>build.rs</code>, rồi quyết định xem với quy mô workspace này
+thì có đáng commit code đã sinh không.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="16-testing-idioms.html"><code>03-rust/16-testing-idioms.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="18-async-traits.html"><code>03-rust/18-async-traits.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

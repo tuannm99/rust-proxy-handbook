@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloom Filter</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/bloom-filter.html">English</a></header>
+<main>
+<h1 id="bloom-filter">Bloom Filter</h1>
+<p><a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a> dùng
+một Bloom filter làm "doorkeeper" để block các one-hit-wonder không cho
+vào frequency sketch của nó. File này nói về bản thân cấu trúc: kiểm tra
+<em>membership</em> xác suất, nhanh, nhỏ gọn, không có false
+negative.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cấu-trúc-và-sự-đảm-bảo">Cấu trúc và sự đảm bảo</h3>
+<p>Một mảng <code>m</code> bit và <code>k</code> hàm hash độc lập.
+<strong>Insert</strong>: set các bit <code>h_1(key) % m</code>, ...,
+<code>h_k(key) % m</code>. <strong>Query</strong>: báo "có thể có mặt"
+nếu cả <code>k</code> bit đều được set, "chắc chắn không có mặt" nếu
+ngược lại.</p>
+<pre class="rust"><code>struct BloomFilter {
+    bits: Vec&lt;u64&gt;, // m bit, đóng gói
+    k: usize,
+}
+// insert/query đều tính k vị trí hash và set/check bit</code></pre>
+<p>Vì insertion chỉ set bit chứ không bao giờ khác, một query không bao
+giờ có thể cho ra false <em>negative</em> — nếu các bit nói vắng mặt,
+key đó chưa từng được insert, chấm hết. Nó có thể cho ra false
+<em>positive</em>: đủ các key khác vô tình che phủ đúng các vị trí của
+key này.</p>
+<h3
+id="sizing-tỉ-lệ-false-positive-là-một-cái-núm-vặn-không-phải-tình-cờ">Sizing:
+tỉ lệ false-positive là một cái núm vặn, không phải tình cờ</h3>
+<p>Với <code>n</code> lần insertion dự kiến, số hàm hash tối ưu là
+<code>k = (m/n) * ln(2)</code>, và tỉ lệ false-positive kết quả xấp xỉ
+<code>(1 - e^(-kn/m))^k</code>. Cụ thể: 10 bit cho mỗi phần tử dự kiến
+với <code>k</code> tối ưu (~7) cho tỉ lệ false-positive khoảng 1%, không
+phụ thuộc vào bản thân các key là gì. Hãy quyết định tỉ lệ
+false-positive chấp nhận được trước, rồi size <code>m</code> và
+<code>k</code> từ đó — đừng chọn số tròn rồi hy vọng.</p>
+<h3 id="nơi-nó-có-chỗ-đứng-trong-handbook-này">Nơi nó có chỗ đứng trong
+handbook này</h3>
+<ul>
+<li><strong>Doorkeeper của TinyLFU</strong> (<a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a>): một key
+phải xuất hiện hai lần trước khi được đếm vào frequency sketch, và Bloom
+filter là bước kiểm tra lần-xuất-hiện-đầu-tiên rẻ tiền.</li>
+<li><strong>Kiểm tra sơ bộ IP/rule blocklist</strong> (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>,
+<a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>):
+việc check một deny-list lớn thường bị chi phối bởi "trường hợp phổ biến
+là không nằm trong danh sách" — một Bloom filter đứng trước lookup thật
+trả lời "chắc chắn không bị block" cho phần lớn traffic trong O(k) mà
+không cần truy cập bộ nhớ nào ngoài bản thân filter, và chỉ rơi xuống
+kiểm tra thật đắt tiền khi có khả năng trùng.</li>
+</ul>
+<h3 id="gotcha-không-xóa-được-và-không-được-vượt-capacity">Gotcha: không
+xóa được, và không được vượt capacity</h3>
+<p>Một Bloom filter thuần không thể un-set một bit cho một key mà không
+có khả năng phá vỡ membership của mọi key khác cũng set bit đó — xóa cần
+một cấu trúc khác (<strong>counting Bloom filter</strong>, dùng bộ đếm
+nhỏ thay vì bit đơn, tốn bộ nhớ hơn nhiều lần). Và một filter được size
+cho <code>n</code> phần tử mà nhận số insertion nhiều hơn đáng kể so với
+<code>n</code> sẽ thấy tỉ lệ false-positive tăng vọt qua khỏi con số bạn
+đã thiết kế — hãy size theo cardinality dự kiến thật sự của bạn, và giám
+sát số insertion thật so với con số đó nếu nó có thể tăng vô hạn.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement một Bloom filter được size cho một <code>n</code> và mục
+tiêu false-positive đã chọn; đo thực nghiệm tỉ lệ false-positive thật so
+với một <code>HashSet</code> làm ground truth và xác nhận nó khớp công
+thức.</li>
+<li>Dùng nó làm doorkeeper đứng trước frequency sketch <a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a> của bạn (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>) và xác nhận
+các key one-hit-wonder không bao giờ chạm tới sketch.</li>
+<li>Xây một bước kiểm tra sơ bộ đứng trước một IP blocklist (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a> hoặc <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>) và
+đo tỉ lệ traffic được cho phép mà Bloom filter giải quyết được mà không
+cần chạm vào danh sách thật.</li>
+<li>Cố tình insert vượt xa <code>n</code> đã size và đo lại tỉ lệ
+false-positive để thấy sự suy giảm mà công thức sizing đã dự đoán.</li>
+</ol>
+
+</main>
+</body>
+</html>

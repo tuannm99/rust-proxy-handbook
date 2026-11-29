@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reverse Proxy</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/06-proxy/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="reverse-proxy">Reverse Proxy</h1>
+<p>Phase 6 — the core of what <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> actually is. Everything here
+is about the <em>upstream</em> side: which backend gets the request,
+what happens when it fails, and how the set of backends changes
+underneath you.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-upstream.html"><code>01-upstream.md</code></a> — modeling
+an upstream, connection reuse and pool sizing, the three timeouts</li>
+<li><a href="02-load-balancer.html"><code>02-load-balancer.md</code></a> —
+round robin, least connections, P2C, peak EWMA, consistent hashing</li>
+<li><a href="03-healthcheck.html"><code>03-healthcheck.md</code></a> —
+active probing, what each probe depth proves, deep-check correlated
+failure</li>
+<li><a href="04-outlier-detection.html"><code>04-outlier-detection.md</code></a>
+— passive detection from real traffic, flap damping, slow start</li>
+<li><a href="05-retry.html"><code>05-retry.md</code></a> — idempotency,
+retry budgets, backoff and jitter, hedged requests</li>
+<li><a href="06-circuit-breaker.html"><code>06-circuit-breaker.md</code></a> —
+tripping on a failure rate, half-open gating, scope per upstream</li>
+<li><a href="07-service-discovery.html"><code>07-service-discovery.md</code></a>
+— DNS and watch-based membership, never accepting an empty result,
+draining</li>
+</ul>
+<h2 id="reading-order">Reading order</h2>
+<p><a href="01-upstream.html"><code>01-upstream.md</code></a> first — it
+defines the type everything else operates on. Then <a href="02-load-balancer.html"><code>02-load-balancer.md</code></a> (picking
+one), then the failure-handling pair in either order: <a href="03-healthcheck.html"><code>03-healthcheck.md</code></a> + <a href="04-outlier-detection.html"><code>04-outlier-detection.md</code></a>
+(deciding a host is bad) and <a href="05-retry.html"><code>05-retry.md</code></a> + <a href="06-circuit-breaker.html"><code>06-circuit-breaker.md</code></a>
+(reacting to a failed request). <a href="07-service-discovery.html"><code>07-service-discovery.md</code></a>
+last, since it changes the pool the rest assumed was fixed.</p>
+<p>Together these back <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+and <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>.
+The algorithms behind the balancer — smooth WRR, Maglev, rendezvous
+hashing — have their own deep dives in <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>.</p>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-upstream.html"><code>06-proxy/01-upstream.md</code></a> →</p>
+
+</main>
+</body>
+</html>

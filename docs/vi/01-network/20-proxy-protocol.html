@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROXY Protocol</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/20-proxy-protocol.html">English</a></header>
+<main>
+<h1 id="proxy-protocol">PROXY Protocol</h1>
+<p>File này nói về cách một L7 proxy biết địa chỉ thật của client, khi
+nó không phải hop đầu tiên.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vấn-đề-nó-giải-quyết">Vấn đề nó giải quyết</h3>
+<p>Giả sử proxy của bạn đứng sau một load balancer hay proxy khác (cloud
+LB, edge CDN, một reverse proxy khác). TCP connection mà proxy của bạn
+thấy là đến <em>từ</em> thiết bị trung gian đó, không phải từ client
+gốc. <code>peer_addr()</code> trên socket đã accept cho bạn IP của LB,
+không phải IP của client.</p>
+<p>PROXY protocol giải quyết việc này ở TCP layer, trước khi có bất kỳ
+HTTP parsing nào. Hop phía trước chèn một header nhỏ vào đầu connection,
+mang địa chỉ của client gốc.</p>
+<h3 id="proxy-protocol-v1-dạng-văn-bản">PROXY protocol v1 (dạng văn
+bản)</h3>
+<p>Một dòng người đọc được, gửi làm những byte đầu tiên của
+connection:</p>
+<pre><code>PROXY TCP4 192.0.2.1 198.51.100.1 56324 443\r\n</code></pre>
+<p><code>PROXY &lt;family&gt; &lt;src-ip&gt; &lt;dst-ip&gt; &lt;src-port&gt; &lt;dst-port&gt;\r\n</code>.
+Nó dễ parse và dễ debug, nhưng dài dòng và chỉ hỗ trợ
+TCP4/TCP6/UNKNOWN.</p>
+<h3 id="proxy-protocol-v2-nhị-phân">PROXY protocol v2 (nhị phân)</h3>
+<p>v2 gồm:</p>
+<ul>
+<li>một signature cố định 12 byte,</li>
+<li>một header nhị phân (version/command, address family/protocol, độ
+dài),</li>
+<li>khối địa chỉ,</li>
+<li>tùy chọn: các TLV mang metadata bổ sung, như SNI/ALPN TLS gốc.</li>
+</ul>
+<p>v2 được dùng trong production vì rẻ hơn để parse và không mơ hồ:
+không cần quét delimiter, chỉ có offset cố định và một body có tiền tố
+độ dài.</p>
+<h3 id="phát-hiện-và-parse-nó-trước-http-layer">Phát hiện và parse nó
+trước HTTP layer</h3>
+<p>Proxy phải peek những byte đầu tiên của connection vừa accept
+<em>trước khi</em> đưa nó cho HTTP parser:</p>
+<ol type="1">
+<li>Kiểm tra signature nhị phân của v2 trước (các byte cố định, không mơ
+hồ).</li>
+<li>Rồi mới kiểm tra tiền tố <code>PROXY </code> theo nghĩa đen cho
+v1.</li>
+<li>Nếu không khớp, giả định không có PROXY protocol header.</li>
+</ol>
+<p>Làm sai chỗ này (ví dụ coi header là một phần của HTTP request body)
+sẽ làm hỏng mọi request phía sau.</p>
+<pre class="rust"><code>const V2_SIG: [u8; 12] = [
+    0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A,
+];
+
+async fn peek_is_proxy_v2(stream: &amp;tokio::net::TcpStream) -&gt; std::io::Result&lt;bool&gt; {
+    let mut buf = [0u8; 12];
+    let n = stream.peek(&amp;mut buf).await?;
+    Ok(n == 12 &amp;&amp; buf == V2_SIG)
+}</code></pre>
+<h3 id="ranh-giới-tin-cậy">Ranh giới tin cậy</h3>
+<p>Chỉ chấp nhận PROXY protocol header từ các connection mà bạn thực sự
+tin, tức là dải IP của LB upstream đã biết. Nếu không, bất kỳ ai tới
+được listener của bạn đều có thể <em>giả mạo</em> địa chỉ client. Cách
+giả mạo giống như <code>X-Forwarded-For</code> chưa được validate ở HTTP
+layer (xem <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>).</p>
+<p>Hãy quyết định theo từng listener: listener này có kỳ vọng PROXY
+protocol hay không. Đừng chấp nhận nó vô điều kiện trên một listener
+công khai.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Gửi thủ công một dòng PROXY v1 thô bằng <code>nc</code> vào một test
+server, và xác nhận server parse ra được địa chỉ client gốc từ đó.</li>
+<li>Implement phát hiện và parse v1 trong đường accept-connection của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>. Đưa IP thật của client cho
+phần còn lại của request pipeline (logging, rate limiting, WAF).</li>
+<li>Thêm hỗ trợ v2 (nhị phân) và test cả hai format trên cùng một
+listener.</li>
+<li>Thêm kiểm tra trusted-source: chỉ chấp nhận PROXY header nếu IP của
+peer đang connect nằm trong một allow list (liên quan tới <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>).</li>
+<li>Giải thích vì sao không bao giờ nên để một client gửi trực tiếp một
+PROXY protocol header mà vẫn được tin.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="19-tls.html"><code>01-network/19-tls.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="21-life-of-a-request.html"><code>01-network/21-life-of-a-request.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

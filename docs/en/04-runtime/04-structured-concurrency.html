@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Structured Concurrency and Cancellation</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/04-runtime/04-structured-concurrency.html">Tiếng Việt</a></header>
+<main>
+<h1 id="structured-concurrency-and-cancellation">Structured Concurrency
+and Cancellation</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="joinhandle-a-spawned-task-is-not-fire-and-forget"><code>JoinHandle</code>:
+a spawned task is not fire-and-forget</h3>
+<p><code>tokio::spawn</code> returns a <code>JoinHandle&lt;T&gt;</code>
+— dropping it does <em>not</em> cancel the task (it keeps running
+detached), but you lose the ability to get its result or observe a panic
+(<a href="../03-rust/08-error-handling.html"><code>03-rust/08-error-handling.md</code></a>'s
+"silently swallowed panic" gotcha lives here). <code>.abort()</code> on
+a <code>JoinHandle</code> cancels the task at its next
+<code>.await</code> point, and awaiting the handle afterward returns a
+<code>JoinError</code> you can inspect to tell "panicked" apart from
+"cancelled."</p>
+<pre class="rust"><code>let handle = tokio::spawn(async { long_upstream_call().await });
+tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+handle.abort();
+match handle.await {
+    Ok(v) =&gt; use_result(v),
+    Err(e) if e.is_cancelled() =&gt; tracing::warn!(&quot;cancelled&quot;),
+    Err(e) =&gt; tracing::error!(&quot;panicked: {e}&quot;),
+}</code></pre>
+<h3 id="joinset-managing-many-tasks-as-one-unit"><code>JoinSet</code>:
+managing many tasks as one unit</h3>
+<p>Spawning N tasks and manually tracking N <code>JoinHandle</code>s to
+know when they're all done is exactly what
+<code>tokio::task::JoinSet</code> exists for — it owns a dynamic set of
+spawned tasks, and <code>.join_next().await</code> yields results as
+they complete, in completion order rather than spawn order. Dropping a
+<code>JoinSet</code> aborts every task still inside it, which is the
+structured-concurrency property plain detached <code>tokio::spawn</code>
+calls don't give you for free: a <code>JoinSet</code> going out of scope
+is a real cancellation boundary.</p>
+<pre class="rust"><code>let mut set = tokio::task::JoinSet::new();
+for upstream in pool.iter() {
+    set.spawn(health_check(upstream.clone()));
+}
+while let Some(res) = set.join_next().await {
+    handle_health_result(res);
+}
+// if this function returns early (e.g. via `?`), the JoinSet drops here and every
+// still-running health check is aborted — no orphaned tasks left behind</code></pre>
+<p>This is the direct answer to <a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>'s
+"who cancels the health checkers when the pool is torn down"
+question.</p>
+<h3
+id="select-and-cancellation-safety-with-real-apis"><code>select!</code>
+and cancellation-safety, with real APIs</h3>
+<p><a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>
+covers "drop is cancel" conceptually; in practice the question is: does
+an operation leave shared state consistent if dropped mid-flight?
+<code>tokio::sync::Mutex::lock().await</code> is cancellation-safe —
+dropping the future before it resolves just means the lock was never
+acquired, nothing to clean up. A hand-rolled protocol that sends a
+request header, then a body, across two separate <code>.await</code>
+points is <em>not</em> automatically cancellation-safe: cancellation
+between the two leaves the peer having received half a message.
+<code>tokio::select!</code>'s documentation maintains a list of which
+stdlib/tokio futures are cancellation-safe for exactly this reason —
+check it before relying on a "loses the race, gets dropped" branch for
+anything with a multi-step side effect.</p>
+<h3 id="task-local-storage">Task-local storage</h3>
+<p><code>tokio::task_local!</code> gives each task its own instance of a
+value, accessible without threading it through every function call — the
+async equivalent of a thread-local, scoped to a spawned task rather than
+an OS thread (which wouldn't make sense here, since many tasks share a
+thread). The common real use is a per-request trace/span context (<a href="../08-observability/03-tracing.html"><code>08-observability/03-tracing.md</code></a>)
+or request ID that every log line inside that task's call graph should
+carry, without an explicit parameter everywhere.</p>
+<pre class="rust"><code>tokio::task_local! {
+    static REQUEST_ID: u64;
+}
+REQUEST_ID.scope(request_id, async move {
+    handle_request().await // anything called from here can do REQUEST_ID.with(|id| ...)
+}).await;</code></pre>
+<h3 id="graceful-shutdown-as-structured-concurrency">Graceful shutdown
+as structured concurrency</h3>
+<p><a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>'s
+core problem — stop accepting new connections, let in-flight ones
+finish, then exit — is a cancellation/completion-tracking problem at
+heart: a <code>JoinSet</code>, or a <code>tokio::sync::watch</code>
+shutdown signal raced via <code>select!</code> inside each connection's
+loop, is the concrete mechanism this design pattern compiles down
+to.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Spawn a task, drop its <code>JoinHandle</code> immediately, and
+confirm — via a log line inside the task — that it still runs to
+completion, detached rather than cancelled.</li>
+<li>Rebuild the same task with <code>.abort()</code> called partway
+through, confirm it stops at its next <code>.await</code> point, and
+branch on <code>.is_cancelled()</code> on the resulting
+<code>JoinError</code>.</li>
+<li>Replace a manual <code>Vec&lt;JoinHandle&gt;</code> in <a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>'s
+exercise with a <code>JoinSet</code>, then prove the
+structured-cancellation property: return early from the owning function
+and confirm (via a per-task log line on drop) that in-flight checks are
+aborted.</li>
+<li>Write a hand-rolled two-<code>.await</code>-point "protocol" (send
+header, then body, each behind a <code>tokio::time::sleep</code>
+standing in for real I/O), race it against a short timeout with
+<code>select!</code>, and demonstrate the peer ends up with a half-sent
+message.</li>
+<li>Wire <code>tokio::task_local!</code> for a request ID into <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+and confirm every log line anywhere in that request's call graph can
+read it without it being passed as a parameter.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-runtime-config.html"><code>04-runtime/03-runtime-config.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="05-runtime-comparisons.html"><code>04-runtime/05-runtime-comparisons.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

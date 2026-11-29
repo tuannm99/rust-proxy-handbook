@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/02-linux/16-memory.html">English</a></header>
+<main>
+<h1 id="memory">Memory</h1>
+<p>Virtual memory, page cache, NUMA.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cơ-bản-về-virtual-memory">Cơ bản về virtual memory</h3>
+<p>Mỗi process có một virtual address space riêng. Page table của kernel
+ánh xạ mỗi virtual page tới một physical frame, hoặc tới trạng thái
+"chưa có, hãy báo fault cho tôi". Điều này giải thích nhiều chuyện:</p>
+<ul>
+<li><code>fork()</code> rẻ, vì page table được copy kiểu copy-on-write
+chứ không copy bộ nhớ.</li>
+<li>Buffer của một <code>Vec</code> có thể được resize mà OS không phải
+zero hàng gigabyte ngay từ đầu, vì các page được cấp lười
+(lazy/overcommitted).</li>
+<li>RSS và virtual size là hai con số khác nhau, và cả hai đều quan
+trọng khi bạn chọn giới hạn memory cho proxy.</li>
+</ul>
+<p>Về lý thuyết: khi physical frame cạn, kernel loại bỏ page nào (FIFO,
+LRU, clock) và vì sao xảy ra thrashing? Xem <a href="../22-theory/03-page-replacement.html"><code>22-theory/03-page-replacement.md</code></a>.</p>
+<h3 id="page-fault-và-allocate-thực-sự-làm-gì">Page, fault, và
+"allocate" thực sự làm gì</h3>
+<p>Bộ nhớ được quản lý theo <strong>page</strong> (4 KiB).
+<code>malloc</code> hay <code>Vec</code> hỏi allocator, allocator xin
+kernel thêm address space (<code>brk</code> cho heap nhỏ,
+<code>mmap</code> cho các khối lớn). Kernel trả về một địa chỉ
+<em>ảo</em> <strong>mà chưa có bộ nhớ vật lý nào phía sau</strong>.</p>
+<p>Lần đầu tiên bạn đọc hoặc ghi mỗi page, CPU phát ra một <strong>page
+fault</strong> (<a href="02-hardware-basics.html"><code>02-hardware-basics.md</code></a>).
+Kernel cấp một physical page đã được zero và map nó vào. Có hai loại
+fault:</p>
+<ul>
+<li><strong>Minor fault</strong> (~0,1–1 µs, không đụng đĩa).</li>
+<li><strong>Major fault</strong> cần I/O: đọc một page có file backing
+mà chưa nằm trong page cache, hoặc đưa một page đã bị swap-out quay lại
+từ đĩa (mất vài mili giây).</li>
+</ul>
+<p><code>minflt</code>/<code>majflt</code> trong
+<code>/proc/&lt;pid&gt;/stat</code> (và
+<code>perf stat -e minor-faults,major-faults</code>) đếm chúng.</p>
+<p>Hiệu ứng thực tế:</p>
+<ul>
+<li>Các request <em>đầu tiên</em> sau khi khởi động chậm hơn, vì buffer,
+code page và cache đang fault vào dần ("warm-up").</li>
+<li>Một <code>vec![0; N]</code> mới được kernel hỗ trợ lười bằng zero
+page cho đến khi bạn ghi.</li>
+<li>Khi một đợt connection mới dồn tới, và mỗi connection chạm vào
+buffer mới, nó hiện ra thành một cơn bão fault (fault storm) trong thời
+gian CPU <code>sy</code>.</li>
+</ul>
+<p>Để trả chi phí này trước, hãy pre-touch bộ nhớ, hoặc dùng
+<code>MAP_POPULATE</code>/<code>mlock</code> (<a href="20-limits-and-proc.html"><code>20-limits-and-proc.md</code></a>).</p>
+<h3 id="mmap-bộ-nhớ-anonymous-và-file-backed">mmap: bộ nhớ anonymous và
+file-backed</h3>
+<p><code>mmap</code> ánh xạ một thứ gì đó vào address space của bạn.</p>
+<ul>
+<li>Mapping <strong>anonymous</strong> là bộ nhớ thông thường (heap lớn,
+stack của thread).</li>
+<li>Mapping <strong>file-backed</strong> là cửa sổ nhìn vào một file qua
+page cache. Binary chương trình và shared library được map theo cách
+này, và các physical page được chia sẻ giữa mọi process chạy binary đó.
+Một static file bạn phục vụ cũng có thể được map (<a href="06-filesystem-and-vfs.html"><code>06-filesystem-and-vfs.md</code></a>,
+<a href="18-zerocopy.html"><code>18-zerocopy.md</code></a>).</li>
+</ul>
+<p>Mapping là <strong>private</strong> (ghi thì copy-on-write vào page
+riêng của bạn, người khác không thấy) hoặc <strong>shared</strong> (ghi
+đi vào file, hoặc tới các process khác cùng map, xem <a href="10-ipc.html"><code>10-ipc.md</code></a>).</p>
+<p>Gotcha: nếu một process khác truncate file mà bạn đã map, khi bạn
+chạm vào các page đã biến mất sẽ nhận
+<strong><code>SIGBUS</code></strong>, chứ không phải một giá trị lỗi trả
+về. Vì vậy <code>mmap</code> các file có thể bị sửa từ bên ngoài là nguy
+hiểm trong một server.</p>
+<h3 id="đọc-số-liệu-bộ-nhớ-cho-đúng">Đọc số liệu bộ nhớ cho đúng</h3>
+<p>Mỗi process có bốn con số khác nhau:</p>
+<ul>
+<li><strong>VSZ</strong> (virtual size): mọi thứ đã reserve, phần lớn vô
+nghĩa.</li>
+<li><strong>RSS</strong> (resident): các page thực sự đang nằm trong
+RAM. Con số này <em>bao gồm cả</em> shared library, bị đếm ở mọi process
+dùng chung.</li>
+<li><strong>PSS</strong> (proportional): các shared page được chia cho
+những bên chia sẻ. Tổng PSS qua các process là con số trung thực.</li>
+<li><strong>USS</strong> (unique): phần riêng của process này, tức là
+thứ bạn lấy lại được khi giết nó.</li>
+</ul>
+<p><code>smaps_rollup</code> cho bạn cả bốn.</p>
+<p>Trên toàn hệ thống, <code>free -h</code> thường bị đọc sai:
+<strong>"free" không phải con số quan trọng</strong>. Kernel cố ý dùng
+RAM trống để làm page cache, và nhả nó ra ngay khi cần. Hãy đọc
+<strong>"available"</strong> (<code>MemAvailable</code> trong
+<code>/proc/meminfo</code>), là ước lượng lượng bộ nhớ có thể allocate
+mà không cần swap.</p>
+<p>Trong container, <code>memory.current</code> của cgroup bao gồm cả
+page cache. Kernel sẽ reclaim cache trước khi giết bất cứ thứ gì. Vì vậy
+con số mà OOM killer phản ứng gần với "working set" hơn
+(<code>memory.current</code> trừ đi inactive file cache). Hãy vẽ biểu đồ
+con số đó, không phải <code>memory.current</code> thô (<a href="13-containers.html"><code>13-containers.md</code></a>).</p>
+<h3 id="swap-reclaim-và-vách-đá-latency">Swap, reclaim và vách đá
+latency</h3>
+<p>Khi bộ nhớ trống cạn, kernel <strong>reclaim</strong>: đầu tiên bỏ
+các clean page cache, rồi <strong>swap</strong> các anonymous page ra
+đĩa. Một thread nền (<code>kswapd</code>) làm việc này từ trước khi
+cần.</p>
+<p>Nếu bộ nhớ cạn nhanh hơn <code>kswapd</code> xử lý kịp, <em>chính
+thread đang allocate</em> bị buộc vào <strong>direct reclaim</strong>.
+Nó bị đứng bên trong <code>malloc</code> hoặc một page fault trong lúc
+kernel giải phóng bộ nhớ. Kết quả là các đỉnh latency kéo dài nhiều mili
+giây không giải thích được, trên một request path vốn không có gì
+chậm.</p>
+<p>Vì vậy một proxy nhạy latency thường chạy với ít swap hoặc không swap
+(một buffer đã bị swap-out nghĩa là request phải chờ đĩa). Nó cũng theo
+dõi <strong>memory pressure</strong>
+(<code>/proc/pressure/memory</code>, PSI) chứ không chỉ mức dùng bộ nhớ.
+<code>vm.swappiness</code> quyết định kernel thiên về reclaim cache hay
+reclaim anonymous page.</p>
+<h3 id="oom-killer-trong-thực-tế">OOM killer trong thực tế</h3>
+<p>Nếu reclaim thất bại, <strong>OOM killer</strong> của kernel chọn một
+nạn nhân theo <code>oom_score</code> (đại khái: process dùng nhiều bộ
+nhớ nhất; có thể chỉnh qua <code>oom_score_adj</code>, trong đó -1000
+miễn trừ hoàn toàn một process) và gửi <code>SIGKILL</code>. Không có
+handler nào chạy, không có graceful shutdown (<a href="17-signals.html"><code>17-signals.md</code></a>).</p>
+<p>Có hai nơi OOM xảy ra: OOM <strong>toàn cục</strong> khi cả máy hết
+bộ nhớ, và OOM <strong>cgroup</strong> khi một container vượt
+<code>memory.max</code> (<a href="13-containers.html"><code>13-containers.md</code></a>). Loại thứ hai
+phổ biến dưới Kubernetes, hiện là <code>OOMKilled</code> với exit code
+<strong>137</strong> (<a href="04-process-lifecycle.html"><code>04-process-lifecycle.md</code></a>).
+Bằng chứng nằm ở <code>dmesg -T | grep -i 'out of memory'</code> và bộ
+đếm <code>oom_kill</code> trong <code>memory.events</code>.</p>
+<p>Bài học riêng cho proxy: mức dùng bộ nhớ là <em>buffer của từng
+connection nhân với số connection</em>. Buffer đọc 64 KiB</p>
+<ul>
+<li>buffer ghi 64 KiB cho mỗi connection, ở 100.000 connection, là
+khoảng 13 GB trước khi có request body nào được buffer. Hãy đặt trần có
+chủ đích cho kích thước buffer, kích thước request body và số connection
+đồng thời (<a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>,
+<a href="../07-security/10-slowloris.html"><code>07-security/10-slowloris.md</code></a>).
+Hãy lập ngân sách theo công thức <em>limit = steady state + burst +
+overhead của allocator</em>, thay vì hy vọng may mắn.</li>
+</ul>
+<h3 id="huge-page-nói-ngắn-gọn">Huge page (nói ngắn gọn)</h3>
+<p>Một TLB miss tốn một lần duyệt page table. Vì vậy workload chạm vào
+nhiều bộ nhớ được lợi từ <strong>huge page</strong> (2 MiB thay vì 4
+KiB, ít hơn 512 lần số entry TLB cần dùng). <strong>Transparent Huge
+Pages</strong> (THP) làm việc này tự động. Cái giá là việc compaction
+chạy nền có thể làm latency bị đứng. Nhiều hệ thống nhạy latency đặt THP
+thành <code>madvise</code> hoặc <code>never</code>
+(<code>/sys/kernel/mm/transparent_hugepage/enabled</code>), và chỉ bật ở
+nơi đã đo thấy có ích (<a href="../17-performance/00-README.html"><code>17-performance/</code></a>).</p>
+<h3 id="overcommit-và-oom">Overcommit và OOM</h3>
+<p>Mặc định Linux cho phép allocate bộ nhớ ảo vượt quá physical + swap
+(<code>vm.overcommit_memory</code>). Process chỉ trả giá cho một page
+khi nó được ghi lần đầu.</p>
+<p>Gotcha: một proxy pre-allocate các buffer pool lớn có thể
+<em>trông</em> ổn lúc <code>malloc</code>, rồi bị OOM-kill dưới tải khi
+các buffer đó thực sự bị chạm tới. Giới hạn memory của
+<code>cgroup</code> (phổ biến dưới Kubernetes) được tính theo RSS, không
+phải virtual size. Vì vậy hãy theo dõi memory resident thật, không phải
+những gì <code>Vec::with_capacity</code> "đã reserve".</p>
+<h3 id="page-cache-và-static-file">Page cache và static file</h3>
+<p>Kernel giữ dữ liệu file vừa đọc trong RAM dưới dạng page cache, dùng
+chung cho cả <code>read()</code> và <code>mmap()</code>. Đó là lý do
+<code>sendfile()</code> (xem <a href="18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a>) nhanh
+với các static asset được phục vụ lặp lại: dữ liệu thường đã nằm sẵn
+trong RAM, và kernel copy thẳng từ page cache tới socket mà không đi
+vòng qua buffer userspace của process bạn.</p>
+<p>Điều này ảnh hưởng trực tiếp đến cách <a href="../05-http-stack/06-static.html"><code>05-http-stack/06-static.md</code></a>
+nên phục vụ file: hãy để cache của kernel làm việc caching, thay vì tự
+cài lại một LRU ở userspace cho dữ liệu vốn đã nóng sẵn trong page
+cache.</p>
+<h3 id="numa">NUMA</h3>
+<p>Trên máy nhiều socket, bộ nhớ được chia theo từng socket (gọi là
+"node"). Truy cập bộ nhớ nằm trên bộ điều khiển của một node
+<em>khác</em> có latency cao hơn đáng kể so với bộ nhớ cùng node.</p>
+<p>Các kiến trúc proxy thread-per-core hoặc shard-per-core (liên quan
+nếu bạn chuyển từ scheduler work-stealing của tokio sang thứ như
+<code>glommio</code>) muốn mỗi core allocate và giải phóng bộ nhớ gắn
+với NUMA node của chính nó. <code>numactl --hardware</code> cho bạn xem
+topology. <code>numactl --cpunodebind=N --membind=N</code> là cách thô
+để pin một process khi thử nghiệm.</p>
+<h3 id="vì-sao-lựa-chọn-allocator-quan-trọng-khi-tải-cao">Vì sao lựa
+chọn allocator quan trọng khi tải cao</h3>
+<p>Allocator mặc định của glibc có arena riêng cho từng thread, và có
+thể bị fragmentation nặng với các mẫu allocate multi-threaded có tần
+suất cao (ví dụ buffer request/response được allocate rồi giải phóng ở
+mỗi connection). Các proxy thường chuyển sang <code>jemalloc</code> hoặc
+<code>mimalloc</code> (crate
+<code>tikv-jemallocator</code>/<code>mimalloc</code> trong Rust) để có
+tail latency dễ đoán hơn và fragmentation thấp hơn. Với <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> dưới throughput bền vững, đây
+là khác biệt thật và đo được, không phải một micro-optimization.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Đọc <code>/proc/self/status</code> (<code>VmRSS</code> so với
+<code>VmSize</code>) trong một chương trình Rust nhỏ, trước và sau khi
+<code>Vec::with_capacity</code> một vùng lớn, rồi trước và sau khi thực
+sự ghi vào nó.</li>
+<li>Tái hiện gotcha về overcommit: allocate nhiều virtual memory hơn RAM
+vật lý, xác nhận nó "thành công", rồi ghi vào và xem RSS tăng vọt. Làm
+việc này trong một container/VM có giới hạn memory, không phải trên máy
+chính của bạn.</li>
+<li>Dùng <code>/proc/self/smaps</code> hoặc <code>pmap</code> để kiểm
+tra memory map của một proxy đang chạy, và xác định vùng nào được page
+cache backing, vùng nào là anonymous.</li>
+<li>Đổi allocator của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> sang
+<code>mimalloc</code> qua <code>#[global_allocator]</code> và benchmark
+một workload nặng về allocate, trước và sau.</li>
+<li>Nếu bạn có máy nhiều socket, chạy <code>numactl --hardware</code> và
+giải thích một truy cập bộ nhớ "remote" tốn gì so với truy cập
+local.</li>
+<li>Quan sát fault và OOM killer. Chạy một chương trình scratch chạm vào
+từng page của 1 GiB và đọc <code>minflt</code> từ
+<code>/proc/&lt;pid&gt;/stat</code> (hoặc
+<code>perf stat -e minor-faults</code>). Sau đó chạy nó trong container
+với <code>--memory=256m</code> (và <code>--memory-swap=256m</code>),
+allocate cho đến khi bị giết. Xác nhận exit code 137,
+<code>dmesg -T | grep -i oom</code>, và bộ đếm <code>oom_kill</code>
+trong <code>memory.events</code> của cgroup.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="15-io_uring.html"><code>02-linux/15-io_uring.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="17-signals.html"><code>02-linux/17-signals.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observability</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/08-observability/00-README.html">English</a></header>
+<main>
+<h1 id="observability">Observability</h1>
+<p>Phase 8. Trả lời câu hỏi "proxy đang làm gì ngay lúc này" và "vì sao
+request đó chậm" — cho một component nằm giữa mọi thứ, nơi câu trả lời
+thường gặp là "lỗi của phía bên kia" và bạn cần dữ liệu để chứng minh
+điều đó.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-logging.html"><code>01-logging.md</code></a> — structured
+event, redaction, log injection, sampling mà vẫn giữ được tín hiệu</li>
+<li><a href="02-metrics.html"><code>02-metrics.md</code></a> —
+counter/gauge/histogram, RED cho một proxy, cardinality, vì sao
+percentile không thể lấy trung bình</li>
+<li><a href="03-tracing.html"><code>03-tracing.md</code></a> — span,
+propagate <code>traceparent</code>, sampling, và bug
+<code>enter()</code> xuyên qua <code>await</code></li>
+<li><a href="04-profiling.html"><code>04-profiling.md</code></a> — perf và
+flamegraph, vì sao chúng nói dối về causality trong async,
+<code>tokio-console</code>, off-CPU time</li>
+<li><a href="05-slo.html"><code>05-slo.md</code></a> — định nghĩa SLI
+chính xác, target và window, error budget</li>
+<li><a href="06-alerting.html"><code>06-alerting.md</code></a> — alert
+theo triệu chứng, thang burn-rate, alert khi dữ liệu biến mất,
+routing</li>
+</ul>
+<h2 id="thứ-tự-đọc">Thứ tự đọc</h2>
+<p><a href="01-logging.html"><code>01-logging.md</code></a> → <a href="02-metrics.html"><code>02-metrics.md</code></a> → <a href="03-tracing.html"><code>03-tracing.md</code></a> xây dựng ba loại tín
+hiệu theo thứ tự chi phí tăng dần, và chúng dùng chung instrumentation
+(span request bạn thêm cho logging trở thành trace span). Luôn đọc <a href="05-slo.html"><code>05-slo.md</code></a> trước <a href="06-alerting.html"><code>06-alerting.md</code></a> — một ngưỡng alert
+không có SLO đứng sau chỉ là một con số đoán mò. <a href="04-profiling.html"><code>04-profiling.md</code></a> dành cho lúc thứ
+gì đó đã chậm và bạn cần tìm ra chỗ nào.</p>
+<p>Các file này hỗ trợ <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/15-prometheus"><code>labs/15-prometheus</code></a> và
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/16-opentelemetry"><code>labs/16-opentelemetry</code></a>.
+Điều cần mang theo vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a>: đo
+latency ở cả hai đầu, vì phần chênh lệch giữa thời gian client quan sát
+được và thời gian upstream quan sát được là con số duy nhất nói cho bạn
+biết việc chậm lại là do bạn hay không.</p>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-logging.html"><code>08-observability/01-logging.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

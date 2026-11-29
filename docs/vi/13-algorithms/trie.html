@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trie (Prefix Tree)</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/trie.html">English</a></header>
+<main>
+<h1 id="trie-prefix-tree">Trie (Prefix Tree)</h1>
+<p><a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>
+nói về việc match method+path ở tầng proxy. File này nói về cấu trúc mà
+matching của một router thật được xây trên đó: lookup theo prefix dùng
+chung, đúng cách một path như <code>/users/:id/posts</code> được ghép từ
+các segment.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cấu-trúc">Cấu trúc</h3>
+<p>Một trie là một cây mà mỗi edge được gán nhãn bằng một đơn vị của key
+(một ký tự, hoặc với một router, một path segment), và một lượt lookup
+đi qua cây từng đơn vị một thay vì so sánh cả key:</p>
+<pre class="rust"><code>struct TrieNode {
+    children: std::collections::HashMap&lt;String, TrieNode&gt;, // segment -&gt; child
+    handler: Option&lt;RouteHandler&gt;,
+}</code></pre>
+<p>Đăng ký <code>/users/:id</code> và <code>/users/:id/posts</code> dùng
+chung node <code>users</code> và <code>:id</code> — prefix dùng chung
+được lưu một lần, và một path request được match bằng cách đi xuống từng
+segment cho tới khi không còn child nào khớp hoặc hết path.</p>
+<h3 id="vì-sao-trie-thắng-việc-quét-một-danh-sách-route">Vì sao trie
+thắng việc quét một danh sách route</h3>
+<p>Một lượt quét tuyến tính N route đã đăng ký là O(N) cho mỗi request
+bất kể dạng path. Một trie theo segment là O(depth) — tỷ lệ với độ dài
+của chính path đó, không phải số route đã đăng ký — điều này quan trọng
+khi một service có hàng trăm route: route thứ 500 tốn thời gian lookup
+như route đầu tiên.</p>
+<h3 id="segment-static-vs-tham-số-vs-wildcard">Segment static vs tham số
+vs wildcard</h3>
+<p>Trie của một router thật cần ba loại con ở mỗi level: một segment
+exact-match (<code>/users</code>), một capture tham số
+(<code>:id</code>, khớp bất kỳ một segment nào và bind một giá trị), và
+một wildcard (<code>*rest</code>, khớp mọi thứ còn lại). Precedence phải
+rõ ràng và nhất quán — static thắng tham số thắng wildcard ở cùng level
+— nếu không hai route đăng ký theo thứ tự khác nhau sẽ match khác nhau,
+một bug đúng nghĩa mà người dùng trải nghiệm như "route này hôm qua còn
+chạy".</p>
+<h3 id="chi-phí-bộ-nhớ-và-cách-sửa">Chi phí bộ nhớ, và cách sửa</h3>
+<p>Một trie đánh chỉ số theo từng byte (thay vì theo từng segment) tạo
+ra các chuỗi node dài chỉ có một con — một node cho mỗi ký tự của
+<code>/users</code> là sáu bước nhảy để lưu một segment. Đây chính xác
+là vấn đề mà <a href="radix-tree.html"><code>13-algorithms/radix-tree.md</code></a> sửa
+bằng cách gộp các chuỗi đó thành một edge duy nhất; đọc file đó khi số
+lượng node của một trie theo segment bắt đầu trở thành vấn đề.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/03-router"><code>labs/03-router</code></a>, implement
+một trie theo segment (map đánh chỉ số theo path segment, không phải
+theo ký tự) và đăng ký cả route static lẫn route có tham số.</li>
+<li>Đăng ký <code>/users/:id</code> và <code>/users/new</code>, viết quy
+tắc precedence khiến <code>/users/new</code> match route static thay vì
+bind <code>id = "new"</code>; test cả hai thứ tự đăng ký và xác nhận kết
+quả giống nhau.</li>
+<li>Benchmark lookup của trie so với quét tuyến tính cùng bộ route ở 10,
+100, và 1000 route đã đăng ký; xác nhận thời gian lookup của trie giữ
+phẳng trong khi của lượt quét tăng lên.</li>
+<li>Thêm hỗ trợ segment wildcard (<code>/static/*path</code>) và xác
+nhận nó chỉ match khi không có route static hay route tham số cụ thể hơn
+ở cùng vị trí.</li>
+</ol>
+
+</main>
+</body>
+</html>

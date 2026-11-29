@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files and the Filesystem: Inodes, VFS, Page Cache, and Durability</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/06-filesystem-and-vfs.html">Tiếng Việt</a></header>
+<main>
+<h1
+id="files-and-the-filesystem-inodes-vfs-page-cache-and-durability">Files
+and the Filesystem: Inodes, VFS, Page Cache, and Durability</h1>
+<p>What a "file" really is on Linux, what a path resolves to, and what
+<code>write()</code> does and doesn't promise. Needed for log files,
+static serving, config reload, and for understanding why "everything is
+a file" lets one <code>epoll</code> watch sockets and pipes alike (<a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>).</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="inodes-the-file-is-not-its-name">Inodes: the file is not its
+name</h3>
+<p>A filesystem stores each file as an <strong>inode</strong>: a record
+holding the file's type, size, owner, permissions (<a href="07-users-permissions-capabilities.html"><code>07-users-permissions-capabilities.md</code></a>),
+timestamps and the location of its data blocks — but <strong>not its
+name</strong>. Names live in <strong>directories</strong>, which are
+just files mapping <code>name -&gt; inode number</code>. A name is a
+<strong>hard link</strong> to an inode; one inode can have several
+names, and the inode (and data) is freed only when its <strong>link
+count</strong> reaches zero <em>and</em> no process still has it open.
+Consequences you will meet:</p>
+<ul>
+<li><code>rm</code> on a file a process still has open removes the name,
+but the data stays alive and keeps consuming disk until the last fd
+closes (<code>df</code> says full, <code>du</code> says it isn't —
+<code>lsof +L1</code> finds such files; classic after rotating a log
+without telling the process).</li>
+<li>A <strong>symlink</strong> is a different thing: a tiny file whose
+content is a path, resolved at use time (it can dangle, and it can point
+anywhere).</li>
+<li>Renaming within a filesystem is just editing directories — atomic,
+and no data moves.</li>
+</ul>
+<pre class="text"><code>$ ls -li file hardlink symlink      # -i prints inode numbers
+1048590 -rw-r--r-- 2 u u  5 file
+1048590 -rw-r--r-- 2 u u  5 hardlink   &lt;- same inode, link count 2
+1048600 lrwxrwxrwx 1 u u  4 symlink -&gt; file</code></pre>
+<h3 id="path-resolution-and-the-vfs">Path resolution and the VFS</h3>
+<p>Opening <code>/var/log/proxy/access.log</code> makes the kernel walk
+the path: start at the root directory, look up <code>var</code> in it,
+then <code>log</code>, <code>proxy</code>, <code>access.log</code>,
+checking permissions on each directory along the way (needing
+<strong>execute/search</strong> permission on directories, not just
+read). The kernel caches those lookups in the <strong>dentry
+cache</strong>. The <strong>VFS</strong> (virtual filesystem) is the
+layer making all this uniform: your
+<code>open</code>/<code>read</code>/<code>write</code> calls go to the
+VFS, which dispatches to the concrete filesystem — ext4, xfs, tmpfs
+(RAM), overlayfs (containers, <a href="13-containers.html"><code>13-containers.md</code></a>), NFS
+(network), <code>/proc</code> (kernel state exposed as files).
+<strong>Mounts</strong> graft one filesystem onto a directory of
+another; a path crosses mount points invisibly. This is also why a path
+is only a <em>request</em>: between your <code>stat</code> and your
+<code>open</code>, someone can swap a symlink — the
+<strong>TOCTOU</strong> (time-of-check to time-of-use) race behind many
+file-serving vulnerabilities (<a href="../05-http-stack/06-static.html"><code>05-http-stack/06-static.md</code></a>,
+<a href="../07-security/04-normalization.html"><code>07-security/04-normalization.md</code></a>).
+Defend by opening first, then checking the <em>open fd</em>
+(<code>fstat</code>), never the path.</p>
+<h3 id="file-descriptors-vs-open-file-descriptions">File descriptors vs
+open file descriptions</h3>
+<p><code>open()</code> returns an fd — an index in your process's table
+— which points to an <strong>open file description</strong> in the
+kernel holding the <strong>current offset</strong> and flags, which
+points to the inode. <code>dup()</code>/<code>fork()</code> copy the
+<em>fd</em>, not the description, so the duplicates <strong>share one
+offset</strong>: a parent and child writing to an inherited fd
+interleave correctly, and two <code>read</code>s on duplicated fds
+consume sequential data. Opening the same path twice creates two
+independent descriptions with their own offsets. <code>O_APPEND</code>
+makes each <code>write</code> seek to end atomically, which is why many
+processes can safely append whole lines to one log file.
+<code>pread</code>/<code>pwrite</code> take an explicit offset and don't
+touch the shared one — what thread pools and tokio's file helpers
+use.</p>
+<h3
+id="buffered-cached-and-durable-are-three-different-things">Buffered,
+cached, and durable are three different things</h3>
+<p>A <code>write()</code> to a file normally returns as soon as the data
+is copied into the kernel's <strong>page cache</strong> (<a href="../16-kernel/08-page-cache.html"><code>16-kernel/08-page-cache.md</code></a>);
+the kernel writes it to disk later (<strong>write-back</strong>, within
+seconds). So a successful <code>write</code> means "another process can
+read it" but <strong>not</strong> "it is on disk": a power loss or
+kernel crash can lose it. <code>fsync(fd)</code> blocks until that
+file's data (and metadata) reaches stable storage — slow (milliseconds
+on an SSD) and the price of durability. There is a second buffer above
+this in user space (Rust's <code>BufWriter</code>, libc's
+<code>stdio</code>): data there isn't even in the kernel yet, so a crash
+or <code>process::exit</code> loses it unless flushed.</p>
+<p>Reads hit the page cache first, which is why a second read of a hot
+file is memory-fast and why <code>sendfile</code> can stream static
+assets without touching userspace (<a href="18-zerocopy.html"><code>18-zerocopy.md</code></a>, <a href="16-memory.html"><code>16-memory.md</code></a>). Cold-file reads
+block on the disk — unlike sockets, regular files are <strong>always
+"ready"</strong> to <code>epoll</code>, so you cannot make disk I/O
+non-blocking with <code>epoll</code>. tokio runs file operations on a
+blocking thread pool for exactly this reason (<code>tokio::fs</code>);
+io_uring is the real async-file answer (<a href="15-io_uring.html"><code>15-io_uring.md</code></a>).</p>
+<h3 id="atomic-replace-write-temp-fsync-rename">Atomic replace:
+write-temp, fsync, rename</h3>
+<p>To update a file readers might see mid-write (a config, a
+certificate, a cache file), never overwrite in place. The pattern: write
+a temp file <strong>in the same directory</strong> (same filesystem),
+<code>fsync</code> it, <code>rename(tmp, final)</code> — readers see the
+old file or the new one, never a torn mix, because rename is atomic.
+Config reload (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+and certificate rotation depend on this. A process can then be told to
+reload by a signal (<a href="17-signals.html"><code>17-signals.md</code></a>) or notice by itself
+via <strong>inotify</strong> — a kernel facility delivering "this path
+changed" events as readable fds (the <code>notify</code> crate). Watch
+the <em>directory</em>: editors save by rename, so the watched inode
+vanishes.</p>
+<h3 id="special-filesystems-proc-sys-dev">Special filesystems: /proc,
+/sys, /dev</h3>
+<p><code>/proc</code> and <code>/sys</code> are not on disk: they are
+the kernel's state presented as files.
+<code>/proc/&lt;pid&gt;/fd</code>,
+<code>/proc/&lt;pid&gt;/status</code>, <code>/proc/meminfo</code>,
+<code>/proc/net/tcp</code> and <code>/sys/class/net/</code> let you
+inspect a live system with <code>cat</code> (<a href="20-limits-and-proc.html"><code>20-limits-and-proc.md</code></a>).
+<code>/dev</code> holds device nodes (<code>/dev/null</code>,
+<code>/dev/urandom</code>, <code>/dev/tty</code>). <code>tmpfs</code>
+(<code>/tmp</code> or <code>/dev/shm</code> on many systems) lives in
+RAM — fast, but counted against memory, and it vanishes on reboot.</p>
+<h3 id="limits-errors-and-full-disks">Limits, errors, and full
+disks</h3>
+<p>A filesystem can be "full" two ways: out of <strong>blocks</strong>
+(<code>df -h</code>) or out of <strong>inodes</strong>
+(<code>df -i</code>; millions of tiny cache files will do it) — both
+give <code>ENOSPC</code>. A proxy writing access logs to a full disk
+gets write errors on the request path; decide deliberately whether that
+fails requests or drops logs (<a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>).
+<code>EMFILE</code>/<code>ENFILE</code> mean per-process/system fd
+limits (<a href="20-limits-and-proc.html"><code>20-limits-and-proc.md</code></a>).</p>
+<h3 id="gotcha-log-rotation-and-the-moved-file">Gotcha: log rotation and
+the moved file</h3>
+<p><code>logrotate</code> renames <code>access.log</code> to
+<code>access.log.1</code> and creates a new file — but your process
+still holds an fd to the <em>old inode</em> and keeps writing to
+<code>access.log.1</code>. Fix by reopening on a signal
+(<code>SIGHUP</code>, <a href="17-signals.html"><code>17-signals.md</code></a>), or
+<code>copytruncate</code> (race-prone), or logging to stdout and letting
+the supervisor handle files.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>stat file</code> and <code>ls -li</code>, make a hard link
+(<code>ln</code>) and a symlink (<code>ln -s</code>), and show the inode
+numbers and link counts. Delete the original and show which survives and
+which dangles.</li>
+<li>Create a 100 MB file, open it with <code>tail -f</code> (or a
+scratch program holding the fd), <code>rm</code> it, and show with
+<code>df</code>, <code>lsof +L1</code> and
+<code>ls -l /proc/&lt;pid&gt;/fd</code> that space is still used; then
+end the process and watch <code>df</code> drop.</li>
+<li>Show an <code>O_APPEND</code> log written by two processes at once
+(<code>for i in $(seq 1000); do echo a &gt;&gt; f; done &amp; ...</code>)
+comes out intact, and contrast with two processes writing at explicit
+offsets (<code>pwrite</code>) overwriting each other.</li>
+<li>Write 1 GiB with and without <code>fsync</code> in a scratch Rust
+program (<code>File::sync_all</code>), time both, and explain the gap;
+check <code>grep -E 'Dirty|Writeback' /proc/meminfo</code> during the
+unsynced write.</li>
+<li>Implement the write-temp-fsync-rename pattern for a config file in a
+scratch program, run a reader loop
+(<code>while true; do cat cfg; done</code>) alongside, and confirm it
+never sees a partial file; then break it on purpose (write in place) and
+catch a torn read. This is the mechanism under <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>;
+trace it with
+<code>strace -f -e trace=openat,read,write,fsync,rename</code> and
+identify each syscall.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/04-static-server"><code>labs/04-static-server</code></a>,
+serve a symlink pointing outside the served root and confirm your server
+refuses it, then explain the TOCTOU race that opening by path then
+checking would leave.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="05-kernel-and-syscalls.html"><code>02-linux/05-kernel-and-syscalls.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="07-users-permissions-capabilities.html"><code>02-linux/07-users-permissions-capabilities.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

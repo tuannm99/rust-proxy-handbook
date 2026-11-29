@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Process Lifecycle: fork, exec, wait, Zombies, and PID 1</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/04-process-lifecycle.html">Tiếng Việt</a></header>
+<main>
+<h1 id="process-lifecycle-fork-exec-wait-zombies-and-pid-1">Process
+Lifecycle: fork, exec, wait, Zombies, and PID 1</h1>
+<p>How a process is born, replaced, supervised and reaped — and why a
+proxy's behavior as a child of a shell, systemd or a container runtime
+depends on it. Builds on <a href="03-processes-and-threads.html"><code>03-processes-and-threads.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="fork-clone-the-process">fork: clone the process</h3>
+<p><code>fork()</code> creates a <strong>child</strong> that is a
+near-exact copy of the caller: same code, same memory contents
+(copy-on-write, so the copy is lazy and cheap — <a href="16-memory.html"><code>16-memory.md</code></a>), same <strong>open
+file descriptors</strong> (both processes now refer to the <em>same</em>
+kernel objects; <a href="05-kernel-and-syscalls.html"><code>05-kernel-and-syscalls.md</code></a>).
+It returns <strong>twice</strong>: the child's PID in the parent, and
+<code>0</code> in the child. From then on they diverge. The shared-fd
+detail is important: a listening socket inherited across
+<code>fork</code> is the oldest way to run several workers on one port,
+and the reason a "closed" socket may stay open if a forgotten child
+still holds it.</p>
+<pre class="rust"><code>// the raw shape, via libc (scratch code, not part of the workspace)
+let pid = unsafe { libc::fork() };
+match pid {
+    -1 =&gt; /* error */ {},
+    0  =&gt; /* child: pid 0 here */ {},
+    _  =&gt; /* parent: pid is the child&#39;s id */ {},
+}</code></pre>
+<p>Rust code in a multi-threaded process (any tokio program) must not
+<code>fork</code> and keep running Rust code in the child: only the
+forking thread survives there, and locks held by other threads stay
+locked forever. Hence the next call.</p>
+<h3 id="exec-replace-the-program">exec: replace the program</h3>
+<p><code>execve(path, argv, envp)</code> <strong>replaces</strong> the
+current process image with a new program: same PID, same open fds
+(unless marked <strong>close-on-exec</strong>), brand-new memory.
+<code>fork</code> + <code>exec</code> is how every shell launches a
+command and how <code>std::process::Command</code> spawns a child (Rust
+uses <code>posix_spawn</code>/<code>fork+exec</code> internally,
+safely). The arguments (<code>argv</code>) and
+<strong>environment</strong> (<code>envp</code>) are inherited or set at
+this point; the environment is how config like <code>RUST_LOG</code>
+reaches a process.</p>
+<p><strong>Gotcha: leaked fds across exec.</strong> An fd inherited by
+an exec'd child that you didn't mean to share (a secret file, a
+listening socket) is a classic bug. Rust's std opens files and sockets
+with <code>O_CLOEXEC</code> by default; raw <code>libc::socket</code>
+calls need the flag (<code>SOCK_CLOEXEC</code>) explicitly — except when
+you <em>want</em> inheritance, as in a hot restart that hands the
+listening socket to the new binary (<a href="../09-architecture/05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>).</p>
+<h3 id="exit-and-wait-the-zombie">exit and wait: the zombie</h3>
+<p>A process ends via <code>exit(code)</code>, returning from
+<code>main</code>, or a fatal signal (<a href="09-blocking-io-and-signals.html"><code>09-blocking-io-and-signals.md</code></a>).
+The kernel frees its memory and closes its fds — but keeps a tiny
+<strong>process-table entry</strong> holding the exit status until the
+parent collects it with <code>wait()</code>/<code>waitpid()</code>. A
+finished-but-not-yet-waited process is a <strong>zombie</strong>
+(<code>Z</code> in <code>ps</code>): it uses no CPU or memory, only a
+PID. A parent that never waits leaks PIDs until <code>fork</code> fails
+with <code>EAGAIN</code>. The exit status encodes either the exit code
+(0 = success by convention) or "killed by signal N" — <code>128+N</code>
+in a shell, so exit code 137 means <code>SIGKILL</code> (often the OOM
+killer, <a href="16-memory.html"><code>16-memory.md</code></a>) and 143
+means <code>SIGTERM</code>.</p>
+<pre class="rust"><code>let mut child = std::process::Command::new(&quot;sleep&quot;).arg(&quot;1&quot;).spawn()?;
+let status = child.wait()?;           // reaps the zombie; status.code() / .signal()</code></pre>
+<h3 id="orphans-and-pid-1">Orphans and PID 1</h3>
+<p>If the parent dies first, its children become
+<strong>orphans</strong> and are <strong>reparented</strong> to PID 1
+(or the nearest "subreaper"), which must <code>wait()</code> for them.
+On a normal host PID 1 is <code>init</code>/<code>systemd</code>, which
+does. In a container, <strong>PID 1 is your process</strong> (the first
+process in the PID namespace, <a href="13-containers.html"><code>13-containers.md</code></a>) — and the
+kernel treats it specially: it <strong>ignores signals it has no handler
+for</strong> (so <code>SIGTERM</code> does nothing unless you handle it
+— <a href="17-signals.html"><code>17-signals.md</code></a>), and it is
+responsible for reaping orphaned children. A proxy that is PID 1 and
+spawns helpers can accumulate zombies, and a proxy that doesn't install
+a <code>SIGTERM</code> handler can't be stopped gracefully. The standard
+fixes: install the handler (needed anyway for graceful shutdown, <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>),
+or run a tiny init (<code>tini</code>, <code>docker run --init</code>)
+as PID 1.</p>
+<h3 id="process-groups-sessions-and-the-controlling-terminal">Process
+groups, sessions, and the controlling terminal</h3>
+<p>Processes belong to a <strong>process group</strong>, and groups to a
+<strong>session</strong>; a session may have a <strong>controlling
+terminal</strong>. A shell makes each pipeline its own group so Ctrl-C
+(<code>SIGINT</code>) goes to the <strong>foreground group</strong>
+only. A <strong>daemon</strong> historically detached from the terminal
+(<code>fork</code>, <code>setsid</code>) so closing the terminal
+(<code>SIGHUP</code>) wouldn't kill it; today a supervisor (systemd, a
+container runtime) does that job and the daemon just stays in the
+foreground logging to stdout/stderr (<a href="21-systemd-and-services.html"><code>21-systemd-and-services.md</code></a>).
+<code>kill -TERM -&lt;pgid&gt;</code> signals a whole group — how a
+supervisor stops a process and the children it spawned.</p>
+<h3 id="threads-are-processes-that-share-things">Threads are processes
+that share things</h3>
+<p>On Linux a thread is created by <code>clone()</code> with flags
+saying <em>what to share</em> (memory, fds, signal handlers).
+<code>fork</code> is <code>clone</code> sharing nothing;
+<code>pthread_create</code> is <code>clone</code> sharing nearly
+everything. Each thread has its own <strong>TID</strong>; the
+thread-group leader's TID is the process PID. This is why
+<code>ps -eLf</code> shows threads as rows, why
+<code>/proc/&lt;pid&gt;/task/&lt;tid&gt;</code> exists, and why a signal
+sent to a process is delivered to <em>one arbitrary thread</em> that
+doesn't block it (<a href="17-signals.html"><code>17-signals.md</code></a>).</p>
+<h3
+id="gotcha-the-process-you-think-you-started-isnt-the-one-running">Gotcha:
+the process you think you started isn't the one running</h3>
+<p><code>sh -c "./proxy"</code> may leave a shell between the supervisor
+and your binary, so signals sent to the PID hit the shell, not the
+proxy; <code>exec ./proxy</code> in the script replaces the shell so the
+proxy <em>is</em> the PID. Container <code>CMD</code> in shell form
+(<code>CMD ./proxy</code>) wraps in <code>sh -c</code>; exec form
+(<code>CMD ["./proxy"]</code>) doesn't. This one detail is behind many
+"my container ignores SIGTERM and takes 10 seconds to stop" reports.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In a shell, run <code>sleep 100 &amp;</code>, then
+<code>ps -o pid,ppid,pgid,sid,stat,cmd</code> for it and the shell;
+identify the parent PID, process group and session, and read the
+<code>S</code> (sleeping) state. <code>kill %1</code> and note the exit
+status shown by <code>wait</code>.</li>
+<li>Create a zombie on purpose: a scratch Rust program that
+<code>Command::spawn</code>s <code>true</code> and then
+<code>sleep</code>s 60 s without calling <code>wait()</code>; show the
+<code>Z</code> entry with
+<code>ps -o pid,ppid,stat,cmd --ppid &lt;parent&gt;</code> and confirm
+it disappears once the parent calls <code>wait()</code> or exits.</li>
+<li>Orphan a child: spawn <code>sleep 300</code> from a shell that then
+exits (<code>sh -c 'sleep 300 &amp;'</code>), and use
+<code>ps -o pid,ppid,cmd -C sleep</code> to watch its <code>PPID</code>
+change to 1 (or a subreaper).</li>
+<li>Make a shell script that <code>exec</code>s a binary versus one that
+doesn't, run each under <code>ps -ef --forest</code>, and show the extra
+<code>sh</code> in the tree; then send <code>SIGTERM</code> to the
+recorded PID in both cases and describe the difference.</li>
+<li>Run your proxy (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>)
+as PID 1 in a container (<code>docker run --rm</code> of a minimal
+image, or <code>unshare --pid --fork --mount-proc</code>), try
+<code>docker stop</code>/<code>kill -TERM 1</code> with and without a
+<code>tokio::signal</code> handler installed, and record how long
+shutdown takes and the exit code (<code>echo $?</code>: 143 vs
+137).</li>
+<li>Inspect <code>/proc/&lt;pid&gt;/status</code> (<code>PPid</code>,
+<code>Threads</code>, <code>State</code>),
+<code>/proc/&lt;pid&gt;/fd</code>, and
+<code>ls /proc/&lt;pid&gt;/task</code> for a running multi-threaded
+tokio program; match the thread count to the runtime's worker threads
+plus its blocking pool.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-processes-and-threads.html"><code>02-linux/03-processes-and-threads.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="05-kernel-and-syscalls.html"><code>02-linux/05-kernel-and-syscalls.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

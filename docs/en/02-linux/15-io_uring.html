@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>io_uring</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/02-linux/15-io_uring.html">Tiếng Việt</a></header>
+<main>
+<h1 id="io_uring">io_uring</h1>
+<p>Submission/completion queues.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-completion-based-model">The completion-based model</h3>
+<p>epoll tells you "this fd is ready, now go call read/write yourself" —
+it's still a readiness API. <code>io_uring</code> is a
+<em>completion</em> API: you submit an operation (read, write, accept,
+...) into a Submission Queue Entry (SQE), the kernel performs it
+asynchronously, and a Completion Queue Entry (CQE) shows up when it's
+done. Both queues are lock-free ring buffers shared via
+<code>mmap</code> between kernel and userspace, so submitting/reaping
+work can avoid a syscall entirely in the common case
+(<code>SQPOLL</code> mode).</p>
+<h3 id="why-it-beats-epoll-for-some-workloads">Why it beats epoll for
+some workloads</h3>
+<p>Epoll still costs one syscall per read/write plus one for
+<code>epoll_wait</code>. io_uring can batch many operations into one
+<code>io_uring_enter</code> call, and file I/O (unlike sockets) has no
+readiness notion at all under epoll — io_uring is the first Linux API to
+give you real async file I/O. For an L7 proxy that's mostly
+socket-to-socket, the win is smaller than for a storage-heavy workload;
+io_uring pays off most when you're also serving static files (<a href="../05-http-stack/06-static.html"><code>05-http-stack/06-static.md</code></a>)
+or doing heavy disk-backed caching.</p>
+<h3 id="rust-crate-landscape">Rust crate landscape</h3>
+<ul>
+<li><code>io-uring</code>: thin, unsafe-ish bindings close to the raw
+ring layout — you build SQEs and reap CQEs yourself.</li>
+<li><code>tokio-uring</code>: an alternative <em>runtime</em> (not a
+drop-in tokio feature) built entirely around io_uring; it is not fully
+interoperable with regular <code>tokio::net</code> types, which matters
+if you want to mix it into an existing tokio-based proxy.</li>
+<li><code>glommio</code>: a thread-per-core, io_uring-native runtime, a
+different architectural bet than tokio's work-stealing model
+entirely.</li>
+</ul>
+<pre class="rust"><code>// Rough shape of raw io-uring usage (crate `io-uring`):
+// let mut ring = IoUring::new(256)?;
+// let sqe = opcode::Read::new(fd, buf.as_mut_ptr(), buf.len() as _).build();
+// unsafe { ring.submission().push(&amp;sqe)?; }
+// ring.submit_and_wait(1)?;
+// let cqe = ring.completion().next().unwrap();</code></pre>
+<h3 id="when-its-not-worth-it">When it's not worth it</h3>
+<p>Kernel version matters a lot: usable io_uring needs a fairly recent
+kernel (5.11+ for solid networking support; earlier kernels had security
+holes that got several distros to disable it by default). It also had
+real CVEs, and some hardened environments (e.g. Docker/Kubernetes with
+seccomp profiles, some cloud sandboxes) block it outright — a proxy that
+<em>requires</em> io_uring may simply refuse to start there. For an L7
+proxy whose bottleneck is usually TLS handshakes, header parsing, and
+upstream connection reuse rather than raw syscall count, epoll + tokio
+is almost always the pragmatic choice; treat io_uring as an optimization
+to reach for after profiling shows syscall overhead is actually your
+bottleneck, not a default.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Read the <code>io-uring</code> crate docs and write a minimal
+program that reads a file with a single SQE/CQE round trip.</li>
+<li>Extend it to submit multiple reads before reaping any completions,
+and observe the batching in <code>strace</code>.</li>
+<li>Port the raw-epoll echo server from <a href="14-epoll.html"><code>02-linux/14-epoll.md</code></a>'s exercise from
+epoll to <code>tokio-uring</code> and compare code complexity and
+behavior under connection churn.</li>
+<li>Check <code>uname -r</code> on your dev machine and any target
+deployment environment; confirm whether io_uring is even
+available/enabled there.</li>
+<li>Write down, in your own words, why <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> should default to tokio's
+epoll-based reactor rather than io_uring.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="14-epoll.html"><code>02-linux/14-epoll.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="16-memory.html"><code>02-linux/16-memory.md</code></a> →</p>
+
+</main>
+</body>
+</html>

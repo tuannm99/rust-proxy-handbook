@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>epoll Internals</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/16-kernel/01-epoll-internals.html">English</a></header>
+<main>
+<h1 id="epoll-internals">epoll Internals</h1>
+<p><a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a> nói
+về việc dùng epoll từ phía ứng dụng, bao gồm cả bug <code>EAGAIN</code>
+ở chế độ edge-triggered. File này nói về chuyện gì đang xảy ra bên trong
+kernel khiến API của epoll có dạng như vậy — và khiến bug đó có lý do để
+tồn tại.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="hai-cấu-trúc-một-cây-cho-việc-đăng-ký-một-list-cho-việc-sẵn-sàng">Hai
+cấu trúc: một cây cho việc đăng ký, một list cho việc sẵn sàng</h3>
+<p>Một instance <code>epoll</code> (<code>eventpoll</code> trong source
+kernel) giữ hai cấu trúc dữ liệu tách biệt: một red-black tree chứa mọi
+file descriptor đang được theo dõi, keyed theo fd, để
+<code>epoll_ctl(ADD/MOD/DEL)</code> chạy ở O(log n); và một
+<strong>ready list</strong> — một linked list thuần chỉ chứa các fd hiện
+đang có event chờ xử lý. <code>epoll_wait</code> chỉ làm mỗi việc rút
+cạn ready list: chi phí của nó tỷ lệ với số fd <em>sẵn sàng</em>, không
+phải số fd <em>đang theo dõi</em>. Đây chính là toàn bộ lý do epoll
+scale được ở nơi <code>select</code>/<code>poll</code> không làm được —
+hai cái đó quét lại toàn bộ fd đang theo dõi ở mỗi lần gọi, O(n) bất kể
+có bao nhiêu fd thực sự sẵn sàng.</p>
+<h3 id="đường-đi-của-wakeup">Đường đi của wakeup</h3>
+<p>Khi NIC nhận dữ liệu cho một socket, interrupt handler của driver
+chuyển giao cho một softirq (<a href="04-interrupt.html"><code>16-kernel/04-interrupt.md</code></a>) đi
+ngược lên network stack tới tầng socket. Socket có một wait queue chứa
+các callback được đăng ký bởi bất cứ thứ gì đang chờ nó; epoll đăng ký
+một callback như vậy khi bạn add fd. Việc duy nhất callback đó làm: thêm
+entry của fd này vào ready list, và nếu có task đang block trong
+<code>epoll_wait</code>, wake up nó. Không có việc match, filter, hay
+scan nào xảy ra trên đường đi này — đó là một push O(1) trực tiếp vào
+ready list.</p>
+<h3
+id="level-triggered-vs-edge-triggered-nhìn-từ-góc-độ-ready-list">Level-triggered
+vs edge-triggered, nhìn từ góc độ ready list</h3>
+<p><strong>Level-triggered</strong> (mặc định): một fd vẫn nằm (hoặc
+được add lại) vào ready list mỗi lần <code>epoll_wait</code> được gọi,
+miễn là nó vẫn thực sự sẵn sàng (ví dụ receive buffer của socket vẫn còn
+byte chưa đọc). <strong>Edge-triggered</strong> (<code>EPOLLET</code>):
+fd chỉ được add vào ready list tại thời điểm <em>chuyển trạng thái</em>
+sang sẵn sàng — từ "không có gì để đọc" sang "có gì đó để đọc". Nếu bạn
+không rút cạn socket tới <code>EAGAIN</code> ở lần thông báo đó, sẽ
+không có chuyển trạng thái mới nào xảy ra (socket đã sẵn sàng từ trước,
+nó vẫn sẵn sàng, nhưng không có gì kích hoạt lại), và epoll sẽ không bao
+giờ báo cho bạn nữa dù dữ liệu chưa đọc vẫn đang nằm đó. Đây chính xác
+là cơ chế đứng sau bug missed-wakeup mà bài tập ở <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a> bắt
+bạn tự tái hiện — giờ nhìn dưới góc độ <em>vì sao</em> kernel hành xử
+như vậy thay vì chỉ quan sát triệu chứng.</p>
+<h3 id="epollexclusive-và-thundering-herd"><code>EPOLLEXCLUSIVE</code>
+và thundering herd</h3>
+<p>Nhiều thread hoặc process có thể chia sẻ một listening socket và mỗi
+cái đăng ký nó với epoll instance riêng của mình. Không có
+<code>EPOLLEXCLUSIVE</code>, tất cả bọn chúng đều wake trên cùng một
+connection đến và đua nhau <code>accept()</code> — tất cả trừ một cái sẽ
+nhận <code>EAGAIN</code>, và mọi wakeup sau cái đầu tiên đều là CPU lãng
+phí. <code>EPOLLEXCLUSIVE</code> (Linux 4.5+) bảo kernel chỉ wake up một
+waiter mỗi event, điều này quan trọng khi một proxy chạy nhiều accept
+loop (một cho mỗi worker thread, hoặc <code>SO_REUSEPORT</code> với
+nhiều listening socket) trên cùng một địa chỉ.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Đọc <code>/proc/&lt;pid&gt;/fdinfo/&lt;epfd&gt;</code> của một <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> đang
+chạy để xem các fd đã đăng ký và event mask của chúng — xác nhận nó khớp
+với những gì code bạn thực sự đã đăng ký.</li>
+<li>Tái hiện lại bug missed-wakeup ở chế độ edge-triggered từ <a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>,
+nhưng lần này giải thích cách fix theo cơ chế ready-list ở trên: vì sao
+rút cạn tới <code>EAGAIN</code> mới là thứ tạo ra transition kế tiếp,
+chứ không chỉ là "làm đúng theo docs".</li>
+<li>Chạy nhiều accept-loop thread trên cùng một
+<code>SO_REUSEPORT</code> listener mà không có
+<code>EPOLLEXCLUSIVE</code>, đếm số wakeup <code>EAGAIN</code> lãng phí
+dưới một đợt connection burst; thêm <code>EPOLLEXCLUSIVE</code> và so
+sánh.</li>
+<li>Trace (bằng <code>strace -e epoll_wait,epoll_ctl</code> hoặc tương
+tự) một chương trình <code>tokio</code> đang chạy trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> và
+đối chiếu những gì bạn thấy với mô hình tree/ready-list ở trên.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="00-README.html"><code>16-kernel/00-README.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="02-io_uring-internals.html"><code>16-kernel/02-io_uring-internals.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

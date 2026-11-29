@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parser</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/15-parser/00-README.html">English</a></header>
+<main>
+<h1 id="parser">Parser</h1>
+<p>Lý thuyết parsing tổng quát. <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+là ứng dụng riêng cho HTTP của những ý tưởng này (và <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a> là
+nơi bạn implement nó) — thư mục này là nền tảng tái sử dụng bên dưới,
+cũng áp dụng được cho việc parse config file trong <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>.</p>
+<h2 id="trạng-thái-đã-viết-nhưng-không-bắt-buộc-cho-các-lab">Trạng thái:
+đã viết, nhưng không bắt buộc cho các lab</h2>
+<p>Lý thuyết bên dưới đã được viết, nhưng không có crate <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a> nào bắt buộc phải dùng nó: <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+được thiết kế tự chứa hoàn toàn cho <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>.
+Đọc thư mục này khi bạn tới <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a> và
+quyết định tự viết một config format của riêng mình thay vì dựa vào
+<code>serde</code> + <code>toml</code> — đó là lúc lexer/AST/visitor
+không còn là lý thuyết nữa (<a href="05-config-parser.html"><code>05-config-parser.md</code></a> đặt
+thẳng câu hỏi "bạn có thực sự cần một parser không?"). Ngoài ra, coi đây
+là kiến thức nền giúp đào sâu thêm HTTP parser.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-lexer.html"><code>01-lexer.md</code></a> — tokenize
+byte/text thô thành một stream token</li>
+<li><a href="02-parser.html"><code>02-parser.md</code></a> — biến một
+stream token thành dữ liệu có cấu trúc (recursive descent vs parser
+combinator)</li>
+<li><a href="03-ast.html"><code>03-ast.md</code></a> — biểu diễn cấu trúc
+đã parse dưới dạng cây, và vì sao bạn muốn có một cây thay vì parse
+thẳng vào target type</li>
+<li><a href="04-visitor.html"><code>04-visitor.md</code></a> — visitor
+pattern để duyệt/biến đổi một AST</li>
+<li><a href="05-config-parser.html"><code>05-config-parser.md</code></a> —
+áp dụng tất cả những điều trên vào config format của chính proxy, nuôi
+<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a></li>
+</ul>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-lexer.html"><code>15-parser/01-lexer.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrupt và Softirq</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/16-kernel/04-interrupt.html">English</a></header>
+<main>
+<h1 id="interrupt-và-softirq">Interrupt và Softirq</h1>
+<p>Vì sao "cái hộp này xử lý được bao nhiêu packet mỗi giây" một phần là
+câu hỏi về xử lý interrupt, chứ không chỉ là code ứng dụng — và vì sao
+câu hỏi đó càng khó hơn, chứ không dễ hơn, khi số core tăng lên.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="hard-irq-tối-thiểu-nhanh-tắt-interrupt">Hard IRQ: tối thiểu,
+nhanh, tắt interrupt</h3>
+<p>Khi NIC có một packet sẵn sàng, nó phát ra một hardware interrupt.
+Handler chạy cho nó (ngữ cảnh "hard IRQ") chạy với interrupt bị tắt trên
+core đó và phải cực kỳ nhanh — nó chỉ làm mức tối thiểu (acknowledge
+thiết bị, queue công việc tiếp theo) rồi trả về ngay. Bất cứ thứ gì chậm
+hơn sẽ block <em>toàn bộ</em> việc xử lý interrupt trên core đó, kể cả
+timer interrupt mà scheduler phụ thuộc vào.</p>
+<h3 id="softirq-nửa-còn-lại-hoãn-lại-và-có-thể-được-schedule">Softirq:
+nửa còn lại, hoãn lại và có thể được schedule</h3>
+<p>Việc xử lý packet thực sự — đi ngược lên network stack, demux socket,
+cuối cùng chạm tới đường wakeup của epoll (<a href="01-epoll-internals.html"><code>16-kernel/01-epoll-internals.md</code></a>)
+— xảy ra trong một <strong>softirq</strong>, được schedule chạy ngay sau
+khi hard IRQ handler trả về, nhưng trong một ngữ cảnh có thể bị
+interrupt và chịu áp lực scheduling bình thường. <code>NET_RX</code> là
+softirq chịu trách nhiệm cụ thể cho việc xử lý packet đến. Dưới tốc độ
+packet cao kéo dài, chính công việc softirq <code>NET_RX</code> có thể
+tiêu tốn đủ nhiều một core khiến việc scheduling process bình thường
+trên core đó bị đói — thể hiện qua <code>%si</code> (softirq time) cao
+trong <code>top</code>/<code>mpstat</code>, và qua latency ở bất cứ thứ
+gì khác đang cố chạy trên core đó.</p>
+<h3 id="chỗ-này-thể-hiện-ra-sao-khi-tải-cao-và-mối-liên-hệ-với-rss">Chỗ
+này thể hiện ra sao khi tải cao, và mối liên hệ với RSS</h3>
+<p>Nếu interrupt của mọi packet (và do đó việc xử lý softirq của nó) đều
+rơi vào một core bất kể ứng dụng dùng bao nhiêu core, core đó trở thành
+trần throughput tổng bất kể <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>
+spawn bao nhiêu worker thread. Đây chính xác là vấn đề mà <a href="05-rss.html"><code>16-kernel/05-rss.md</code></a> (hardware) và <a href="06-rps.html"><code>16-kernel/06-rps.md</code></a> (software) giải
+quyết — dàn tải interrupt/softirq của các luồng khác nhau ra nhiều core
+để việc xử lý packet tự nó scale theo số core.</p>
+<h3 id="gotcha-irqbalance-xung-đột-với-tinh-chỉnh-thủ-công">Gotcha:
+<code>irqbalance</code> xung đột với tinh chỉnh thủ công</h3>
+<p><code>irqbalance</code> tự động cân bằng lại IRQ affinity giữa các
+core dựa trên tải. Nếu bạn đã tự tay tinh chỉnh IRQ affinity để khớp với
+nơi thread ứng dụng của bạn được pin (<a href="07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>), một
+daemon <code>irqbalance</code> đang chạy có thể âm thầm chuyển interrupt
+ra khỏi các core bạn đã chọn, tạo ra các đợt latency thất thường khó tái
+hiện vì việc gán cứ liên tục thay đổi bên dưới bạn. Tắt
+<code>irqbalance</code> nếu bạn đang set IRQ affinity thủ công — hai cái
+không được thiết kế để cùng tồn tại.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Theo dõi <code>/proc/interrupts</code> và
+<code>/proc/softirqs</code> (hoặc cột
+<code>%irq</code>/<code>%soft</code> của <code>mpstat -P ALL 1</code>)
+trong khi tạo tải liên tục vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> hoặc
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>.</li>
+<li>Xác định core nào đang xử lý phần lớn công việc softirq
+<code>NET_RX</code> và so sánh với core nào worker thread ứng dụng của
+bạn thực sự đang chạy.</li>
+<li>Nếu bạn có quyền truy cập vào hardware/VM có thể set IRQ affinity
+(<code>/proc/irq/&lt;n&gt;/smp_affinity</code>), thử align core
+interrupt của NIC với core ứng dụng đã pin (từ bài tập <a href="07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a>) và đo
+tác động lên throughput và latency.</li>
+<li>Kiểm tra xem <code>irqbalance</code> có đang chạy trên hệ thống test
+của bạn không; dừng nó, chạy lại thí nghiệm affinity, và so sánh độ ổn
+định của phép đo khi nó chạy so với khi nó dừng.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-rss.html"><code>16-kernel/05-rss.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load Shedding</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/07-security/11-load-shedding.html">English</a></header>
+<main>
+<h1 id="load-shedding">Load Shedding</h1>
+<p>Phải làm gì khi công việc đến vượt capacity. Câu trả lời ngắn là
+"reject một phần ngay lập tức" — và lý do vì sao queue thay vào đó lại
+tệ hơn mới là điều file này nói tới.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="queue-là-cái-bẫy">Queue là cái bẫy</h3>
+<p>Khi demand vượt capacity, hai lựa chọn là queue phần dư hoặc reject
+nó. Queue cảm giác tử tế hơn và lại là cái thất bại.</p>
+<p>Queue lớn dần, nên latency lớn dần theo. Đến lúc một request trong
+hàng tới lượt, client đã timeout rồi và — tệ hơn — đã retry (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>),
+thứ vừa thêm <em>nhiều hơn</em> load. Giờ bạn đang tốn capacity còn lại
+để tính ra câu trả lời cho những request chẳng ai còn nghe nữa, làm giảm
+capacity hiệu dụng, làm queue dài thêm. Vòng lặp đó tự nuôi sống nó:
+throughput của công việc <em>hữu ích</em> sụp về gần 0 trong khi hệ
+thống vẫn bận rộn hoàn toàn.</p>
+<p>Tính chất hồi phục cũng quan trọng. Một hệ thống shedding trở lại
+bình thường ngay khi load giảm. Một hệ thống queue phải xử lý hết một
+backlog các request đã chết từ trước, nên nó vẫn suy giảm rất lâu sau
+khi nguyên nhân đã hết.</p>
+<h3 id="shed-sớm-shed-rẻ">Shed sớm, shed rẻ</h3>
+<p>Một request bị reject nên tốn càng ít càng tốt — đó là toàn bộ điểm
+mấu chốt (sự bất cân xứng chi phí của <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a>). Vậy shedding
+nên nằm sớm trong pipeline (<a href="../09-architecture/01-components.html"><code>09-architecture/01-components.md</code></a>):
+trước auth, trước WAF inspect body, trước lời gọi upstream.</p>
+<pre class="rust"><code>// ở đầu pipeline, trước bất kỳ stage đắt đỏ nào
+if inflight.load(Ordering::Relaxed) &gt; shed_threshold {
+    return Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(header::RETRY_AFTER, &quot;1&quot;)
+        .body(Body::empty());
+}</code></pre>
+<p>Gotcha: một 503 tốn một lượt tra database, một dòng log có cấu trúc
+đầy đủ với context request, và một trang lỗi được render cho attacker
+một tỷ lệ chi phí <em>tốt hơn</em> so với được serve. Giữ đường shed
+không allocate ở những chỗ có thể, và sample logging (<a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>)
+thay vì ghi một dòng cho mỗi lần reject.</p>
+<p>Gotcha: đảm bảo logic retry của chính bạn không retry các response bị
+shed. Retry một 503 nghĩa là "tôi đang overload" chính là kiểu khuếch
+đại mà shedding tồn tại để ngăn.</p>
+<h3 id="bound-theo-thời-gian-không-theo-số-lượng">Bound theo thời gian,
+không theo số lượng</h3>
+<p>Một độ sâu queue cố định là giới hạn sai, vì độ sâu đúng phụ thuộc
+bạn đang drain nó nhanh thế nào — 100 request queue thì ổn ở 1ms mỗi cái
+và thảm họa ở 500ms mỗi cái.</p>
+<p>Quy tắc tốt hơn, từ CoDel, là bound theo <em>sojourn time</em>: drop
+các request đã chờ lâu hơn một target. Cách này tự thích ứng khi service
+time thay đổi, và nó biểu đạt trực tiếp điều bạn thực sự quan tâm — một
+request đã chờ 5 giây là vô giá trị bất kể nó đứng đầu hay đứng thứ một
+trăm trong hàng.</p>
+<p>Gotcha: đo thời gian chờ từ lúc request <em>đến</em>, không phải từ
+lúc bạn bắt đầu xử lý nó. Toàn bộ điểm mấu chốt là nhận ra thời gian đã
+chờ, và một timer bắt đầu lúc dequeue không thấy được gì trong đó.</p>
+<p>Về lý thuyết hàng đợi (queueing theory) đằng sau việc này (Little's
+Law, vì sao thời gian chờ của một queue M/M/1 tăng vọt khi utilization
+tiến gần 1, và vì sao "80% CPU" không có nghĩa là "còn dư 20%"), xem <a href="../22-theory/06-queueing-theory.html"><code>22-theory/06-queueing-theory.md</code></a>.</p>
+<h3 id="shed-đúng-request">Shed đúng request</h3>
+<p>Khi đã chấp nhận là phải drop cái gì đó, chọn cái nào là một quyết
+định thiết kế:</p>
+<ul>
+<li><strong>Theo priority.</strong> Health check (<a href="../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>)
+và các đường quan trọng sống sót; traffic bulk hoặc batch bị drop trước.
+Điều này cần một priority tồn tại trên request, nghĩa là phải classify
+nó ở edge — theo route, theo tier client, theo một header rõ ràng từ
+caller đáng tin.</li>
+<li><strong>Theo chi phí.</strong> Các route đắt đỏ shed sớm hơn, để một
+endpoint tốn kém không thể tiêu hết capacity của mọi thứ khác (phần
+endpoint đắt đỏ của <a href="09-ddos.html"><code>07-security/09-ddos.md</code></a>). Giới hạn
+concurrency theo route là dạng đơn giản nhất của điều này.</li>
+<li><strong>Ngẫu nhiên.</strong> Mặc định, và ổn khi bạn không có tín
+hiệu nào tốt hơn — nhưng nghĩa là traffic quan trọng nhất của bạn bị
+drop cùng tỷ lệ với mọi thứ khác.</li>
+</ul>
+<p>Gotcha: không bao giờ shed health check. Một proxy shed chính các
+probe xác định nó có healthy hay không sẽ bị load balancer của chính nó
+đánh dấu down và loại khỏi rotation — điều này dồn traffic của nó lên
+các instance còn lại, đẩy chúng vào shedding luôn. Đó là cách shedding,
+nếu scope tệ, kéo sập cả một fleet.</p>
+<h3 id="giới-hạn-thích-ứng-thắng-giới-hạn-tĩnh">Giới hạn thích ứng thắng
+giới hạn tĩnh</h3>
+<p>Một concurrency limit hard-code là một phép đoán già đi tệ: nó sai
+sau một thay đổi hardware, một dependency chậm lại, hoặc một thay đổi
+code làm đổi chi phí mỗi request.</p>
+<p>Adaptive concurrency limiting (<code>concurrency-limits</code> của
+Netflix, adaptive concurrency filter của Envoy) coi nó như một vấn đề
+congestion-control — quan sát latency, tăng limit khi latency vẫn phẳng,
+giảm nó khi latency tăng, về cơ bản là AIMD của TCP áp vào việc
+admission request. Limit theo sát capacity thật mà không ai phải tune
+nó.</p>
+<p>Gotcha: adaptive limiting cần một tín hiệu latency ổn định để hoạt
+động, nên nó xử sự tệ khi latency vốn bimodal một cách tự nhiên (cache
+hit ở 1ms, miss ở 200ms — <a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>).
+Áp nó theo route, hoặc theo nhóm công việc có chi phí tương tự, thay vì
+toàn cục.</p>
+<h3 id="nói-sự-thật-với-client">Nói sự thật với client</h3>
+<p><code>503</code> với <code>Retry-After</code> là response shed đúng:
+nó nói "không phải lúc này, thử lại sau N giây" thay vì "cái này đã
+fail." Một client biết điều thì back off thay vì retry ngay.</p>
+<p>Gotcha: phân biệt 503 bị shed với 503 do upstream fail trong metrics
+của bạn (<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>).
+Chúng có nguyên nhân và cách sửa hoàn toàn khác nhau, và một counter
+<code>status="503"</code> duy nhất che mất cái nào đang xảy ra. Sự phân
+biệt này cũng quan trọng cho SLI của bạn — một 503 bạn phát ra vì bạn bị
+overload là lỗi của bạn, và thuộc về error budget (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>).</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Thêm một counter concurrency và một shed threshold tĩnh ở đầu
+pipeline của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>, trả 503 với
+<code>Retry-After</code>. <strong>Done when</strong> load vượt threshold
+bị reject ngay thay vì queue.</li>
+<li>Chứng minh thất bại của việc queue trước, để có baseline cho cách
+sửa. <strong>Done when</strong> bạn có thể chỉ ra, với một queue không
+giới hạn, p99 latency tăng vô hạn và throughput hữu ích giảm trong khi
+process vẫn bận 100%.</li>
+<li>Đo chi phí của đường shed. <strong>Done when</strong> một request bị
+reject đo được là rẻ hơn một request được serve — nếu không, tìm ra thứ
+gì đang allocate.</li>
+<li>Thay giới hạn theo độ sâu bằng giới hạn theo sojourn-time đo từ lúc
+đến. <strong>Done when</strong> threshold thích ứng đúng qua hai
+workload có service time rất khác nhau, mà không cần tune lại.</li>
+<li>Thêm giới hạn concurrency theo route. <strong>Done when</strong> làm
+bão hòa một route đắt đỏ để các route khác vẫn serve bình thường.</li>
+<li>Miễn trừ health check và thêm các lớp priority. <strong>Done
+when</strong> proxy dưới shedding nặng vẫn trả lời được probe health của
+chính nó và vẫn cho qua traffic priority cao.</li>
+<li>Ngừng retry các response bị shed. <strong>Done when</strong> một
+load test ở 3x capacity cho thấy số request upstream giữ nguyên thay vì
+nhân lên.</li>
+<li>Tách 503 do shed khỏi 503 do upstream trong metrics, và gán đúng
+chúng vào SLI của bạn. <strong>Done when</strong> một dashboard phân
+biệt được "chúng ta đang overload" với "upstream đang hỏng."</li>
+<li>(Stretch) Thay giới hạn tĩnh bằng giới hạn thích ứng và so sánh.
+<strong>Done when</strong> giới hạn thích ứng tìm ra một threshold gần
+capacity đo được của bạn mà không cần ai nói cho nó biết, và tìm lại
+được nó sau khi bạn inject một cú chậm 3x ở upstream.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="10-slowloris.html"><code>07-security/10-slowloris.md</code></a> · <a href="00-README.html">Mục lục</a></p>
+
+</main>
+</body>
+</html>

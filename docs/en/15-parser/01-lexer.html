@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lexer</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/15-parser/01-lexer.html">Tiếng Việt</a></header>
+<main>
+<h1 id="lexer">Lexer</h1>
+<p>Turning a flat stream of bytes into a stream of meaningful tokens —
+the stage before any structure exists. <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+does this inline for HTTP; this file is the reusable theory underneath,
+equally applicable to the config parser in <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="what-a-token-is-and-why-the-split-helps">What a token is, and
+why the split helps</h3>
+<p>A lexer (scanner, tokenizer) collapses runs of raw bytes into a small
+set of typed tokens: the bytes <code>Host:</code> become one
+<code>HeaderName("Host")</code> token, <code>{</code> becomes
+<code>LBrace</code>, <code>3600</code> becomes
+<code>Number(3600)</code>. The parser then works over tokens rather than
+characters, so it never has to think about whitespace, digit-by-digit
+number assembly, or where one word ends.</p>
+<pre class="rust"><code>enum Token {
+    Ident(Range&lt;usize&gt;),   // a slice into the input, not an owned String
+    Number(u64),
+    LBrace,
+    RBrace,
+    Colon,
+    Eof,
+}</code></pre>
+<p>Gotcha: make tokens borrow the input (store byte ranges), not own
+copies. A config file or HTTP message is parsed once and thrown away;
+copying every identifier into a <code>String</code> doubles allocation
+for no benefit. This is the same "bytes, not String" discipline as <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>.</p>
+<h3 id="the-core-loop-one-byte-of-lookahead">The core loop: one byte of
+lookahead</h3>
+<p>Most lexers are a single loop with a cursor and a <code>peek()</code>
+of the next byte. You classify by the current byte, then consume a
+maximal run of the same class. This is a hand-written DFA — each
+<code>match</code> arm is a state.</p>
+<pre class="rust"><code>fn next_token(&amp;mut self) -&gt; Token {
+    self.skip_whitespace();
+    match self.peek() {
+        None =&gt; Token::Eof,
+        Some(b&#39;{&#39;) =&gt; { self.bump(); Token::LBrace }
+        Some(c) if c.is_ascii_digit() =&gt; self.lex_number(),
+        Some(c) if is_ident_start(c) =&gt; self.lex_ident(),
+        Some(c) =&gt; self.error_unexpected(c),
+    }
+}</code></pre>
+<p>Gotcha: decide up front whether whitespace and comments are
+<em>skipped</em> or <em>emitted as tokens</em>. A config format usually
+skips them; a formatter or a linter needs them preserved. Retrofitting
+this later means touching every call site, so choose deliberately.</p>
+<h3 id="maximal-munch-and-its-ambiguities">Maximal munch and its
+ambiguities</h3>
+<p>The rule "consume the longest valid token" (maximal munch) is what
+makes <code>3600ms</code> lex as <code>Number(3600)</code> then
+<code>Ident("ms")</code> rather than erroring at the <code>m</code>. It
+also creates classic traps: <code>&gt;=</code> must be one token, so
+seeing <code>&gt;</code> you must peek for <code>=</code> before
+committing. Getting this wrong turns <code>a&gt;=b</code> into
+<code>&gt;</code> <code>=</code> and a syntax error.</p>
+<h3 id="position-tracking-is-not-optional">Position tracking is not
+optional</h3>
+<p>A lexer that reports "unexpected <code>}</code>" without a line and
+column is useless on a real config file. Track byte offset always, and
+line/column if errors are user-facing. The cheap version: carry the
+current offset in the token's range and compute line/column lazily only
+when an error is actually raised — do not pay per-byte for position
+bookkeeping on the happy path.</p>
+<h3 id="where-lexing-and-parsing-blur">Where lexing and parsing
+blur</h3>
+<p>Not every format has a clean lexer/parser split. HTTP/1.1 request
+lines are so simple that <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+scans bytes directly with no token type — introducing a lexer there
+would add ceremony without value. The split earns its keep when the
+grammar has real nesting and precedence (a config language, an
+expression language), where a token stream genuinely simplifies the
+parser. Reach for a separate lexer when the parser would otherwise be
+tangled with whitespace and character classification, not before.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Write a lexer for a tiny config grammar — <code>key value;</code>
+lines, <code>{}</code> blocks, <code>#</code> comments, numbers with
+optional unit suffixes (<code>10s</code>, <code>4k</code>) — emitting
+borrowed-range tokens. This is the front half of the config work in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>.</li>
+<li>Handle maximal munch correctly for a two-character operator
+(<code>&gt;=</code> or <code>//</code>): write the failing test first
+(<code>a&gt;=b</code> must lex to three tokens), then the peek logic
+that passes it.</li>
+<li>Add byte-offset tracking and turn one lexer error into a message
+with line and column, computed lazily from the offset rather than
+tracked per byte.</li>
+<li>Benchmark borrowed-range tokens against a version that allocates a
+<code>String</code> per identifier on a large config; confirm the
+allocation count difference.</li>
+<li>Compare your hand-written scanner against <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>'s
+inline HTTP scanning and articulate why HTTP does <em>not</em> use a
+separate token type — when the split helps and when it is ceremony.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>15-parser/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-parser.html"><code>15-parser/02-parser.md</code></a> →</p>
+
+</main>
+</body>
+</html>

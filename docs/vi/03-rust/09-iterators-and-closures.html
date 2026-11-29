@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iterators and Closures</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/09-iterators-and-closures.html">English</a></header>
+<main>
+<h1 id="iterators-and-closures">Iterators and Closures</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="iterator-là-lazy-và-đó-là-phần-zero-cost">Iterator là lazy, và
+đó là phần zero-cost</h3>
+<p><code>.iter().map(f).filter(g)</code> dựng một chuỗi các struct
+adapter, và chúng không làm gì cho tới khi có thứ gì đó kéo chúng chạy
+(<code>.collect()</code>, một vòng <code>for</code>, hoặc gọi
+<code>.next()</code> trực tiếp). Compiler thường inline và gộp cả chuỗi
+thành một vòng lặp duy nhất, không có allocation nào cho chính các
+adapter. Đó là nghĩa thực tế của "zero-cost abstraction": code khai báo,
+nối chuỗi, nhưng compile ra gần như giống một vòng lặp viết tay.</p>
+<pre class="rust"><code>let hot_upstreams: Vec&lt;_&gt; = pool.iter()
+    .filter(|u| u.healthy())
+    .map(|u| u.addr)
+    .collect(); // filter + map run in one pass; only .collect() allocates</code></pre>
+<p>Gotcha: <code>.collect::&lt;Vec&lt;_&gt;&gt;()</code> có allocate.
+Nối nhiều adapter rồi chỉ collect một lần ở cuối vừa đúng idiom hơn, vừa
+rẻ hơn collect sau từng bước.</p>
+<h3 id="fn--fnmut--fnonce-closure-là-một-struct"><code>Fn</code> /
+<code>FnMut</code> / <code>FnOnce</code>: closure là một struct</h3>
+<p>Closure được compiler biến thành một struct vô danh chứa các giá trị
+nó bắt (capture) từ môi trường, kèm một method gọi do compiler sinh ra.
+<code>Fn</code> gọi qua <code>&amp;self</code> (gọi lại được nhiều lần,
+không sửa giá trị đã bắt). <code>FnMut</code> gọi qua
+<code>&amp;mut self</code> (gọi lại được, có sửa). <code>FnOnce</code>
+gọi qua <code>self</code> (tiêu thụ giá trị đã bắt, nên chỉ gọi được
+đúng một lần). Vì <code>Fn: FnMut: FnOnce</code>, mọi closure
+<code>Fn</code> đều thỏa bound <code>FnMut</code> và
+<code>FnOnce</code>, nhưng chiều ngược lại thì không.</p>
+<pre class="rust"><code>let counter = std::sync::atomic::AtomicUsize::new(0);
+let record_hit = || counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed); // Fn: shared-ref capture, callable many times</code></pre>
+<p>Gotcha: một closure phải chạy nhiều lần (ví dụ handler cho từng
+connection, được map qua nhiều connection) thì cần
+<code>Fn</code>/<code>FnMut</code>. Nhưng nếu bên trong nó <em>move</em>
+một resource không <code>Clone</code>, nó trở thành <code>FnOnce</code>
+và không compile được ở chỗ đòi <code>Fn</code>. Cách sửa thường là
+clone một <code>Arc</code> vào closure thay vì move giá trị gốc.</p>
+<p><code>move</code> là một câu hỏi khác. Nó quyết định closure bắt giá
+trị theo kiểu sở hữu hay theo kiểu tham chiếu (nên closure có sống lâu
+hơn scope hiện tại được hay không, như <code>spawn</code> đòi hỏi). Nó
+không quyết định closure là <code>Fn</code>, <code>FnMut</code> hay
+<code>FnOnce</code>; điều đó chỉ phụ thuộc vào việc thân closure làm gì
+với các giá trị đã bắt. Xem <a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a>
+về lý do <code>tokio::spawn</code> cần <code>move</code>.</p>
+<h3 id="impl-trait-ở-vị-trí-trả-về-vs-boxdyn-fn"><code>impl Trait</code>
+ở vị trí trả về vs <code>Box&lt;dyn Fn&gt;</code></h3>
+<p>Trả về <code>impl Fn(...) -&gt; ...</code> là trả về một closure type
+cụ thể (không có tên), được monomorphize và không tốn chi phí lúc chạy.
+Nhưng mỗi hàm trả về <code>impl Fn</code>, dù signature giống hệt nhau,
+vẫn trả về một type <em>riêng</em> của nó.
+<code>Box&lt;dyn Fn(...)&gt;</code> thì xóa type đi. Bạn cần nó để lưu
+các closure khác loại trong một collection (ví dụ một <code>Vec</code>
+các route handler, xem <a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>).</p>
+<pre class="rust"><code>fn make_key_extractor(header: &amp;&#39;static str) -&gt; impl Fn(&amp;Request) -&gt; Option&lt;&amp;str&gt; {
+    move |req| req.headers().get(header)?.to_str().ok()
+}</code></pre>
+<h3 id="các-iterator-adapter-đáng-biết-trên-hot-path-của-proxy">Các
+iterator adapter đáng biết trên hot path của proxy</h3>
+<ul>
+<li><code>.peekable()</code>: nhìn trước một phần tử mà không tiêu thụ
+nó, hữu ích trong parser tự viết (<code>01-http-parser</code>).</li>
+<li><code>.windows()</code>/<code>.chunks()</code> trên slice, cho logic
+framing.</li>
+<li><code>.try_fold()</code>: tích lũy và dừng sớm khi gặp lỗi
+<code>Result</code>.</li>
+<li><code>.zip()</code>: ghép cặp tên header với giá trị.</li>
+</ul>
+<p>Tránh <code>.collect::&lt;Vec&lt;_&gt;&gt;()</code> rồi lại
+<code>.iter()</code> ngay sau đó. Vòng qua một allocation như vậy thường
+bỏ được bằng cách giữ chuỗi lazy thêm một bước nữa.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>,
+tìm một vòng <code>for</code> tự theo dõi index bằng tay (ví dụ quét tìm
+<code>\r\n</code>) và viết lại nó bằng iterator adapter
+(<code>.position()</code>, <code>.windows()</code>,
+<code>.split()</code>). So sánh độ dễ đọc của hai phiên bản.</li>
+<li>Viết một closure bắt một <code>Arc&lt;Mutex&lt;Stats&gt;&gt;</code>
+đã clone và sửa nó mỗi lần được gọi, từ nhiều task được spawn. Giải
+thích vì sao nó phải là <code>Fn</code> chứ không phải
+<code>FnOnce</code> thì mới dùng được kiểu này.</li>
+<li>Implement <code>Iterator</code> bằng tay cho một type tự định nghĩa
+(ví dụ một struct duyệt qua các chunk của một buffer
+<code>Bytes</code>), rồi chạy nó bằng một vòng <code>for</code> thường
+để kiểm tra cơ chế <code>IntoIterator</code> hoạt động.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/03-router"><code>labs/03-router</code></a>, lưu các
+route handler dưới dạng
+<code>Box&lt;dyn Fn(&amp;Request) -&gt; Response + Send + Sync&gt;</code>
+trong một <code>Vec</code>, và giải thích vì sao kiểu field đó không
+dùng <code>impl Fn</code> được.</li>
+<li>So sánh một chuỗi <code>.filter().map().collect()</code> với một
+vòng lặp viết tay làm cùng việc, bằng cách xem codegen
+<code>--release</code> (<code>cargo asm</code>, hoặc đơn giản là đo thời
+gian cả hai dưới tải), và xác nhận chúng gần như bằng nhau.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="08-error-handling.html"><code>03-rust/08-error-handling.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="10-smart-pointers-and-interior-mutability.html"><code>03-rust/10-smart-pointers-and-interior-mutability.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

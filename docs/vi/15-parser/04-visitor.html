@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visitor</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/15-parser/04-visitor.html">English</a></header>
+<main>
+<h1 id="visitor">Visitor</h1>
+<p>Duyệt và biến đổi một AST mà không rải logic duyệt cây khắp codebase
+của bạn. Nối tiếp <a href="03-ast.html"><code>15-parser/03-ast.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vấn-đề-mà-visitor-pattern-giải-quyết">Vấn đề mà visitor pattern
+giải quyết</h3>
+<p>Một khi bạn có một cây (<a href="03-ast.html"><code>15-parser/03-ast.md</code></a>), bạn sẽ duyệt nó
+nhiều hơn một lần: để validate, để resolve reference, để lower nó xuống
+một config runtime, có thể để pretty-print nó ngược lại. Viết lại logic
+"đệ quy vào mọi con" mới toanh ở mỗi lần đó là nơi bug sinh sôi — một
+pass quên đi xuống một block lồng và âm thầm bỏ qua nửa config. Một
+visitor tách riêng <em>việc duyệt</em> ra một lần, để mỗi pass chỉ cần
+cung cấp việc nó làm ở mỗi node.</p>
+<pre class="rust"><code>trait Visitor {
+    fn visit_block(&amp;mut self, b: &amp;Block) { walk_block(self, b); }
+    fn visit_entry(&amp;mut self, e: &amp;Entry) { walk_entry(self, e); }
+}
+// các hàm walk_* sở hữu phần đệ quy; method mặc định gọi chúng,
+// nên một impl chỉ cần override những node nó quan tâm.
+fn walk_block&lt;V: Visitor + ?Sized&gt;(v: &amp;mut V, b: &amp;Block) {
+    for e in &amp;b.entries { v.visit_entry(e); }
+}</code></pre>
+<p>Gotcha: phần đệ quy phải nằm trong các hàm <code>walk_*</code> tự do,
+không phải trong thân method của trait. Nếu một visitor override
+<code>visit_block</code> và quên gọi <code>walk_block</code>, việc duyệt
+dừng lại ở đó. Tách <code>walk</code> riêng ra cho phép một override vừa
+làm việc của nó <em>vừa</em> ủy quyền tiếp:
+<code>fn visit_block(&amp;mut self, b) { /* việc của tôi */ walk_block(self, b); }</code>.</p>
+<h3 id="duyệt-shared-vs-mutable">Duyệt shared vs mutable</h3>
+<p>Hai kiểu, và chúng thực sự khác nhau trong Rust:</p>
+<ul>
+<li><strong>Duyệt <code>&amp;self</code></strong> cho các pass chỉ đọc —
+validation, gom tên, tính một metric. Nhiều pass loại này thậm chí có
+thể chạy mà không xung đột.</li>
+<li><strong>Duyệt <code>&amp;mut self</code></strong> cho biến đổi —
+constant folding, áp dụng default, viết lại. Ở đây quy tắc aliasing của
+Rust bắt đầu gây khó: bạn không thể giữ một mutable borrow của cả cây
+trong khi cũng mutate một node bên trong nó. Lối thoát thường thấy là
+dạng arena từ <a href="03-ast.html"><code>15-parser/03-ast.md</code></a> —
+duyệt theo index và index ngược lại vào <code>&amp;mut nodes[i]</code>,
+để borrow chỉ diễn ra trên một node tại một thời điểm, không phải cả
+cây.</li>
+</ul>
+<h3 id="khi-một-match-thường-thắng-visitor">Khi một <code>match</code>
+thường thắng visitor</h3>
+<p>Với một AST nhỏ, bạn không cần trait chút nào — một hàm đệ quy duy
+nhất <code>fn lower(node) -&gt; Runtime</code> với một
+<code>match</code> rõ ràng hơn cả bộ máy visitor. Visitor xứng đáng với
+độ phức tạp của nó khi có <em>nhiều</em> loại node và <em>nhiều</em>
+pass; dưới ngưỡng đó nó là over-engineering, cùng một loại quyết định
+như "tôi có thực sự cần một AST không" trong <a href="03-ast.html"><code>15-parser/03-ast.md</code></a>.</p>
+<h3 id="chỗ-một-proxy-thực-sự-gặp-điều-này">Chỗ một proxy thực sự gặp
+điều này</h3>
+<p>Xử lý config là use case chân thật: parse (<a href="02-parser.html"><code>15-parser/02-parser.md</code></a>) → AST (<a href="03-ast.html"><code>15-parser/03-ast.md</code></a>) → một validation
+visitor (mọi <code>upstream</code> được <code>route</code> tham chiếu
+đều tồn tại, không có <code>listen</code> trùng lặp) → một lowering
+visitor tạo ra config runtime bất biến mà proxy hoán đổi vào khi hot
+reload (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>).
+Giữ validation và lowering là các visitor tách biệt nghĩa là một config
+không hợp lệ bị từ chối <em>toàn bộ</em>, trước khi bất kỳ phần nào của
+config mới đi vào hoạt động — đây chính là tính atomic mà <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>
+yêu cầu.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Thêm một validation visitor chỉ đọc trên config AST từ <a href="03-ast.html"><code>15-parser/03-ast.md</code></a> kiểm tra
+cross-reference (mọi <code>upstream</code> của một <code>route</code>
+đều được định nghĩa) và báo cáo <em>toàn bộ</em> vi phạm kèm span, không
+chỉ cái đầu tiên.</li>
+<li>Thêm một mutating visitor áp dụng default kế thừa (một block con
+không có <code>timeout</code> sẽ nhận của cha), dùng dạng arena/index để
+<code>&amp;mut</code> borrow chỉ diễn ra theo từng node.</li>
+<li>Viết một lowering visitor biến AST đã validate thành struct config
+runtime bất biến mà proxy sẽ hoán đổi vào — phần đuôi của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>.</li>
+<li>Cố tình phá vỡ việc duyệt: override một <code>visit_*</code> mà
+không gọi <code>walk_*</code> của nó, đưa vào một config lồng nhau, và
+xác nhận pass âm thầm bỏ qua subtree đó — rồi sửa nó và ghi chú vì sao
+việc tách walk/visit ngăn được loại bug này.</li>
+<li>Với một AST đồ chơi hai node, viết cùng phép lowering đó dưới dạng
+một <code>match</code> đệ quy thuần túy và so sánh; quyết định ở số
+lượng loại node và pass nào thì visitor thôi là over-engineering.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-ast.html"><code>15-parser/03-ast.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-config-parser.html"><code>15-parser/05-config-parser.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

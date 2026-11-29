@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latency, Bandwidth, Throughput, RTT</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/04-latency-throughput.html">English</a></header>
+<main>
+<h1 id="latency-bandwidth-throughput-rtt">Latency, Bandwidth,
+Throughput, RTT</h1>
+<p>File này thuộc nhóm fundamentals. Xem <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+để có mục lục đầy đủ. Đây là bốn con số thường bị dùng lẫn lộn trong
+giao tiếp hằng ngày. Đừng làm vậy: nhầm chúng dẫn tới việc tối ưu sai
+thứ.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="latency-mất-bao-lâu-không-phải-bao-nhiêu">Latency: mất bao lâu,
+không phải bao nhiêu</h3>
+<p><strong>Latency</strong> là thời gian một mẩu dữ liệu đi từ A tới B.
+Nó chủ yếu do khoảng cách vật lý và số hop quyết định (xem mục routing
+của <a href="02-addressing.html"><code>02-addressing.md</code></a>). Nó
+không phụ thuộc vào việc connection của bạn "nhanh" theo nghĩa thông
+thường. Ánh sáng trong sợi quang đi với tốc độ khoảng 200.000 km/s,
+không phải 300.000, vì chiết suất của thủy tinh.</p>
+<p>Một đường truyền xuyên lục địa có latency hàng chục mili giây, dù bạn
+đổ bao nhiêu bandwidth vào nó. Đó là giới hạn của tốc độ ánh sáng, không
+phải vấn đề congestion.</p>
+<h3 id="bandwidth-cái-trần">Bandwidth: cái trần</h3>
+<p><strong>Bandwidth</strong> là tốc độ tối đa mà đường truyền mang được
+dữ liệu, ví dụ 1 Gbps. Đó là một cái trần, không phải cam kết rằng bạn
+sẽ đạt tới nó. Rất nhiều yếu tố làm tốc độ truyền thực tế thấp hơn nhiều
+so với mức tối đa lý thuyết.</p>
+<h3 id="throughput-cái-bạn-thực-sự-đạt-được">Throughput: cái bạn thực sự
+đạt được</h3>
+<p><strong>Throughput</strong> là tốc độ bạn <em>thực sự</em> đạt được.
+Nó bị giới hạn bởi bandwidth nhưng thường thấp hơn, vì overhead của
+protocol, congestion, retransmit, hoặc hành vi của ứng dụng (ví dụ code
+của bạn tạo ra hay tiêu thụ byte nhanh đến đâu).</p>
+<p>Trong giao tiếp hằng ngày, "bandwidth" và "throughput" hay bị dùng
+lẫn. Khi chẩn đoán một vấn đề, hãy tách chúng ra. Một đường truyền có
+thể thừa bandwidth mà throughput vẫn kém, nếu một thứ khác mới là nút
+thắt.</p>
+<h3 id="rtt-con-số-quyết-định-chi-phí-của-handshake">RTT: con số quyết
+định chi phí của handshake</h3>
+<p><strong>RTT (round-trip time)</strong> là thời gian để một message đi
+ra và phản hồi của nó quay về. Nó xấp xỉ <code>2 × latency</code> cộng
+thời gian xử lý ở đầu bên kia.</p>
+<p>Đây là con số quan trọng cho câu hỏi "việc này tốn bao nhiêu round
+trip". Mỗi handshake (<a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>) của TCP,
+rồi của TLS xếp chồng lên trên, thêm một RTT chờ đợi thuần túy trước khi
+byte của request thật đầu tiên được gửi đi.</p>
+<p>Đó chính là toàn bộ lý do để reuse connection trong <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>:
+trả chi phí handshake bị giới hạn bởi RTT một lần rồi reuse connection
+thì tốt hơn là trả chi phí đó ở mỗi request.</p>
+<h3 id="vì-sao-đường-truyền-bandwidth-cao-vẫn-có-thể-chậm">Vì sao đường
+truyền bandwidth cao vẫn có thể chậm</h3>
+<p>Một đường truyền có thể có bandwidth rất lớn mà vẫn chậm nếu latency
+(và do đó RTT) cao. Đường truyền vệ tinh là ví dụ kinh điển: bandwidth
+lớn, nhưng latency tệ, vì quãng đường tới quỹ đạo địa tĩnh và quay về là
+khoảng cách vật lý thật.</p>
+<p>Với một cuộc trao đổi request/response nhỏ (phần lớn traffic HTTP),
+việc truyền dữ liệu nhanh đến mức RTT, không phải bandwidth, chi phối
+tổng thời gian. Bạn đang chờ round trip, không chờ byte.</p>
+<p>Đây đúng là lý do multiplexing của HTTP/2 (<a href="17-http2.html"><code>01-network/17-http2.md</code></a>) và
+0-RTT/session resumption trong TLS (<a href="19-tls.html"><code>01-network/19-tls.md</code></a>) tồn tại. Chúng
+nhắm vào <em>số lượng</em> round trip, không phải throughput.</p>
+<h3
+id="bandwidth-delay-product-bao-nhiêu-dữ-liệu-có-thể-đang-bay">Bandwidth-delay
+product: bao nhiêu dữ liệu có thể "đang bay"</h3>
+<p><strong>Bandwidth-delay product</strong> (bandwidth × RTT) là lượng
+byte có thể cùng lúc nằm trên đường truyền mà chưa được ack. Congestion
+window của TCP (<a href="12-tcp.html"><code>01-network/12-tcp.md</code></a>) phải tăng đến
+xấp xỉ kích thước này thì một connection mới dùng hết được bandwidth của
+đường truyền.</p>
+<p>Trên đường truyền bandwidth cao, latency cao ("long fat network", ví
+dụ vệ tinh hay cáp quang xuyên lục địa), tích số này lớn. Mọi TCP
+connection mới đều bắt đầu với congestion window nhỏ (qua slow start),
+nên cần một thời gian để tăng tốc tới mức dùng hết bandwidth.</p>
+<p>Đây là một lý do nữa khiến mở connection mới cho mỗi request kém hiệu
+quả hơn reuse connection, độc lập với chi phí handshake-RTT ở trên:
+congestion window của một connection được reuse đã "ấm" sẵn.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chạy <code>ping example.com</code> (ICMP, một phép đo latency thô)
+và
+<code>curl -w "%{time_connect} %{time_appconnect} %{time_starttransfer}\n" -o /dev/null -s https://example.com</code>.
+So sánh latency của <code>ping</code> với <code>time_connect</code> (RTT
+của TCP handshake), <code>time_appconnect</code> (cộng thêm TLS) và
+<code>time_starttransfer</code> (cộng thêm byte response đầu tiên). Xác
+định TLS tốn thêm bao nhiêu round trip.</li>
+<li>Chọn một site gần bạn về địa lý và một site ở xa (ví dụ server ở
+châu lục khác), rồi lặp lại phép đo <code>curl -w</code> cho cả hai. Xác
+nhận <code>time_connect</code> của site xa khớp xấp xỉ với latency theo
+tốc độ ánh sáng mà bạn kỳ vọng cho khoảng cách đó.</li>
+<li>Tải một file lớn (vài trăm MB) từ một mirror nhanh và tính
+throughput thực tế (<code>size / time</code>). So sánh với bandwidth
+được quảng cáo của connection của bạn, và giải thích khoảng cách nếu
+có.</li>
+<li>Tính bandwidth-delay product, theo byte, cho đường truyền 100 Mbps
+với RTT 150 ms (một con số xuyên lục địa khả dĩ). So sánh với initial
+congestion window mặc định của TCP (~10 segment, ~14 KB), và giải thích
+vì sao một connection mới trên đường truyền này lúc đầu chỉ dùng một
+phần nhỏ bandwidth khả dụng.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-byte-streams.html"><code>01-network/03-byte-streams.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-proxy-taxonomy.html"><code>01-network/05-proxy-taxonomy.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

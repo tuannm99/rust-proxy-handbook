@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aho-Corasick</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/aho-corasick.html">English</a></header>
+<main>
+<h1 id="aho-corasick">Aho-Corasick</h1>
+<p>Multi-pattern string matching trong một lượt. Thuật toán khiến một
+WAF (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+trở nên khả thi về chi phí: match 5000 signature với một request body
+trong thời gian một vòng lặp ngây thơ match được một.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="bài-toán-nó-giải-quyết">Bài toán nó giải quyết</h3>
+<p>Một WAF với P signature, nếu check ngây thơ, chạy P lần tìm kiếm
+riêng biệt trên mỗi request — O(P × n) với body dài n, và nó đọc lại
+cùng những byte đó P lần, phá vỡ cache locality. Aho-Corasick tìm
+<em>tất cả</em> các lần xuất hiện của <em>tất cả</em> pattern trong O(n
++ matches), không phụ thuộc vào P, trong một lượt chạm mỗi byte input
+đúng một lần.</p>
+<p>Cái giá phải trả là một bước tiền xử lý trên tập pattern, làm một lần
+khi khởi động hoặc reload config — không phải trên từng request.</p>
+<h3 id="automaton-trie-cộng-với-failure-link">Automaton: trie cộng với
+failure link</h3>
+<p>Xây một trie từ tất cả pattern. Sau đó thêm một <strong>failure
+link</strong> từ mỗi node tới node đại diện cho hậu tố (suffix) thực sự
+dài nhất của match hiện tại mà cũng là tiền tố (prefix) của một pattern
+nào đó. Việc matching sau đó không bao giờ backtrack trên input: khi
+mismatch, đi theo failure link và tiếp tục với <em>cùng</em> byte input
+đó.</p>
+<p>Ví dụ kinh điển: các pattern <code>he</code>, <code>she</code>,
+<code>his</code>, <code>hers</code>. Match chuỗi <code>"ushers"</code>,
+automaton đi tới <code>sh</code>→<code>she</code> và báo
+<code>she</code>; failure link từ node đó trỏ vào <code>he</code>, nên
+nó báo <code>he</code> ngay tại vị trí đó mà không cần lùi lại — rồi
+tiếp tục vào <code>hers</code>.</p>
+<p><strong>Output link</strong> xử lý trường hợp một pattern là hậu tố
+của pattern khác (<code>he</code> nằm trong <code>she</code>): một node
+phải báo không chỉ pattern của chính nó mà mọi pattern có thể tới được
+qua chuỗi failure của nó, nếu không các match lồng nhau sẽ bị bỏ sót âm
+thầm.</p>
+<p>Gotcha: đây là bug mà người ta hay ship ra production. Nếu tập test
+của bạn không có pattern nào là substring của pattern khác, một
+implementation output-link bị hỏng vẫn pass mọi test — rồi bỏ sót match
+thật trong production ngay ngày ai đó thêm một signature bị chồng
+lấn.</p>
+<h3 id="xây-dựng">Xây dựng</h3>
+<p>Failure link được tính bằng BFS trên trie, theo từng tầng: failure
+target của một node được suy ra từ failure target của node cha, thứ mà
+BFS đảm bảo đã được giải quyết xong. Con của root fail về root.</p>
+<p>Để matching nhanh hơn, trie thường được chuyển thành một
+<strong>DFA</strong>: tính trước đầy đủ transition cho mọi cặp (state,
+byte) để việc matching chỉ là một lần tra bảng cho mỗi byte, không cần
+đuổi theo failure link. Đánh đổi là bộ nhớ — <code>states × 256</code>
+entry — đó là lý do vì sao <code>aho-corasick</code> cung cấp cả biến
+thể NFA và DFA và chọn dựa trên kích thước tập pattern.</p>
+<pre class="rust"><code>use aho_corasick::AhoCorasick;
+
+// build một lần khi khởi động / khi reload config, sau đó share read-only
+let ac = AhoCorasick::new(&amp;[&quot;&#39; OR &#39;1&#39;=&#39;1&quot;, &quot;&lt;script&quot;, &quot;../&quot;])?;
+for m in ac.find_iter(request_body) {
+    // m.pattern() -&gt; signature nào; m.start() -&gt; ở đâu
+}</code></pre>
+<p>Gotcha: xây automaton tốn kém hơn nhiều so với matching. Xây nó một
+lần và share qua một <code>Arc</code>; rebuild theo từng request (hay tệ
+hơn, theo từng rule) vứt bỏ toàn bộ lợi thế. Khi reload config, xây
+automaton mới hoàn chỉnh rồi mới swap <code>Arc</code> — không bao giờ
+mutate một automaton đang sống.</p>
+<h3 id="normalization-phải-xảy-ra-trước-khi-matching">Normalization phải
+xảy ra trước khi matching</h3>
+<p>Aho-Corasick match byte theo nghĩa đen. <code>&lt;ScRiPt&gt;</code>
+không match <code>&lt;script</code>, và <code>%2e%2e%2f</code> không
+match <code>../</code>. Pipeline normalization từ <a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a> —
+URL-decode, lowercase, gộp khoảng trắng — chính là thứ khiến literal
+matching khả thi, và nó phải được áp dụng giống hệt nhau lên pattern lúc
+build và lên input lúc match.</p>
+<p>Gotcha: normalize một lần vào một buffer, rồi mới match. Normalize
+lười theo từng pattern lại đưa trở lại đúng cái chi phí O(P × n) mà bạn
+dùng thuật toán này để tránh. Cũng để ý double-decoding: decode
+<code>%252e</code> hai lần ra <code>.</code>, và việc attacker có khai
+thác được điều đó hay không phụ thuộc vào việc <em>upstream</em> làm gì,
+cùng một lớp bug parser-mismatch như <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>.</p>
+<h3 id="ranh-giới-của-literal-match-nằm-ở-đâu">Ranh giới của
+literal-match nằm ở đâu</h3>
+<p>Aho-Corasick xử lý chuỗi literal, không phải regex. Rule WAF thật cần
+cả hai: dùng Aho-Corasick như một <strong>prefilter</strong> nhanh — nếu
+không substring literal nào của một rule xuất hiện, regex của rule đó
+không thể match, nên bỏ qua nó. Đây chính xác là cách crate
+<code>regex</code> tăng tốc các alternation bên trong, và nó biến "chạy
+5000 regex" thành "chạy 3 regex mà literal của chúng đã xuất hiện." Xem
+<a href="regex-engine.html"><code>13-algorithms/regex-engine.md</code></a>
+cho phía engine.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>, thay
+việc quét substring theo từng rule bằng một <code>AhoCorasick</code> duy
+nhất xây từ toàn bộ literal của signature; benchmark cả hai với body 100
+KB ở 10, 100, và 1000 pattern và xác nhận thời gian của AC phẳng theo số
+lượng pattern.</li>
+<li>Viết test cho pattern chồng lấn: gồm <code>he</code>,
+<code>she</code>, <code>his</code>, <code>hers</code> và assert
+<code>"ushers"</code> báo cả <code>she</code> lẫn <code>he</code>. Đây
+là bài kiểm tra output-link.</li>
+<li>Tự tay xây trie và failure link (không dùng crate) cho bốn pattern
+đó và vẽ automaton; xác nhận thứ tự BFS của bạn giải quyết failure
+target của mỗi node trước khi con của nó cần đến.</li>
+<li>Nối normalization: xác nhận cả <code>&lt;ScRiPt&gt;</code> và
+<code>%3Cscript</code> đều match signature <code>&lt;script</code>, và
+pattern lẫn input đều được normalize qua cùng một code path.</li>
+<li>Dùng AC làm prefilter đứng trước các rule regex của bạn; đo phần
+trăm rule bị bỏ qua trên traffic lành tính.</li>
+<li>Reload tập signature dưới tải đồng thời bằng cách xây automaton mới
+rồi swap một <code>Arc</code> — xác nhận không request nào thấy một
+automaton xây dở.</li>
+</ol>
+
+</main>
+</body>
+</html>

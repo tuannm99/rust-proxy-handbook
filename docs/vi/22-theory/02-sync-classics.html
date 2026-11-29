@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Các bài toán Synchronization kinh điển</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/22-theory/02-sync-classics.html">English</a></header>
+<main>
+<h1 id="các-bài-toán-synchronization-kinh-điển">Các bài toán
+Synchronization kinh điển</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="producer-consumer-bounded-buffer">Producer-consumer (bounded
+buffer)</h3>
+<p>Một hoặc nhiều producer thêm item vào một buffer kích thước cố định,
+một hoặc nhiều consumer lấy chúng ra; buffer không bao giờ được viết khi
+đầy hoặc đọc khi rỗng. Giải pháp textbook kinh điển dùng hai semaphore
+đếm (theo dõi slot rỗng và slot đầy) cộng một mutex cho buffer — ba
+primitive hợp tác, chính xác là thứ một <code>mpsc</code> channel có
+bound (<a href="../03-rust/11-concurrency-patterns.html"><code>03-rust/11-concurrency-patterns.md</code></a>)
+cho bạn miễn phí, đã được chứng minh đúng, thay vì tự viết tay.</p>
+<pre class="rust"><code>// tokio::sync::mpsc::channel(capacity) *chính là* một producer-consumer đã giải:
+// bounded capacity = kích thước buffer, .send().await block khi đầy,
+// .recv().await block khi rỗng — không cần tự xoay semaphore bằng tay
+let (tx, rx) = tokio::sync::mpsc::channel::&lt;Job&gt;(16);</code></pre>
+<h3 id="readers-writers">Readers-writers</h3>
+<p>Bất kỳ số reader nào có thể giữ một resource đồng thời, nhưng một
+writer cần quyền truy cập độc quyền — đọc không xung đột với nhau, chỉ
+xung đột với viết. Bài toán kinh điển là về <em>fairness</em>: một
+implementation ngây thơ có thể starve writer vô hạn nếu reader liên tục
+đến, hoặc starve reader nếu writer được ưu tiên. <code>RwLock</code> (<a href="../03-rust/04-sync.html"><code>03-rust/04-sync.md</code></a>) giải
+sẵn bài toán này cho bạn, nhưng chính sách fairness của nó là một lựa
+chọn thật, có hệ quả, không phải một chi tiết.</p>
+<p>Gotcha: <code>std::sync::RwLock</code> của Rust không đảm bảo
+fairness chút nào — một <code>RwLock</code> bị starve writer dưới áp lực
+đọc liên tục là một failure mode thật, âm thầm.
+<code>parking_lot::RwLock</code> và <code>tokio::sync::RwLock</code> ghi
+rõ chính sách fairness cụ thể của chúng; đọc nó trước khi giả định
+"readers-writers" tự động nghĩa là "không có starvation."</p>
+<h3 id="semaphore-vs-mutex-một-cách-hình-thức">Semaphore vs mutex, một
+cách hình thức</h3>
+<p>Một mutex là một semaphore nhị phân kèm một quy tắc ownership (chỉ
+thread đã lock mới được unlock); một semaphore đếm chung không có quy
+tắc đó — bất kỳ thread nào cũng có thể increment nó, và nó bắt đầu ở N
+thay vì 1, mô hình hóa N permit resource có thể thay thế nhau thay vì
+một resource bị giữ độc quyền. Đây chính xác là lý do
+<code>tokio::sync::Semaphore</code> (dùng cho accept-rate limiter trong
+<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>)
+là primitive đúng cho "nhiều nhất N thứ đồng thời," và một
+<code>Mutex</code> là sai — một mutex không có khái niệm "N permit," chỉ
+có "đã lock hay chưa."</p>
+<pre class="rust"><code>let permits = tokio::sync::Semaphore::new(100); // 100 permit có thể thay thế nhau, không phải 1 resource bị giữ độc quyền</code></pre>
+<h3 id="bài-toán-barrier">Bài toán barrier</h3>
+<p>Một barrier làm mọi thread tham gia chờ tới khi <em>tất cả</em>
+thread đã đến điểm barrier trước khi bất kỳ thread nào được tiếp tục —
+hữu ích cho một vòng công việc song song cố định phải hoàn thành hoàn
+toàn trước khi vòng kế tiếp bắt đầu. <code>std::sync::Barrier</code>
+implement trực tiếp cái này; nó hiếm gặp trong một proxy phục vụ request
+(không có "vòng" tự nhiên) nhưng phổ biến trong code batch/warm-up —
+warm cache song song qua N shard, chờ tất cả shard trước khi phục vụ
+traffic.</p>
+<h3 id="vì-sao-những-cái-này-đáng-biết-dù-đã-có-channel">Vì sao những
+cái này đáng biết dù đã có channel</h3>
+<p>Mỗi bài toán kinh điển này đều "đã giải" theo nghĩa một primitive thư
+viện đã tồn tại cho nó, nhưng nhận ra một vấn đề thật có dạng kinh điển
+nào mới là thứ cho bạn biết primitive nào thực sự đúng. Dùng một
+<code>Mutex</code> khi dạng thật là readers-writers, hoặc một channel
+thường khi dạng thật cần đếm permit của semaphore, tạo ra code về kỹ
+thuật hoạt động được nhưng có đặc tính performance hoặc fairness sai
+dưới load.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement producer-consumer có bound bằng tay với hai
+<code>std::sync::Condvar</code> (hoặc <code>tokio::sync::Notify</code>)
+thay vì channel, để cảm nhận channel làm gì cho bạn miễn phí; rồi đổi
+sang <code>tokio::sync::mpsc</code> và xóa phiên bản viết tay.</li>
+<li>Viết một test readers-writers cố tình starve writer (nhiều reader
+chồng nhau, một writer) dùng <code>std::sync::RwLock</code>; rồi đổi
+sang <code>parking_lot::RwLock</code> hoặc
+<code>tokio::sync::RwLock</code> và so sánh hành vi fairness.</li>
+<li>Thay một <code>Mutex&lt;usize&gt;</code> dùng như một counter
+concurrency thô ở đâu đó trong workspace của bạn bằng một
+<code>tokio::sync::Semaphore</code>, và giải thích trong một câu vì sao
+phiên bản semaphore là mô hình đúng hơn.</li>
+<li>Implement một bước warm cache song song qua N shard giả lập dùng
+<code>std::sync::Barrier</code> (hoặc
+<code>tokio::sync::Barrier</code>), và xác nhận không shard nào bắt đầu
+phục vụ tới khi cả N đã warm xong.</li>
+<li>Với một điểm synchronization thật trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> (hoặc một crate <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs"><code>labs/</code></a>), gọi tên nó thực sự là bài
+toán kinh điển nào — bounded buffer, readers-writers, hay N-permit — và
+xác nhận primitive bạn dùng khớp với nó.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-deadlock.html"><code>22-theory/01-deadlock.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-page-replacement.html"><code>22-theory/03-page-replacement.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/15-http.html">Tiếng Việt</a></header>
+<main>
+<h1 id="http">HTTP</h1>
+<p>RFC 9110 semantics: the shape of a message, methods, status codes,
+headers, the state HTTP carries (cookies, validators), and the rules a
+proxy must keep.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="rfc-9110-semantics-and-the-version-split">RFC 9110 semantics,
+and the version split</h3>
+<p>RFC 9110 defines HTTP semantics independent of version (9112 for the
+/1.1 wire format, 9113 for /2, 9114 for /3). It's where "what does GET
+actually promise" (safe, idempotent, cacheable) and "what does a 3xx
+mean" live. Read it as the contract your proxy must not violate when it
+rewrites or forwards a request — e.g. forwarding a POST retry when the
+server never confirmed idempotency breaks the contract. The versions
+differ in <em>how bytes are framed</em>, not in what a request means; a
+proxy routinely accepts HTTP/2 from clients and speaks HTTP/1.1 to
+upstreams, translating between framings while preserving semantics (<a href="17-http2.html"><code>17-http2.md</code></a>).</p>
+<h3 id="a-message-is-a-start-line-headers-and-an-optional-body">A
+message is a start line, headers, and an optional body</h3>
+<pre class="text"><code>GET /search?q=rust HTTP/1.1\r\n             &lt;- request line: method, target, version
+Host: example.com\r\n                       &lt;- headers: Name: value
+Accept: text/html\r\n
+\r\n                                        &lt;- blank line ends the header section
+(body, if any)</code></pre>
+<pre class="text"><code>HTTP/1.1 200 OK\r\n                         &lt;- status line: version, code, reason
+Content-Type: text/html\r\n
+Content-Length: 1234\r\n
+\r\n
+&lt;1234 bytes&gt;</code></pre>
+<p>Headers are case-insensitive names with ordered, possibly repeated
+values. The body is delimited by <code>Content-Length</code>, by chunked
+coding, or — for a response — by connection close (<a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>
+has the exact rules and their order). HTTP is
+<strong>stateless</strong>: each request carries everything needed to
+answer it, which is what lets a proxy send consecutive requests to
+different backends. The state that exists (sessions, logins) is carried
+in headers such as <code>Cookie</code> and <code>Authorization</code>,
+below.</p>
+<h3 id="targets-host-and-virtual-hosting">Targets, <code>Host</code>,
+and virtual hosting</h3>
+<p>The request <em>target</em> has four forms.
+<strong>origin-form</strong> (<code>/search?q=rust</code>) is the normal
+one sent to a server. <strong>absolute-form</strong>
+(<code>GET http://example.com/x</code>) is what a client sends to a
+<strong>forward</strong> proxy. <strong>authority-form</strong>
+(<code>CONNECT example.com:443</code>) is used only by
+<code>CONNECT</code>, and <strong>asterisk-form</strong>
+(<code>OPTIONS *</code>) addresses the server as a whole. A URL splits
+as <code>scheme://host:port/path?query#fragment</code>; the
+<strong>fragment never reaches the server</strong>.</p>
+<p>Because many sites share one IP and port, HTTP/1.1 <em>requires</em>
+a <code>Host</code> header (HTTP/2 uses <code>:authority</code>) naming
+which site the request is for — this is <strong>virtual
+hosting</strong>, and the basis of <a href="../05-http-stack/12-vhost-routing.html"><code>05-http-stack/12-vhost-routing.md</code></a>.
+A request with no <code>Host</code>, or two conflicting ones, must be
+rejected. A reverse proxy decides routing from <code>Host</code> + path,
+and decides what <code>Host</code> to send to the upstream (preserve the
+client's, or rewrite to the backend's) — a choice backends often depend
+on.</p>
+<h3 id="methods-safety-and-idempotency">Methods, safety, and
+idempotency</h3>
+<p><code>GET</code>/<code>HEAD</code>/<code>OPTIONS</code> are
+<strong>safe</strong> (read-only by contract).
+<code>GET</code>/<code>HEAD</code>/
+<code>PUT</code>/<code>DELETE</code>/<code>OPTIONS</code> are
+<strong>idempotent</strong> (repeating has the same effect as doing it
+once); <code>POST</code>/<code>PATCH</code> generally aren't. This is
+the deciding factor for whether your proxy's retry logic (<a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>) is
+safe to apply automatically or needs an explicit opt-in/idempotency key.
+<code>CONNECT</code> asks the proxy to open a raw TCP tunnel to
+<code>host:port</code> and then relay bytes blindly (how HTTPS passes
+through a forward proxy; the proxy sees only the destination, not the
+content). <code>Upgrade</code> switches the connection to another
+protocol (WebSocket, <a href="../05-http-stack/10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>).</p>
+<h3 id="status-codes-the-classes-and-the-ones-that-bite">Status codes:
+the classes, and the ones that bite</h3>
+<p><code>1xx</code> informational (<code>100 Continue</code>,
+<code>101 Switching Protocols</code>), <code>2xx</code> success,
+<code>3xx</code> redirect, <code>4xx</code> the client erred,
+<code>5xx</code> the server erred. Worth knowing exactly:</p>
+<ul>
+<li><code>200</code> OK; <code>201</code> Created; <code>204</code> No
+Content (no body, ever); <code>206</code> Partial Content (answer to a
+<code>Range</code> request).</li>
+<li><strong>Redirects</strong>: <code>301</code>/<code>302</code> are
+ambiguous about whether a <code>POST</code> becomes a <code>GET</code>;
+the precise ones are <code>307</code> (temporary) and <code>308</code>
+(permanent), which <strong>preserve the method and body</strong>.
+<code>304 Not Modified</code> is not a redirect — it means "your cached
+copy is still good."</li>
+<li><code>400</code> malformed request; <code>401</code> unauthenticated
+(send credentials); <code>403</code> authenticated but forbidden;
+<code>404</code>; <code>408</code> request took too long to arrive;
+<code>413</code> body too large; <code>414</code> URI too long;
+<code>431</code> headers too large; <code>429</code> too many
+requests.</li>
+<li><code>500</code> server bug; <code>501</code> not implemented;
+<code>502</code>/<code>503</code>/<code>504</code> below.</li>
+</ul>
+<p>Most status codes a proxy <em>generates</em> are about the proxy
+layer itself, not the backend: <code>502 Bad Gateway</code> (upstream
+unreachable/invalid response), <code>503 Service Unavailable</code> (no
+healthy upstream, or deliberate load-shedding),
+<code>504 Gateway Timeout</code> (upstream too slow),
+<code>429 Too Many Requests</code> (rate limit, see <a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>).
+Returning <code>500</code> for these is a common beginner mistake — it
+hides whether the failure was your proxy's or the backend's. Status
+codes <code>204</code>, <code>304</code> and every response to
+<code>HEAD</code> carry no body even if <code>Content-Length</code> is
+present — a proxy that waits for a body that will never come hangs the
+connection.</p>
+<h3 id="validators-conditional-requests-and-ranges">Validators,
+conditional requests, and ranges</h3>
+<p>A response can carry a <strong>validator</strong>: <code>ETag</code>
+(an opaque version tag) and/or <code>Last-Modified</code>. A client
+revalidating sends <code>If-None-Match: "&lt;etag&gt;"</code> or
+<code>If-Modified-Since</code>; if unchanged, the server answers
+<code>304</code> with no body, saving the transfer. The same machinery
+protects writes (<code>If-Match</code> stops a lost update).
+<code>Cache-Control</code> (<code>max-age</code>, <code>no-store</code>,
+<code>private</code>, ...) says how long and by whom a response may be
+reused — a proxy cache's whole rulebook (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>).
+<code>Range: bytes=0-999</code> asks for part of a resource; the server
+replies <code>206</code> with <code>Content-Range</code>, enabling
+resumable downloads and video seeking (<a href="../05-http-stack/06-static.html"><code>05-http-stack/06-static.md</code></a>).
+<code>Vary</code> lists the request headers that changed the response
+(e.g. <code>Accept-Encoding</code>), and must be respected or a cache
+serves the wrong variant.</p>
+<h3 id="content-negotiation-and-encoding">Content negotiation and
+encoding</h3>
+<p><code>Accept</code>/<code>Accept-Language</code>/<code>Accept-Encoding</code>
+let the client state preferences; <code>Content-Type</code> (with
+<code>charset</code>) and <code>Content-Encoding: gzip|br|zstd</code>
+describe the body (<a href="../05-http-stack/07-compression.html"><code>05-http-stack/07-compression.md</code></a>).
+<strong><code>Content-Encoding</code> is end-to-end</strong> (the body
+is compressed as a whole and decompressed by the final client), whereas
+<strong><code>Transfer-Encoding</code> is hop-by-hop</strong> (applies
+to this one connection only). Confusing them is how a proxy
+double-compresses or corrupts a body.</p>
+<h3
+id="state-on-top-of-a-stateless-protocol-cookies-and-credentials">State
+on top of a stateless protocol: cookies and credentials</h3>
+<p>The server sets
+<code>Set-Cookie: sid=abc; HttpOnly; Secure; SameSite=Lax; Max-Age=3600</code>;
+the client returns <code>Cookie: sid=abc</code> on matching requests. A
+proxy must forward multiple <code>Set-Cookie</code> headers
+<em>separately</em> (they cannot be comma-joined — the one header that
+breaks the "repeated headers fold into a comma list" rule).
+<code>Authorization: Bearer &lt;token&gt;</code> or
+<code>Basic &lt;base64&gt;</code> carries credentials (<a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>);
+<code>WWW-Authenticate</code> is the <code>401</code> challenge. A
+caching proxy must never serve a response personalized by
+<code>Authorization</code> or <code>Cookie</code> to a different user
+(<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>).</p>
+<h3 id="headers-hop-by-hop-vs-end-to-end">Headers: hop-by-hop vs
+end-to-end</h3>
+<p><code>Connection</code>, <code>Keep-Alive</code>,
+<code>Transfer-Encoding</code>, <code>TE</code>, <code>Upgrade</code>,
+<code>Proxy-Authenticate</code> and <code>Proxy-Authorization</code> are
+hop-by-hop — a proxy must strip/regenerate them per hop, never blindly
+forward them, and must also strip any header <em>named</em> in
+<code>Connection:</code>. Everything else is end-to-end and should pass
+through mostly untouched (aside from
+<code>X-Forwarded-*</code>/<code>Forwarded</code>/<code>Via</code>
+additions). Forwarding a hop-by-hop header verbatim to the next hop is a
+classic proxy bug (<a href="../05-http-stack/03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>).</p>
+<pre class="rust"><code>const HOP_BY_HOP: &amp;[&amp;str] = &amp;[
+    &quot;connection&quot;, &quot;keep-alive&quot;, &quot;proxy-authenticate&quot;,
+    &quot;proxy-authorization&quot;, &quot;te&quot;, &quot;trailers&quot;,
+    &quot;transfer-encoding&quot;, &quot;upgrade&quot;,
+];</code></pre>
+<h3 id="telling-the-backend-who-the-client-was">Telling the backend who
+the client was</h3>
+<p>Once a proxy terminates the connection, the backend sees the
+<em>proxy's</em> IP. <code>X-Forwarded-For: client, proxy1</code>
+(de-facto) and <code>Forwarded: for=...;proto=https</code> (standard)
+pass it on; <code>X-Forwarded-Proto</code>/<code>-Host</code> carry
+scheme and original host. These are plain headers <strong>anyone can
+forge</strong>: a proxy should <em>append</em> to a trusted chain, and
+<strong>overwrite or drop</strong> the header when it comes from an
+untrusted client, or a client can claim any IP to bypass IP filtering or
+rate limits (<a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>).
+At the TCP level the PROXY protocol solves the same problem (<a href="20-proxy-protocol.html"><code>20-proxy-protocol.md</code></a>).</p>
+<h3 id="chunked-transfer-encoding-and-message-framing">Chunked transfer
+encoding and message framing</h3>
+<p>When <code>Content-Length</code> isn't known upfront,
+<code>Transfer-Encoding: chunked</code> frames the body as a series of
+<code>&lt;hex-size&gt;\r\n&lt;data&gt;\r\n</code> chunks ending in a
+zero-size chunk. A message must not specify both
+<code>Content-Length</code> and <code>Transfer-Encoding: chunked</code>
+— RFC 9112 says a recipient must reject or normalize that ambiguity (the
+exact grammar and rule order are in <a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>).
+This is exactly the ambiguity request-smuggling attacks exploit when a
+front-end and back-end parser disagree on which header wins — see <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>.</p>
+<h3
+id="expect-100-continue-and-early-responses"><code>Expect: 100-continue</code>
+and early responses</h3>
+<p>A client about to send a large body may send
+<code>Expect: 100-continue</code> and wait for an interim
+<code>100 Continue</code> before transmitting, so a server can reject on
+headers alone (<code>401</code>, <code>413</code>) without receiving
+gigabytes. A proxy must forward the <code>Expect</code> handshake
+correctly (or answer the <code>100</code> itself) and be ready for the
+server to respond <strong>before the request body has been fully
+read</strong> — it must not assume "read request, then write
+response".</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Use <code>curl -v</code> against a real server and identify, from
+the raw wire output, which response headers are hop-by-hop vs
+end-to-end, and the request/status line, header block and body boundary.
+Then <code>printf</code> the same request to <code>nc</code> by hand and
+compare.</li>
+<li>Send a request with both <code>Content-Length</code> and
+<code>Transfer-Encoding: chunked</code> to a test server you control and
+observe how it's rejected (or isn't — try more than one HTTP
+library).</li>
+<li>Against any static-file server that supports validators and ranges
+(nginx, or a file served from a public CDN), fetch the file with
+<code>curl -sv -o /dev/null</code>, copy its <code>ETag</code>, then
+repeat with <code>-H 'If-None-Match: "&lt;etag&gt;"'</code> to get a
+<code>304</code>, and with <code>curl -r 0-99</code> to get a
+<code>206</code>; read <code>Content-Range</code> and note the body
+sizes.</li>
+<li>Request <code>curl -v --http1.1 http://example.com/</code> and a
+<code>HEAD</code> for the same URL; compare headers, and confirm the
+<code>HEAD</code> response has <code>Content-Length</code> but no
+body.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>,
+implement correct hop-by-hop header stripping for both the request and
+response path, and reject a request with no <code>Host</code> or with
+duplicate conflicting <code>Host</code> headers.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+return <code>502</code>/<code>503</code>/<code>504</code> distinctly for
+"upstream refused connection", "no healthy upstream", and "upstream
+timed out" respectively, append <code>X-Forwarded-For</code> while
+dropping a spoofed incoming one, and read <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+and <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>
+to connect the framing discussion to how a parser must enforce it.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="14-dns.html"><code>01-network/14-dns.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="16-http1-wire-format.html"><code>01-network/16-http1-wire-format.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

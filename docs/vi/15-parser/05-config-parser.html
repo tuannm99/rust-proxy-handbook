@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Config Parser</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/15-parser/05-config-parser.html">English</a></header>
+<main>
+<h1 id="config-parser">Config Parser</h1>
+<p>Áp dụng lexer → parser → AST → visitor vào config format của chính
+một proxy. File này nối <a href="01-lexer.html"><code>15-parser/01-lexer.md</code></a> đến <a href="04-visitor.html"><code>15-parser/04-visitor.md</code></a> với mối
+quan tâm về runtime trong <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="quyết-định-đầu-tiên-bạn-có-thực-sự-cần-viết-một-parser-không">Quyết
+định đầu tiên: bạn có thực sự cần viết một parser không?</h3>
+<p>Với phần lớn proxy, câu trả lời là không — bạn định nghĩa config như
+các struct <code>serde</code> và để
+<code>toml</code>/<code>yaml</code>/<code>json</code> lo việc parse.
+<code>serde</code> cho bạn parsing, deserialization có type-check, và
+error message đủ tốt miễn phí, và <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>
+giả định chính xác điều này. Tự viết một config parser chỉ hợp lý khi
+bạn cần thứ gì đó <code>serde</code> không thể diễn đạt: cú pháp
+directive tùy chỉnh (block <code>location</code> của nginx), include,
+nội suy biến, hay các section điều kiện. Viết parser vì <em>format</em>
+đòi hỏi điều đó, không phải để luyện tập parsing.</p>
+<pre class="rust"><code>#[derive(Deserialize)]           // đây là mặc định — không cần parser nào cả
+struct Config {
+    listen: SocketAddr,
+    upstreams: HashMap&lt;String, Upstream&gt;,
+    routes: Vec&lt;Route&gt;,
+}</code></pre>
+<h3 id="nếu-bạn-tự-viết-pipeline">Nếu bạn tự viết: pipeline</h3>
+<p>Các giai đoạn ghép lại đúng như các file trước mô tả: byte → lexer
+(<a href="01-lexer.html"><code>15-parser/01-lexer.md</code></a>) →
+recursive-descent parser (<a href="02-parser.html"><code>15-parser/02-parser.md</code></a>) → AST nếu
+format có include/nội suy (<a href="03-ast.html"><code>15-parser/03-ast.md</code></a>) → visitor
+validation và lowering (<a href="04-visitor.html"><code>15-parser/04-visitor.md</code></a>) → một
+<code>Config</code> runtime bất biến. Kiểu output mới là toàn bộ vấn đề:
+mọi thứ ở thượng nguồn tồn tại để tạo ra một struct đã validate, bất
+biến duy nhất mà proxy có thể hoán đổi vào.</p>
+<h3 id="validation-là-một-giai-đoạn-tách-biệt-khỏi-parsing">Validation
+là một giai đoạn tách biệt khỏi parsing</h3>
+<p>Parsing trả lời "cái này có well-formed không?"; validation trả lời
+"cái này có <em>coherent</em> không?" — mọi <code>route</code> có gọi
+tên một <code>upstream</code> tồn tại không, port của
+<code>listen</code> có nằm trong khoảng hợp lệ không, có tên server nào
+trùng lặp không. Giữ chúng tách biệt: một lỗi parse là một lỗi cú pháp,
+một lỗi validation là một lỗi ngữ nghĩa, và trộn lẫn chúng tạo ra
+message gây bối rối. Cả hai đều phải mang theo source span (<a href="03-ast.html"><code>15-parser/03-ast.md</code></a>) để người vận hành
+thấy đúng dòng.</p>
+<h3 id="tính-atomic-ràng-buộc-reload-dẫn-dắt-thiết-kế">Tính atomic: ràng
+buộc reload dẫn dắt thiết kế</h3>
+<p><a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>
+yêu cầu một lần reload tệ không bao giờ làm sập proxy — config đang chạy
+tiếp tục phục vụ trong khi cái mới bị từ chối. Điều đó nghĩa là <em>toàn
+bộ</em> pipeline, từ parse qua validation, phải hoàn tất và tạo ra một
+<code>Config</code> runtime được xây dựng đầy đủ trước khi bất cứ thứ gì
+đi vào hoạt động. Không bao giờ mutate config đang sống một cách dần dần
+trong khi parse. Xây cái mới hoàn toàn ở một chỗ riêng; chỉ hoán đổi con
+trỏ khi thành công.</p>
+<pre class="rust"><code>fn reload(text: &amp;str, live: &amp;ArcSwap&lt;Config&gt;) -&gt; Result&lt;(), Vec&lt;ConfigError&gt;&gt; {
+    let next = parse_and_validate(text)?; // tất cả hoặc không gì cả
+    live.store(Arc::new(next));           // hoán đổi atomic, chỉ khi thành công
+    Ok(())
+}</code></pre>
+<p>Gotcha: gom <em>toàn bộ</em> lỗi trước khi return (phục hồi lỗi từ <a href="02-parser.html"><code>15-parser/02-parser.md</code></a>, validation
+nhiều lỗi từ <a href="04-visitor.html"><code>15-parser/04-visitor.md</code></a>). Một
+người vận hành reload một config 500 dòng muốn thấy mọi vấn đề cùng lúc,
+không phải một vòng sửa-một-chạy-lại — nhưng lần reload đó, xét tổng
+thể, vẫn bị từ chối một cách atomic.</p>
+<h3 id="input-dù-ít-đáng-ngờ-hơn-vẫn-cần-giới-hạn">Input dù ít đáng ngờ
+hơn vẫn cần giới hạn</h3>
+<p>Một config file đáng tin cậy hơn một network request, nhưng một file
+bị lỗi hoặc độc hại vẫn nên fail một cách nhẹ nhàng, không làm crash
+thread reload. Giới hạn độ sâu nesting từ <a href="02-parser.html"><code>15-parser/02-parser.md</code></a> cũng áp dụng
+ở đây — một config với cả triệu block lồng nhau phải báo lỗi, không được
+overflow stack và abort process giữa chừng reload.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Định nghĩa config của proxy bạn dưới dạng struct <code>serde</code>
+trước và deserialize từ TOML — đây là baseline của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>. Chỉ
+tiến tới một parser tự viết nếu bạn thêm một tính năng
+<code>serde</code> không thể diễn đạt.</li>
+<li>Nếu bạn tự viết: ráp toàn bộ pipeline từ <a href="01-lexer.html"><code>15-parser/01-lexer.md</code></a> đến <a href="04-visitor.html"><code>04-visitor.md</code></a> tạo ra một
+<code>Config</code> runtime bất biến, và giữ lỗi parse và lỗi validation
+là các kiểu tách biệt.</li>
+<li>Implement reload atomic với <code>arc-swap</code>: xây config mới
+hoàn toàn trước khi hoán đổi, và chứng minh bằng một test rằng một
+config fail validation để config đang sống nguyên vẹn và vẫn đang phục
+vụ.</li>
+<li>Làm cho reload báo cáo mọi lỗi cùng lúc: đưa vào một config có một
+lỗi cú pháp, một tham chiếu upstream chưa định nghĩa, và một directive
+trùng lặp, xác nhận cả ba đều quay lại trong một lần gọi, mỗi cái kèm
+theo dòng của nó.</li>
+<li>Đưa vào một config lồng nhau bệnh hoạn và xác nhận thread reload trả
+về một lỗi thay vì abort process — rồi nối reload này vào <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> và chạy nó dưới traffic của <a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>
+để xác nhận request đang xử lý dở không bao giờ bị rớt bởi một lần
+reload.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="04-visitor.html"><code>15-parser/04-visitor.md</code></a> · <a href="00-README.html">Mục lục</a></p>
+
+</main>
+</body>
+</html>

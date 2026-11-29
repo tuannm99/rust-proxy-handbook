@@ -14,3 +14,13 @@ them yourself as you work through the handbook.
 cargo check --workspace   # confirm everything still builds
 cargo run -p tcp-server
 ```
+
+## HTML version
+
+`docs/` holds a static HTML build of `instruction/` (`docs/en/`) and `instruction-vi/` (`docs/vi/`). Regenerate it after editing any Markdown:
+
+```bash
+python3 scripts/build_html.py --repo-url https://github.com/tuannm99/rust-proxy-handbook/blob/master
+```
+
+Needs `pandoc`. Add `--serve` to preview on http://localhost:8000.

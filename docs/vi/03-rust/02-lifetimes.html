@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lifetimes</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/02-lifetimes.html">English</a></header>
+<main>
+<h1 id="lifetimes">Lifetimes</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="lifetime-elision-và-annotation-rõ-ràng">Lifetime elision và
+annotation rõ ràng</h3>
+<p>Lifetime là những nhãn chỉ tồn tại lúc compile. Borrow checker dùng
+chúng để chứng minh một reference không bao giờ sống lâu hơn thứ nó trỏ
+tới. Chúng không để lại dấu vết nào lúc chạy. Các quy tắc elision đã lo
+hầu hết các trường hợp phổ biến (một input reference thì output borrow
+từ nó; method <code>&amp;self</code> thì output borrow từ
+<code>self</code>), nên bạn thường chỉ phải viết <code>'a</code> khi một
+hàm hoặc struct liên hệ <em>nhiều</em> borrow độc lập với nhau.</p>
+<pre class="rust"><code>struct RequestView&lt;&#39;a&gt; {
+    method: &amp;&#39;a [u8],
+    path: &amp;&#39;a [u8],
+}
+
+fn view&lt;&#39;a&gt;(buf: &amp;&#39;a [u8]) -&gt; RequestView&lt;&#39;a&gt; { RequestView { method: buf, path: buf } }</code></pre>
+<h3 id="struct-giữ-borrowed-data">Struct giữ borrowed data</h3>
+<p>Một struct có lifetime parameter không thể sống lâu hơn dữ liệu nó
+borrow, và compiler kiểm tra điều này ở mọi chỗ struct được dùng. Nhờ đó
+một <code>RequestView&lt;'a&gt;</code> zero-copy (như trên) vẫn an toàn:
+bạn không thể trả nó về hay cất nó ở nơi nào sống lâu hơn read buffer
+gốc.</p>
+<p>Gotcha: đây cũng là lý do zero-copy parser và self-referential state
+không đi chung với nhau. Một struct không thể vừa giữ một buffer vừa giữ
+một borrow vào chính buffer đó, dưới dạng hai field cạnh nhau. Borrow ấy
+sẽ phải trỏ vào một field của chính struct chứa nó, và mô hình ownership
+của Rust cấm điều này nếu không có thêm một lớp gián tiếp. Có hai cách:
+dùng <code>Pin</code> (xem <a href="06-pin.html"><code>03-rust/06-pin.md</code></a>), hoặc đơn giản hơn
+là lưu một offset hay <code>Range&lt;usize&gt;</code> thay cho
+<code>&amp;[u8]</code>. Cách thứ hai là cách phần lớn zero-copy parser
+trong production đang dùng.</p>
+<h3 id="lifetime-với-async">Lifetime với async</h3>
+<p>Các điểm <code>.await</code> là nơi lifetime gây rắc rối nhiều nhất
+trong một proxy. Một <code>async fn</code> được compiler biến thành một
+state machine, và state machine đó phải giữ mọi thứ còn sống qua một
+<code>.await</code>, kể cả các borrow. Nếu nó còn phải là
+<code>'static</code> (đúng với mọi thứ bạn đưa vào
+<code>tokio::spawn</code>), nó không được giữ borrow của bất cứ thứ gì
+sống ngắn hơn chính task đó.</p>
+<pre class="rust"><code>async fn handle(buf: &amp;[u8]) { /* ... */ } // fine to call and .await inline
+
+// but you CANNOT do:
+// tokio::spawn(handle(&amp;local_buf)); // error: `local_buf` does not live long enough</code></pre>
+<p>Cách sửa gần như luôn là để task được spawn <strong>sở hữu</strong>
+dữ liệu của nó (<code>Vec&lt;u8&gt;</code>, <code>Bytes</code> hoặc
+<code>Arc&lt;T&gt;</code>) thay vì borrow. Xem <a href="04-sync.html"><code>03-rust/04-sync.md</code></a> về
+<code>Arc</code>, và <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+về <code>bytes::Bytes</code> (một owned buffer clone rất rẻ, và là cách
+sửa chuẩn cho đúng vấn đề này trong hệ sinh thái hyper).</p>
+<h3 id="hrtb-và-trait-object-ngắn-gọn">HRTB và trait object (ngắn
+gọn)</h3>
+<p><code>for&lt;'a&gt; Fn(&amp;'a T) -&gt; ...</code> (higher-ranked
+trait bound, viết tắt HRTB) xuất hiện khi bạn lưu một closure hoặc trait
+object phải chạy được với <em>bất kỳ</em> lifetime nào do caller chọn,
+chứ không chỉ một lifetime cố định. Ví dụ: một middleware trait có
+method <code>handle</code> nhận <code>&amp;Request</code>, với lifetime
+thay đổi theo từng lần gọi. Bạn không phải viết thứ này thường xuyên,
+nhưng hãy nhận ra cú pháp này khi compiler báo "higher-ranked lifetime
+error" trong lúc bạn xây hệ thống plugin/middleware (<a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Lấy <code>RequestView&lt;'a&gt;</code> từ bài tập của
+01-ownership.md, rồi viết một phiên bản cố trả về
+<code>RequestView</code> sau khi buffer nguồn đã bị drop. Compiler phải
+từ chối nó.</li>
+<li>Tái cấu trúc một hàm đang borrow buffer thành một hàm sở hữu
+<code>bytes::Bytes</code>. Trong một comment, giải thích khi nào mỗi
+cách là hợp lý cho một type request/response đi qua <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>.</li>
+<li>Tạo ra lỗi "does not live long enough" từ một borrow đi qua
+<code>tokio::spawn</code>, rồi sửa theo ba cách: clone thành owned type,
+bọc trong <code>Arc</code>, và tái cấu trúc để không cần spawn.</li>
+<li>Viết một struct cố tình không compile vì nó giữ một buffer và một
+slice <code>&amp;[u8]</code> trỏ vào chính buffer đó, dưới dạng hai
+field cạnh nhau. Đọc lỗi, rồi liên hệ nó với <a href="06-pin.html"><code>03-rust/06-pin.md</code></a>.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-ownership.html"><code>03-rust/01-ownership.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-unsafe.html"><code>03-rust/03-unsafe.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Async/Future</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/03-rust/05-async.html">Tiếng Việt</a></header>
+<main>
+<h1 id="asyncfuture">Async/Future</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-future-trait">The <code>Future</code> trait</h3>
+<p>An <code>async fn</code> is sugar for a function returning
+<code>impl Future&lt;Output = T&gt;</code>. <code>Future</code> has one
+required method,
+<code>poll(self: Pin&lt;&amp;mut Self&gt;, cx: &amp;mut Context) -&gt; Poll&lt;T&gt;</code>,
+which returns <code>Poll::Ready(value)</code> or
+<code>Poll::Pending</code>. Nothing runs until something calls
+<code>poll</code> — a <code>Future</code> on its own is an inert state
+machine, not a scheduled unit of work. This is why an async function
+body doesn't execute at all until it's <code>.await</code>ed or
+spawned.</p>
+<pre class="rust"><code>async fn fetch(id: u64) -&gt; Response { /* ... */ }
+
+let fut = fetch(1); // nothing has run yet — fut is just a value
+let resp = fut.await; // NOW it runs, possibly suspending at internal .await points</code></pre>
+<h3 id="asyncawait-desugaring-and-state-machines">async/await desugaring
+and state machines</h3>
+<p>The compiler turns an <code>async fn</code>'s body into an anonymous
+struct implementing <code>Future</code>, with one enum variant per
+suspension point (<code>.await</code>) — each variant holds exactly the
+local variables still needed after that point. This is why the future's
+size is fixed at compile time and why locals held across
+<code>.await</code> must satisfy whatever bounds the future needs
+(usually <code>Send</code>, if you plan to <code>tokio::spawn</code> it)
+— see <a href="02-lifetimes.html"><code>03-rust/02-lifetimes.md</code></a>
+for what breaks when a borrow is one of those held-across-await
+locals.</p>
+<h3 id="cooperative-scheduling-and-blocking">Cooperative scheduling and
+blocking</h3>
+<p>Tokio's executor is cooperative: a task runs until it returns
+<code>Poll::Pending</code> (usually because it's waiting on I/O) or
+finishes — it never gets preempted mid-poll. Calling a <em>blocking</em>
+function (<code>std::thread::sleep</code>, synchronous file I/O, a
+CPU-heavy loop) inside an async fn stalls the entire worker thread,
+starving every other task scheduled on it. This is one of the most
+common real-world tokio bugs in a proxy: one connection doing
+synchronous DNS or disk I/O silently stalls unrelated connections
+sharing that thread.</p>
+<pre class="rust"><code>// WRONG in async code: blocks the whole worker thread
+std::thread::sleep(std::time::Duration::from_secs(1));
+
+// RIGHT: yields control back to the executor while waiting
+tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+// For unavoidable blocking work (sync I/O, heavy CPU):
+tokio::task::spawn_blocking(|| { /* do_blocking_work() */ });</code></pre>
+<h3 id="cancellation-drop-is-cancel">Cancellation: drop is cancel</h3>
+<p>Dropping a <code>Future</code> before it resolves cancels it
+immediately, at whatever <code>.await</code> point it was suspended at —
+there is no cleanup callback beyond normal <code>Drop</code>.
+<code>tokio::select!</code> and timeouts
+(<code>tokio::time::timeout</code>) rely entirely on this: the "losing"
+branch's future is simply dropped. This means async code must be written
+so that being dropped mid-operation never leaves shared state
+inconsistent — e.g. a half-sent request to an upstream needs to either
+fully commit or be safely abandoned, not leave a connection in
+limbo.</p>
+<pre class="rust"><code>tokio::select! {
+    resp = upstream_call() =&gt; handle(resp),
+    _ = tokio::time::sleep(std::time::Duration::from_secs(5)) =&gt; handle_timeout(),
+}
+// if the timeout branch wins, upstream_call()&#39;s future is dropped mid-flight</code></pre>
+<p>Gotcha: a dropped future does not mean the underlying OS-level
+operation (e.g. an in-flight write syscall) is un-done — cancellation is
+cooperative at the Rust level, not at the kernel level. See <a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a> for
+what this means for retry safety (idempotency).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Read the desugared state-machine shape by hand: write a
+2-<code>.await</code> async fn, then sketch the enum the compiler would
+generate for it (which locals live in which variant).</li>
+<li>Reproduce a stalled-executor bug on purpose: call
+<code>std::thread::sleep</code> inside an async task on a
+single-worker-thread runtime while another task tries to make progress;
+observe the stall, then fix it with <code>tokio::time::sleep</code> or
+<code>spawn_blocking</code>.</li>
+<li>Build a <code>tokio::select!</code> with a real operation racing a
+timeout; confirm via a <code>Drop</code> impl on a guard type that the
+losing branch is actually dropped/cancelled.</li>
+<li>In a scratch project (not part of this workspace — there's no
+dedicated lab for a hand-rolled executor here), implement the
+<code>Future</code> trait by hand for a simple timer type
+(<code>poll</code> returns <code>Pending</code> until a deadline,
+<code>Ready(())</code> after), then drive it with your own executor
+instead of tokio's.</li>
+<li>In that same scratch executor, implement a <code>Waker</code> (via
+<code>std::task::Wake</code> or <code>RawWakerVTable</code>) and a
+single run-queue executor that polls a task only when its waker is
+called — this is the mechanism <a href="../04-runtime/02-waker.html"><code>04-runtime/02-waker.md</code></a>
+and tokio's reactor both build on.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="04-sync.html"><code>03-rust/04-sync.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="06-pin.html"><code>03-rust/06-pin.md</code></a> →</p>
+
+</main>
+</body>
+</html>

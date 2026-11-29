@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP Keep-Alive &amp; Connection Reuse</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/05-http-stack/05-keepalive.html">Tiếng Việt</a></header>
+<main>
+<h1 id="http-keep-alive--connection-reuse">HTTP Keep-Alive &amp;
+Connection Reuse</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="persistent-connections">Persistent connections</h3>
+<p>In HTTP/1.0, every request opened a new TCP connection by default —
+expensive given the TCP handshake (<a href="../01-network/12-tcp.html"><code>01-network/12-tcp.md</code></a>)
+and, for HTTPS, a full TLS handshake too (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>).
+HTTP/1.1 makes connections persistent by default: after a response, the
+same connection stays open for the next request unless either side sends
+<code>Connection: close</code>.</p>
+<h3 id="hop-by-hop-headers-what-a-proxy-must-strip">Hop-by-hop headers:
+what a proxy must strip</h3>
+<p>Keep-alive state is per connection, and so is a whole set of headers
+that describe it — <code>Connection</code>, <code>Keep-Alive</code>,
+<code>Transfer-Encoding</code>, <code>TE</code>, <code>Trailer</code>,
+<code>Upgrade</code>, <code>Proxy-*</code>. A proxy terminates one
+connection and opens another, so it must regenerate these rather than
+forward them; forwarding <code>Transfer-Encoding</code> in particular is
+one of the standard ways to manufacture a request-smuggling
+vulnerability (<a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>).</p>
+<p>See <a href="03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>
+— including the part where <code>Connection</code> names
+<em>additional</em> headers to strip, and why the strip has to happen
+before your own trusted headers are applied.</p>
+<h3 id="pipelining-and-why-its-effectively-dead">Pipelining (and why
+it's effectively dead)</h3>
+<p>Pipelining means sending multiple requests on a connection without
+waiting for each response — allowed by the spec but responses must still
+come back strictly in order (head-of-line blocking), and a single
+misbehaving intermediary in the path can corrupt the stream. Essentially
+no production HTTP/1.1 client pipelines anymore; HTTP/2's multiplexed
+streams (<a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>)
+solve the same problem correctly instead.</p>
+<p>Gotcha: "no client pipelines" is not a reason for your
+<em>server</em> side to mishandle it. If bytes for a second request
+arrive while you're still responding to the first, the safe behaviors
+are to handle them in order or to close the connection — never to
+interleave responses, and never to discard buffered bytes silently. A
+parser that drops them is how a smuggled request disappears from your
+logs while still reaching the upstream.</p>
+<h3 id="connection-pooling-to-upstreams">Connection pooling to
+upstreams</h3>
+<p>A reverse proxy talking to upstreams (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>)
+should reuse connections rather than opening a new one per client
+request — pool a set of idle-but-open connections per upstream, hand one
+out per request, return it to the pool when the response completes (only
+if the response was framed unambiguously and the connection wasn't
+marked <code>close</code>).</p>
+<pre class="rust"><code>// sketch: a bounded per-upstream connection pool
+struct Pool {
+    idle: VecDeque&lt;Connection&gt;,
+    max_idle: usize,
+    max_idle_time: Duration, // evict connections idle longer than this
+}</code></pre>
+<p>Pool sizing, the dead-connection race, and when retrying on a fresh
+connection is safe are covered in depth in <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+— this file is about the connection <em>lifecycle</em> on both sides of
+the proxy.</p>
+<p>Gotcha: never return a connection to the pool whose response framing
+you weren't certain about — an unexpected EOF, a length mismatch, a
+parse anomaly. Whatever is left in that connection's buffer becomes the
+next request's prefix, which is exactly the desync in <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>.
+When in doubt, close it; a discarded connection costs one handshake, a
+poisoned one costs a security incident.</p>
+<h3 id="idle-timeout-tuning">Idle timeout tuning</h3>
+<p>Two independent timeouts matter: how long the proxy keeps a client
+connection open with no requests (too long wastes fds/memory on idle
+clients; too short causes needless reconnects), and how long it keeps a
+pooled upstream connection open with no traffic (must be shorter than
+the upstream's own idle timeout, or the proxy will hand out a connection
+the upstream already silently closed — a classic "connection reset"
+bug).</p>
+<p>Gotcha: the client-side idle timeout must not apply to connections
+that are legitimately long-lived and quiet by design — an idle WebSocket
+(<a href="10-websocket.html"><code>05-http-stack/10-websocket.md</code></a>),
+a server-streaming gRPC call (<a href="11-grpc.html"><code>05-http-stack/11-grpc.md</code></a>), an SSE
+stream. Applying a 60-second "no new request" timeout to those kills
+working connections on a timer, and the resulting bug reports ("it
+disconnects every minute") are a well-worn genre. Timeouts must be per
+connection <em>mode</em>, not global.</p>
+<h3 id="bounding-connection-lifetime-not-just-idleness">Bounding
+connection lifetime, not just idleness</h3>
+<p>A connection that stays busy never hits an idle timeout and can live
+forever — which causes two problems worth a deliberate
+<code>max_requests</code> and/or max-lifetime cap:</p>
+<ul>
+<li><strong>It never rebalances.</strong> Scale the upstream pool out
+(<a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>)
+and existing long-lived connections keep going to the hosts they were
+pinned to; the new capacity gets only new connections. A lifetime cap is
+what eventually redistributes load.</li>
+<li><strong>Per-connection state accumulates.</strong> Buffers grow to
+the largest request ever seen on that connection, allocator arenas
+fragment (<a href="../14-memory/06-fragmentation.html"><code>14-memory/06-fragmentation.md</code></a>).
+Recycling connections periodically bounds it.</li>
+</ul>
+<p>nginx spells these <code>keepalive_requests</code> and
+<code>keepalive_time</code>; both default to finite values for exactly
+these reasons.</p>
+<h3 id="detecting-a-connection-the-peer-already-closed">Detecting a
+connection the peer already closed</h3>
+<p>TCP doesn't tell you a peer closed an idle connection until you try
+to use it (or a keepalive probe fires). A pool must handle "I checked
+out a connection but writing to it failed immediately" by retrying on a
+fresh connection rather than surfacing the error to the client — tie
+this to <a href="../06-proxy/05-retry.html"><code>06-proxy/05-retry.md</code></a>.</p>
+<p>Gotcha: TCP keepalive (<code>SO_KEEPALIVE</code>) is not this. Its
+defaults are measured in <em>hours</em> (<code>tcp_keepalive_time</code>
+is 7200 seconds on Linux), so out of the box it detects nothing on the
+timescale you care about. It's useful when tuned down to minutes for
+detecting dead peers behind a NAT or firewall that dropped state
+silently — but it is not a substitute for application-level idle
+timeouts or for handling a failed write on checkout.</p>
+<h3 id="closing-a-connection-without-dropping-a-request">Closing a
+connection without dropping a request</h3>
+<p>There's an unavoidable race: you decide to close an idle keep-alive
+connection at the same moment the client sends a new request on it. The
+client's request is already in flight; your <code>FIN</code> and their
+bytes cross on the wire, and they see a reset for a request the server
+never processed.</p>
+<p>The mitigation on the response path is to announce it in advance —
+send <code>Connection: close</code> on the <em>last</em> response you
+intend to serve, so the client knows not to reuse the connection rather
+than finding out by failure. HTTP/2 solves it properly with
+<code>GOAWAY</code>, which names the last stream ID the server will
+process, letting the client retry anything above it safely (<a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>);
+this is also the mechanism graceful shutdown depends on (<a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>).</p>
+<p>Gotcha: clients still race, and some don't honor
+<code>Connection: close</code> promptly. A request that fails on a
+<em>reused idle</em> connection with zero bytes of response received is
+the one case where even a non-idempotent retry is conventionally treated
+as safe — see <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+for why that convention exists and where it stops being safe.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a>,
+verify with <code>tcpdump</code> or connection logging that two
+sequential requests from one client reuse one TCP connection.
+<strong>Done when</strong> you see one handshake for two requests, and
+<code>Connection: close</code> produces a <code>FIN</code> after the
+response.</li>
+<li>Work through <a href="03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>'s
+exercises. <strong>Done when</strong> hop-by-hop headers are stripped in
+one early stage and framing headers are regenerated from the body you
+actually send.</li>
+<li>Add per-mode timeouts: an idle timeout for normal keep-alive
+connections that does <em>not</em> apply to upgraded or streaming ones.
+<strong>Done when</strong> an idle keep-alive connection is closed on
+schedule and an idle WebSocket on the same server survives
+indefinitely.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+build the per-upstream pool with idle eviction. <strong>Done
+when</strong> pooled connections older than the threshold are closed,
+and the pool never exceeds its configured maximum under load.</li>
+<li>Simulate the upstream silently closing a pooled idle connection
+(close it out of band, then send a request). <strong>Done when</strong>
+the proxy detects the failed write and retries on a fresh connection
+instead of surfacing an error to the client.</li>
+<li>Add <code>max_requests</code> and max-lifetime caps on pooled
+connections. <strong>Done when</strong> adding a new upstream
+mid-load-test results in traffic shifting to it within the lifetime
+window, rather than only new connections finding it.</li>
+<li>Add <code>Connection: close</code> on the final response before a
+planned close. <strong>Done when</strong> a test that repeatedly idles
+out connections under concurrent load produces zero client-visible
+errors — run it first without the announcement and count the failures,
+so you know the race is real.</li>
+<li>Measure reuse's effect: compare pooled vs one-connection-per-request
+under <a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>.
+<strong>Done when</strong> you have p50/p99 numbers for both, over plain
+HTTP and TLS separately (the TLS gap is where the real win is).</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="04-router.html"><code>05-http-stack/04-router.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="06-static.html"><code>05-http-stack/06-static.md</code></a> →</p>
+
+</main>
+</body>
+</html>

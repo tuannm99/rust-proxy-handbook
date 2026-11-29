@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LFU (Least Frequently Used)</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/lfu.html">English</a></header>
+<main>
+<h1 id="lfu-least-frequently-used">LFU (Least Frequently Used)</h1>
+<p><a href="lru.html"><code>13-algorithms/lru.md</code></a> nói về
+eviction dựa trên recency và điểm mù của nó trước các lượt scan. File
+này nói về giải pháp thay thế dựa trên frequency và vì sao nó không phải
+một bản thay thế đơn giản.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ý-tưởng-cơ-bản-và-cái-giá-của-implementation-ngây-thơ">Ý tưởng
+cơ bản, và cái giá của implementation ngây thơ</h3>
+<p>LFU evict entry có số lần truy cập thấp nhất, dựa trên lý thuyết rằng
+các item được dùng thường xuyên đáng giữ hơn các item mới được dùng gần
+đây. Implementation ngây thơ — một hash map ánh xạ tới một số đếm, và
+một lượt quét tuyến tính để tìm giá trị nhỏ nhất khi evict — là O(n) cho
+mỗi lần evict, đây là lý do LFU có tiếng là chậm hơn LRU.</p>
+<h3 id="lfu-o1-hai-tầng-cấu-trúc-liên-kết">LFU O(1): hai tầng cấu trúc
+liên kết</h3>
+<p>Cách xây O(1) chuẩn (Ketan Shah và cộng sự) giữ một danh sách liên
+kết đôi các bucket theo <em>frequency</em>, mỗi bucket giữ một danh sách
+liên kết đôi các key hiện đang ở frequency đó:</p>
+<pre class="rust"><code>struct FreqNode&lt;K&gt; {
+    freq: u64,
+    keys: std::collections::HashSet&lt;K&gt;, // hoặc một intrusive list, để remove O(1)
+    prev: Option&lt;usize&gt;,
+    next: Option&lt;usize&gt;, // chỉ số arena, như trong lru.md — cùng lý do áp dụng
+}</code></pre>
+<p>Một hit gỡ key khỏi bucket frequency hiện tại của nó, tăng số đếm, và
+insert nó vào bucket cho số đếm mới (tạo bucket đó nếu chưa tồn tại,
+ngay sau bucket cũ trong danh sách). Eviction gỡ một key khỏi bucket
+frequency ở <em>đầu</em> (số đếm thấp nhất hiện có) — không bao giờ
+quét. Cả hai thao tác đều O(1) khấu hao, cùng lớp độ phức tạp với LRU,
+với cái giá là một cấu trúc phức tạp hơn và nhiều bookkeeping hơn cho
+mỗi lần truy cập.</p>
+<h3 id="vấn-đề-mà-lru-không-có-stale-winner">Vấn đề mà LRU không có:
+stale winner</h3>
+<p>Số đếm của LFU chỉ có thể tăng (ở dạng thuần như trên), nên một item
+cực kỳ phổ biến hôm qua và không bao giờ bị chạm tới nữa vẫn giữ số đếm
+cao mãi mãi và trên thực tế không thể bị evict — nó bóp nghẹt các item
+đang phổ biến <em>ngay bây giờ</em>. Đây là ảnh gương của lỗ hổng scan
+của LRU: LRU quên hoàn toàn frequency, LFU thuần không bao giờ quên
+nó.</p>
+<p>Cách giảm thiểu là <strong>aging/decay</strong>: định kỳ giảm một nửa
+mọi số đếm (hoặc decay theo cấp số nhân theo chu kỳ, hoặc ở mỗi lần truy
+cập thứ N), để độ phổ biến cũ phai đi và độ phổ biến mới có thể cạnh
+tranh công bằng. Điều này biến LFU thuần thành một xấp xỉ của "frequency
+trong một cửa sổ gần đây" thay vì "frequency từ trước tới giờ," đây gần
+như luôn là thứ bạn thực sự muốn trong một cache.</p>
+<h3 id="vì-sao-cache-production-không-ship-lfu-thuần">Vì sao cache
+production không ship LFU thuần</h3>
+<p>Giữa độ phức tạp của danh sách bucket và bài toán tuning aging, LFU
+thuần hiếm khi được dùng nguyên bản trong cache production. Hai hướng
+sửa nó theo cách khác nhau:</p>
+<ul>
+<li><strong>ARC</strong> (<a href="arc.html"><code>13-algorithms/arc.md</code></a>) theo dõi cả recency
+lẫn frequency và tự động điều chỉnh tỉ lệ giữa chúng, không cần một núm
+decay thủ công.</li>
+<li><strong>TinyLFU</strong> (<a href="tinylfu.html"><code>13-algorithms/tinylfu.md</code></a>) giữ <em>ý
+tưởng</em> frequency nhưng thay bộ đếm chính xác bằng một count-min
+sketch xác suất (<a href="count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>)
+có sẵn cơ chế aging định kỳ, và chỉ dùng nó như một bộ lọc
+<em>admission</em> đứng trước một cấu trúc chính đơn giản hơn nhiều
+(thường dựa trên LRU) thay vì làm chính sách eviction cho toàn bộ
+cache.</li>
+</ul>
+<p>Gotcha: đừng tự viết tay LFU trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> — nó ở đây để bạn nhận ra sự
+đánh đổi bằng tên gọi và hiểu ARC với TinyLFU thực sự đang cải thiện
+điều gì. Các hệ thống production (<code>moka</code>, Caffeine) dùng các
+thiết kế dẫn xuất từ TinyLFU, không phải LFU thuần, chính vì lý do stale
+ở trên.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>,
+implement cấu trúc LFU O(1) (danh sách bucket frequency chứa danh sách
+key) đứng sau cùng một trait eviction bạn đã dùng cho LRU.</li>
+<li>Cố tình tái tạo bug stale: làm một key cực kỳ phổ biến, ngừng chạm
+vào nó, rồi làm ngập cache bằng một working set khác, liên tục thay đổi
+— xác nhận key stale đó không bao giờ bị evict dù đã nguội, và đo mức
+giảm hit-rate so với LRU trên cùng trace.</li>
+<li>Thêm việc giảm một nửa số đếm định kỳ (aging) và chạy lại cùng
+trace; xác nhận key stale cuối cùng trở nên có thể evict được và hit
+rate phục hồi.</li>
+<li>So sánh độ phức tạp implementation và tính đúng đắn của eviction với
+LRU dựa trên arena từ <a href="lru.html"><code>13-algorithms/lru.md</code></a> trên cùng một bộ
+benchmark, và viết ra, một cách cụ thể, dạng workload nào (tập hot ổn
+định so với độ phổ biến thay đổi so với scan one-shot) thiên về chính
+sách nào.</li>
+</ol>
+
+</main>
+</body>
+</html>

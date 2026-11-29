@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARC (Adaptive Replacement Cache)</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/13-algorithms/arc.html">Tiếng Việt</a></header>
+<main>
+<h1 id="arc-adaptive-replacement-cache">ARC (Adaptive Replacement
+Cache)</h1>
+<p><a href="lru.html"><code>13-algorithms/lru.md</code></a> and <a href="lfu.html"><code>13-algorithms/lfu.md</code></a> each capture one
+signal — recency or frequency — and each has a workload that defeats it
+(LRU: one-shot scans; LFU: stale winners). ARC's pitch is that it
+doesn't make you pick: it tracks both and <em>adapts</em> the balance
+between them online, based on which one is actually producing hits for
+your traffic right now.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="four-lists-not-one">Four lists, not one</h3>
+<p>ARC splits tracked keys across four LRU-ordered lists:</p>
+<ul>
+<li><strong>T1</strong> — entries seen exactly once recently (a
+plain-LRU signal).</li>
+<li><strong>T2</strong> — entries seen at least twice recently (a
+frequency signal).</li>
+<li><strong>B1</strong> — "ghost" list: keys recently evicted from T1
+(metadata only, no cached value).</li>
+<li><strong>B2</strong> — ghost list: keys recently evicted from
+T2.</li>
+</ul>
+<p><code>T1</code> and <code>T2</code> together hold the actual cached
+entries, bounded by total cache capacity <code>c</code>. <code>B1</code>
+and <code>B2</code> hold only keys and are bounded roughly to
+<code>c</code> each — they exist purely to detect a pattern the live
+cache can no longer see.</p>
+<pre class="rust"><code>struct Arc&lt;K&gt; {
+    t1: LruList&lt;K&gt;, t2: LruList&lt;K&gt;,   // resident, sum of lengths &lt;= c
+    b1: LruList&lt;K&gt;, b2: LruList&lt;K&gt;,   // ghost, keys only
+    p: usize,                          // target size of T1, adapts over time
+    c: usize,                          // total capacity
+}</code></pre>
+<h3 id="the-adaptation-rule">The adaptation rule</h3>
+<p><code>p</code> is the current target boundary between "recency space"
+and "frequency space" within the resident cache. It moves on every
+ghost-list hit, which is the mechanism that makes ARC self-tuning:</p>
+<ul>
+<li>A hit in <strong>B1</strong> (a key evicted from the recency list
+came back) means the workload wants more recency capacity — the cache
+evicted it too soon. Increase <code>p</code> (grow T1's target
+share).</li>
+<li>A hit in <strong>B2</strong> (a key evicted from the frequency list
+came back) means the workload wants more frequency capacity. Decrease
+<code>p</code> (shrink T1's target share, grow T2's).</li>
+</ul>
+<p>No external tuning parameter decides the recency/frequency split —
+the cache's own recent miss history decides it, continuously, in one
+direction or the other after every ghost hit.</p>
+<h3 id="why-this-beats-picking-lru-or-lfu-up-front">Why this beats
+picking LRU or LFU up front</h3>
+<p>A workload that mixes a small hot set (frequency-favoring) with an
+occasional large one-shot scan (recency-agnostic, but must not evict the
+hot set) defeats plain LRU (the scan flushes T2-equivalent entries) and
+gives plain LFU no fast way to admit newly-hot items. ARC's ghost lists
+let it detect, from real miss patterns, that "scans are happening but
+shouldn't take frequency's cache share" and correct <code>p</code>
+accordingly, without a human deciding that in advance. This adaptivity,
+not raw hit rate on any one static trace, is ARC's actual
+contribution.</p>
+<h3 id="where-its-used-and-the-honest-complexity-cost">Where it's used,
+and the honest complexity cost</h3>
+<p>ARC is real production code, not just a paper: ZFS's ARC cache is
+named after and implements this algorithm for disk block caching. But it
+is meaningfully more state and more bookkeeping than either LRU or LFU
+alone — four lists to maintain consistently, and a <code>p</code> update
+on every ghost hit that must not race with concurrent eviction. (The
+original algorithm was covered by an IBM patent that has since expired;
+it's free to implement today, but that history is part of why it took
+years to show up in mainstream open-source caches.)</p>
+<p>Gotcha: the four-list bookkeeping is exactly the kind of thing that's
+easy to get subtly wrong under concurrency — a key must never be present
+in more than one list at a time, and a promotion from T1 to T2 (on a
+second access) must remove-then-insert atomically relative to a
+concurrent eviction, or you get a duplicate or a leaked entry.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>,
+implement ARC as a fourth eviction policy behind your shared trait,
+using arena-backed lists (<a href="lru.html"><code>13-algorithms/lru.md</code></a>'s technique) for all
+four lists.</li>
+<li>Reproduce the scenario ARC is meant for: a small steady hot set plus
+a periodic large one-shot scan. Run plain LRU, plain LFU (<a href="lfu.html"><code>13-algorithms/lfu.md</code></a>), and ARC on the
+same trace and compare hit rate — confirm ARC's <code>p</code> shifts
+toward T1 during the scan and recovers afterward without losing the hot
+set.</li>
+<li>Add an assertion that no key ever appears in more than one of the
+four lists simultaneously, and run it under concurrent access to catch a
+promotion/eviction race.</li>
+<li>(Stretch) Log <code>p</code> over time during a trace with a
+gradually shifting workload (recency-favoring, then frequency-favoring)
+and confirm it tracks the shift without manual retuning.</li>
+</ol>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/00-README.html">English</a></header>
+<main>
+<h1 id="rust">Rust</h1>
+<p>Phase 3. Đây không phải tutorial Rust: thư mục này giả định bạn đã
+biết syntax, và tập trung vào những phần quyết định code proxy có đúng
+hay không, và có chịu được mức soi xét của một kỹ sư
+systems/network/backend cấp principal hay không. Gồm: ownership xuyên
+qua các task, lifetime trong buffer, unsafe ở ranh giới FFI, shared
+state, async, pinning, chuyện dispatch/generics của type system, error
+handling, iterator/closure, smart pointer, các concurrency pattern ngoài
+lock thô, macro, API design, FFI/ABI, và cách dữ liệu được biểu diễn
+trong bộ nhớ.</p>
+<h2 id="cách-đọc-thư-mục-này">Cách đọc thư mục này</h2>
+<p>Thư mục này vẫn giả định bạn đã biết syntax Rust (biến, struct, enum,
+<code>match</code>, generic cơ bản). Nó không phải một primer "học Rust
+từ số 0". Cái nó dạy từ đầu là những phần quyết định Rust <em>ở mức
+proxy-grade</em> có đúng hay không. Từ đó, bạn có hai cách dùng:</p>
+<ul>
+<li><strong>Mới với async/unsafe/systems Rust:</strong> đọc mọi file bên
+dưới theo thứ tự, từ <a href="01-ownership.html"><code>01-ownership.md</code></a> đến <a href="18-async-traits.html"><code>18-async-traits.md</code></a>, và làm
+<code>## Practice</code> của từng file trước khi sang file kế. Sau đó
+dùng <a href="19-recall-and-review.html"><code>19-recall-and-review.md</code></a>
+để nhớ lâu. Hãy coi cả thư mục như một tutorial liên tục: mỗi nhóm xây
+trực tiếp trên nhóm trước (các nhóm bên dưới có nói rõ), và <a href="../04-runtime/00-README.html"><code>04-runtime/</code></a> giả định bạn đã nắm
+hết.</li>
+<li><strong>Đã quen với <code>Arc&lt;Mutex&lt;_&gt;&gt;</code>,
+<code>async</code>/<code>.await</code> và <code>unsafe</code> cơ
+bản:</strong> nhảy thẳng tới nhóm thứ ba, "Kỹ năng kỹ thuật
+systems/backend" (<a href="11-concurrency-patterns.html"><code>11-concurrency-patterns.md</code></a>
+đến <a href="18-async-traits.html"><code>18-async-traits.md</code></a>).
+Đó là phần một lập trình viên Rust đang đi làm ít có khả năng đã biết
+nhất, vì nó đặc thù cho việc xây production system chứ không phải kỹ
+năng Rust chung. Hai nhóm đầu chỉ cần ghé vào đúng file bạn còn thiếu
+(ví dụ <a href="06-pin.html"><code>06-pin.md</code></a> nếu
+<code>Pin</code> chưa bao giờ "thông", <a href="08-error-handling.html"><code>08-error-handling.md</code></a> nếu
+bạn chưa từng thiết kế error type hướng ra ngoài cho một library).</li>
+</ul>
+<h2 id="các-file">Các file</h2>
+<p><strong>Ngôn ngữ cốt lõi và memory model</strong> (lần đầu hãy đọc
+theo thứ tự; mọi thứ khác trong thư mục này và trong <a href="../04-runtime/00-README.html"><code>04-runtime/</code></a> đều giả định bạn đã
+nắm các file này):</p>
+<ul>
+<li><a href="01-ownership.html"><code>01-ownership.md</code></a> — move
+semantics, <code>Copy</code> vs <code>Clone</code>, quy tắc borrowing,
+drop order và RAII</li>
+<li><a href="02-lifetimes.html"><code>02-lifetimes.md</code></a> —
+elision, struct giữ borrowed data, lifetime với async, HRTB</li>
+<li><a href="03-unsafe.html"><code>03-unsafe.md</code></a> —
+<code>unsafe</code> mở ra những gì, hợp đồng bạn phải giữ, giữ nó tối
+thiểu và sound</li>
+<li><a href="04-sync.html"><code>04-sync.md</code></a> — <code>Arc</code>,
+<code>Mutex</code> vs <code>RwLock</code>, atomics và
+<code>Ordering</code>, shared state vs message passing</li>
+<li><a href="05-async.html"><code>05-async.md</code></a> — trait
+<code>Future</code>, async/await desugaring, cooperative scheduling,
+drop là cancel</li>
+<li><a href="06-pin.html"><code>06-pin.md</code></a> — vì sao
+<code>Pin</code> tồn tại, self-referential future,
+<code>Unpin</code></li>
+</ul>
+<p><strong>Type system và idiom</strong> (vốn từ vựng hằng ngày khi viết
+và đọc Rust ở mức proxy-grade):</p>
+<ul>
+<li><a href="07-traits-and-generics.html"><code>07-traits-and-generics.md</code></a>
+— static vs dynamic dispatch, monomorphization, associated type, object
+safety</li>
+<li><a href="08-error-handling.html"><code>08-error-handling.md</code></a>
+— <code>Result</code>/<code>?</code>, <code>thiserror</code> vs
+<code>anyhow</code>, panic vs error, mutex poisoning</li>
+<li><a href="09-iterators-and-closures.html"><code>09-iterators-and-closures.md</code></a>
+— tính lazy, <code>Fn</code>/<code>FnMut</code>/<code>FnOnce</code>,
+<code>impl Trait</code> vs <code>Box&lt;dyn Fn&gt;</code></li>
+<li><a href="10-smart-pointers-and-interior-mutability.html"><code>10-smart-pointers-and-interior-mutability.md</code></a>
+—
+<code>Box</code>/<code>Rc</code>/<code>Arc</code>/<code>Cell</code>/<code>RefCell</code>/<code>Cow</code>,
+một dải liên tục</li>
+</ul>
+<p><strong>Kỹ năng kỹ thuật systems/backend</strong> (thứ phân biệt
+"biết syntax Rust" với "xây được production system bằng Rust"):</p>
+<ul>
+<li><a href="11-concurrency-patterns.html"><code>11-concurrency-patterns.md</code></a>
+— channel
+(<code>mpsc</code>/<code>oneshot</code>/<code>broadcast</code>/<code>watch</code>),
+actor pattern so với shared state</li>
+<li><a href="12-macros.html"><code>12-macros.md</code></a> —
+<code>macro_rules!</code>, hygiene, những chỗ proc-macro
+derive/attribute đã âm thầm chạy code thay bạn</li>
+<li><a href="13-api-design-and-modules.html"><code>13-api-design-and-modules.md</code></a>
+— visibility như một hợp đồng, newtype, builder, sealed trait,
+semver</li>
+<li><a href="14-ffi-and-abi.html"><code>14-ffi-and-abi.md</code></a> —
+<code>repr(C)</code>, <code>extern "C"</code>, ownership qua ranh giới
+FFI, vì sao plugin là <code>dyn Trait</code> chứ không phải
+<code>dylib</code></li>
+<li><a href="15-memory-layout.html"><code>15-memory-layout.md</code></a> —
+<code>repr(Rust)</code> vs <code>repr(C)</code>, size/align/padding,
+niche optimization, layout của enum</li>
+<li><a href="16-testing-idioms.html"><code>16-testing-idioms.md</code></a>
+— cấu trúc unit/integration/doctest, mock qua trait, table-driven test,
+<code>proptest</code>, <code>criterion</code></li>
+<li><a href="17-cargo-workspace.html"><code>17-cargo-workspace.md</code></a> —
+<code>Cargo.toml</code> của workspace,
+<code>[workspace.dependencies]</code>, hợp nhất feature flag, codegen
+bằng <code>build.rs</code></li>
+<li><a href="18-async-traits.html"><code>18-async-traits.md</code></a> —
+vì sao <code>async fn</code> trong trait không tự
+<code>dyn</code>-compatible, cách sửa boxed-future,
+<code>async-trait</code>, chi phí allocation mỗi lần gọi</li>
+</ul>
+<p><strong>Bộ ôn tập</strong> (dùng theo lịch 1/3/7/21 ngày, đừng chỉ
+dùng một lần):</p>
+<ul>
+<li><a href="19-recall-and-review.html"><code>19-recall-and-review.md</code></a>
+— bộ khung mười hai điều cần nhớ, câu hỏi theo từng file, hình vẽ lại từ
+trí nhớ, các thí nghiệm đoán trước rồi compile</li>
+</ul>
+<h2 id="đi-tiếp-đến-đâu">Đi tiếp đến đâu</h2>
+<p>Nhóm ngôn ngữ cốt lõi là nền cho <a href="../04-runtime/00-README.html"><code>04-runtime/</code></a>. Ngữ nghĩa
+cancellation của <a href="05-async.html"><code>05-async.md</code></a> đặc
+biệt quay lại như một bug thật trong <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+(một future bị drop làm bỏ qua bước giảm counter) và trong <a href="../08-observability/03-tracing.html"><code>08-observability/03-tracing.md</code></a>
+(một span guard bị giữ qua <code>.await</code>). <a href="../04-runtime/04-structured-concurrency.html"><code>04-runtime/04-structured-concurrency.md</code></a>
+đưa chính ý tưởng đó vào các API tokio thật (<code>JoinSet</code>, tính
+cancellation-safety của <code>select!</code>).</p>
+<p>Nhóm type system và nhóm kỹ năng kỹ thuật systems là đầu vào trực
+tiếp cho <a href="../05-http-stack/00-README.html"><code>05-http-stack/</code></a>, <a href="../06-proxy/00-README.html"><code>06-proxy/</code></a> và <a href="../09-architecture/00-README.html"><code>09-architecture/</code></a>:</p>
+<ul>
+<li><a href="07-traits-and-generics.html"><code>07-traits-and-generics.md</code></a>
+là nền cho mọi thiết kế pluggable-strategy (load balancer, plugin
+system).</li>
+<li><a href="11-concurrency-patterns.html"><code>11-concurrency-patterns.md</code></a>
+là nền cho connection pool trong <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+và rate limiter trong <a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>.</li>
+<li><a href="15-memory-layout.html"><code>15-memory-layout.md</code></a>
+là điều kiện tiên quyết cho các thiết kế allocator/arena/slab trong <a href="../14-memory/00-README.html"><code>14-memory/</code></a> và phần cache-layout
+trong <a href="../17-performance/00-README.html"><code>17-performance/</code></a>.</li>
+<li><a href="16-testing-idioms.html"><code>16-testing-idioms.md</code></a>
+là phần kỹ năng Rust tương ứng với công việc hạ tầng load/fuzz/chaos
+trong <a href="../12-testing/00-README.html"><code>12-testing/</code></a>.</li>
+<li><a href="17-cargo-workspace.html"><code>17-cargo-workspace.md</code></a> giải
+thích chính cấu trúc <code>Cargo.toml</code> của repo này, và là nền cho
+bước codegen <code>build.rs</code> của <a href="../05-http-stack/11-grpc.html"><code>05-http-stack/11-grpc.md</code></a>.</li>
+<li><a href="18-async-traits.html"><code>18-async-traits.md</code></a> là
+gotcha cụ thể đằng sau trait middleware của <a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>
+và trait strategy của <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>,
+ngay khi một trong hai cần vừa async vừa <code>dyn</code> dispatch.</li>
+</ul>
+<hr />
+<!-- nav -->
+
+<p>Tiếp theo: <a href="01-ownership.html"><code>03-rust/01-ownership.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queueing Theory</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/22-theory/06-queueing-theory.html">English</a></header>
+<main>
+<h1 id="queueing-theory">Queueing Theory</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="littles-law-một-công-thức-giải-thích-mọi-thứ-phía-sau-nó">Little's
+Law: một công thức giải thích mọi thứ phía sau nó</h3>
+<p><code>L = λW</code> — số lượng item trung bình trong một hệ thống
+(<code>L</code>) bằng tỷ lệ đến trung bình (<code>λ</code>) nhân thời
+gian trung bình một item ở trong hệ thống (<code>W</code>). Nó đúng cho
+<em>bất kỳ</em> hệ thống queue ổn định nào bất kể phân bố đến, phân bố
+service, hay số server, và đó chính là lý do nó là công thức hữu ích
+nhất trong capacity planning: biết tỷ lệ request và latency mục tiêu cho
+bạn biết chính xác proxy của bạn phải giữ được bao nhiêu request đang
+bay.</p>
+<pre class="text"><code>L = λ * W
+ví dụ: λ = 1000 req/s, mục tiêu W = 50ms = 0.05s  =&gt;  L = 50 request đang bay</code></pre>
+<p>Đây là phiên bản chính xác, định lượng của lời khuyên "bound theo
+thời gian, không theo số lượng" của <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+— Little's Law là thứ cho bạn biết số lượng <em>nào</em> tương ứng với
+giới hạn thời gian thật của bạn, thay vì đoán một độ sâu queue.</p>
+<h3 id="queue-mm1-mô-hình-đơn-giản-nhất-đáng-biết-tên">Queue M/M/1: mô
+hình đơn giản nhất đáng biết tên</h3>
+<p>"M/M/1" nghĩa là đến kiểu Markov (không nhớ, mũ), service time kiểu
+Markov, 1 server. Các kết quả dạng đóng của nó — waiting time trung
+bình, độ dài queue trung bình — đều biểu diễn theo <code>ρ = λ/μ</code>
+(utilization: tỷ lệ đến trên tỷ lệ service), và mỗi kết quả đều bùng nổ
+khi <code>ρ → 1</code>.</p>
+<pre class="text"><code>M/M/1 waiting time trung bình trong hàng: Wq = ρ / (μ(1 - ρ))</code></pre>
+<p>Đọc mẫu số đó: khi utilization <code>ρ</code> tiến tới 1 (server "gần
+như" ở full capacity), waiting time phân kỳ về vô hạn — không tuyến
+tính, không nhẹ nhàng, mà như một tiệm cận đứng.</p>
+<h3 id="vì-sao-chúng-ta-mới-80-cpu-còn-headroom-là-sai-nguy-hiểm">Vì sao
+"chúng ta mới 80% CPU, còn headroom" là sai nguy hiểm</h3>
+<p>Thay <code>ρ = 0.8</code> rồi <code>ρ = 0.95</code> vào công thức
+M/M/1. Waiting time không tăng tương ứng với utilization, mà bùng nổ:
+mẫu số <code>(1-ρ)</code> đi từ <code>0.2</code> xuống
+<code>0.05</code>, nhỏ hơn bốn lần, và <code>Wq</code> đi từ
+<code>4/μ</code> lên <code>19/μ</code>, gần gấp 5 lần thời gian chờ chỉ
+với chưa tới 20% load thêm. Đây là căn cứ chặt chẽ cho toàn bộ tiền đề
+của <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+(queue gần saturation là một cái bẫy latency) và vì sao capacity
+planning nhắm utilization thấp hơn hẳn 100% — "thấp hơn hẳn," định
+lượng, nghĩa là ở đủ xa tiệm cận để các biến động nhỏ trong tỷ lệ đến
+không tạo ra dao động latency lớn.</p>
+<h3 id="biến-động-làm-nó-tệ-hơn-trực-giác-pollaczek-khinchine">Biến động
+làm nó tệ hơn: trực giác Pollaczek-Khinchine</h3>
+<p>Service time thật không phải hàm mũ — chúng thường biến động hơn (một
+cache hit tốn 1ms, một cache miss tốn 200ms, theo ví dụ bimodal của <a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>).
+Kết quả M/G/1 (công thức Pollaczek-Khinchine) chỉ ra waiting time tăng
+theo <em>phương sai</em> của service time, không chỉ trung bình của nó —
+hai hệ thống có service time trung bình giống nhau nhưng phương sai khác
+nhau có hành vi queue khác nhau, đó là lý do hình thức vì sao <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+khuyên áp adaptive concurrency limit theo từng lớp công việc có chi phí
+tương tự thay vì toàn cục.</p>
+<h3
+id="nhiều-server-đổi-dạng-đường-cong-nhưng-không-xóa-được-vách-đá">Nhiều
+server đổi dạng đường cong, nhưng không xóa được vách đá</h3>
+<p>Một queue M/M/c (c server song song, ví dụ c worker thread) trì hoãn
+cùng sự bùng nổ đó tới utilization cao hơn và làm nó mượt hơn phần nào
+(nền tảng của công thức Erlang-C dùng trong staffing call-center), nhưng
+dạng định tính — waiting time phân kỳ khi utilization tổng tiến tới 1 —
+không biến mất. Thêm worker/thread mua headroom, không mua sự miễn
+nhiễm.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Dùng Little's Law, tính capacity request đang bay <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> cần giữ cho một p99 latency
+mục tiêu và một tỷ lệ request kỳ vọng bạn chọn — viết con số đó ra như
+một input capacity-planning thật.</li>
+<li>Implement một mô phỏng M/M/1 nhỏ (đến kiểu Poisson, service time mũ)
+và đo thực nghiệm waiting time trung bình ở
+<code>ρ = 0.5, 0.8, 0.9, 0.95, 0.99</code> — vẽ nó và xác nhận dạng bùng
+nổ khớp công thức.</li>
+<li>Lặp lại mô phỏng với một service time cố định (không mũ) thay vào
+đó, giữ cùng trung bình, và so sánh waiting time với trường hợp M/M/1 ở
+cùng <code>ρ</code> — nối sự khác biệt với trực giác Pollaczek-Khinchine
+về phương sai.</li>
+<li>Load-test <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+ở các tỷ lệ request tăng dần và vẽ latency p50/p99 quan sát được so với
+utilization đo được; xác định nơi đường cong bắt đầu bẻ về tiệm cận lý
+thuyết.</li>
+<li>Xem lại phần adaptive concurrency limiting của <a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>
+và giải thích, dùng công thức của file này, vì sao nhắm một set-point
+utilization cố định (thay vì một số lượng request cố định) là lựa chọn
+có nền tảng lý thuyết.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="05-congestion-control-math.html"><code>22-theory/05-congestion-control-math.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="07-crypto-math.html"><code>22-theory/07-crypto-math.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

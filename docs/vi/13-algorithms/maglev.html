@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maglev Hashing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/maglev.html">English</a></header>
+<main>
+<h1 id="maglev-hashing">Maglev Hashing</h1>
+<p>Sơ đồ hashing của load balancer Google: lookup O(1), cân bằng gần như
+hoàn hảo, gián đoạn tối thiểu. Lựa chọn khi ring của consistent hashing
+(<a href="consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>)
+quá chậm hoặc quá lệch.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="nó-tối-ưu-cho-điều-gì">Nó tối ưu cho điều gì</h3>
+<p>Maglev tính trước một <strong>bảng lookup</strong> kích thước cố định
+M (một số nguyên tố, ví dụ 65537), nơi mỗi slot giữ một chỉ số upstream.
+Lookup khi đó là:</p>
+<pre class="rust"><code>fn pick(table: &amp;[usize], key_hash: u64) -&gt; usize {
+    table[(key_hash % table.len() as u64) as usize]
+}</code></pre>
+<p>Một phép modulo và một lần index mảng — O(1), thân thiện với cache,
+không đi qua cây, không hash theo từng upstream. Mọi công việc dồn vào
+việc xây bảng, chỉ xảy ra khi membership của pool thay đổi.</p>
+<p>Sự đánh đổi so với consistent hashing là rõ ràng: Maglev chấp nhận
+một tỉ lệ remap <em>cao hơn một chút</em> khi membership thay đổi để đổi
+lấy cân bằng gần hoàn hảo và lookup thời gian hằng số.</p>
+<h3 id="xây-bảng-các-permutation">Xây bảng: các permutation</h3>
+<p>Mỗi upstream sinh ra một <strong>danh sách ưu tiên</strong> — một
+permutation của tất cả M slot, mô tả thứ tự nó muốn nhận chúng.
+Permutation được suy ra từ hai hash độc lập của tên upstream:</p>
+<pre><code>offset = h1(upstream) % M
+skip   = (h2(upstream) % (M - 1)) + 1
+permutation[j] = (offset + j * skip) % M</code></pre>
+<p>Vì M là số nguyên tố và <code>skip</code> nằm trong
+<code>1..M</code>, việc bước theo <code>skip</code> thăm đúng mỗi slot
+một lần trước khi lặp lại — đó là điều khiến danh sách ưu tiên của mỗi
+upstream là một permutation thật sự, và đó chính xác là lý do M phải là
+số nguyên tố. Nếu chọn M hợp số và <code>skip</code> có ước chung với M,
+upstream chỉ có thể chạm tới một phần của bảng.</p>
+<h3 id="xây-bảng-vòng-lặp-population">Xây bảng: vòng lặp population</h3>
+<p>Điền bảng theo round-robin qua các upstream: mỗi upstream, lần lượt,
+đề xuất slot ưu tiên tiếp theo của nó; nếu slot đó trống nó nhận lấy,
+ngược lại nó đi tiếp qua danh sách ưu tiên của chính nó cho tới khi tìm
+được một slot trống. Lặp lại cho tới khi tất cả M slot được điền.</p>
+<p>Mỗi upstream cuối cùng sở hữu số slot lệch không quá khoảng một so
+với M/N — đó là sự cân bằng gần hoàn hảo. Weight được áp dụng bằng cách
+để một upstream weight-w lấy w lượt mỗi vòng thay vì một.</p>
+<p>Gotcha: bước "đi tiếp cho tới khi trống" là nơi một implementation
+ngây thơ trở thành bậc hai. Mỗi upstream phải giữ con trỏ của riêng nó
+vào danh sách ưu tiên qua các vòng; khởi động lại việc tìm kiếm từ đầu
+mỗi lần biến một lần điền cỡ O(M log M) thành O(M²) và lộ ra thành một
+lần đứng hình vài giây ở mỗi lần reload config.</p>
+<h3 id="gián-đoạn-khi-membership-thay-đổi">Gián đoạn khi membership thay
+đổi</h3>
+<p>Gỡ một upstream giải phóng các slot của nó, và việc rebuild phân phối
+lại chúng — nhưng thứ tự population dịch chuyển một chút cho mọi người,
+nên tỉ lệ remap hơi cao hơn con số lý thuyết 1/N (thường tệ hơn vài phần
+trăm). Tăng M giảm điều này: M nên ít nhất gấp ~100 lần số upstream, đây
+là lý do 65537 là mặc định phổ biến cho các pool cỡ hàng trăm.</p>
+<p>Gotcha: bảng chỉ tất định qua các instance proxy nếu mọi instance
+đồng ý về <em>tập</em> upstream, <em>thứ tự</em> dùng trong round-robin
+population, và các hàm hash. Sắp xếp các upstream theo một id ổn định
+trước khi xây, và cố định hash — nếu không hai instance sẽ xây ra hai
+bảng khác nhau từ cùng một config và affinity sẽ âm thầm hỏng giữa
+chúng.</p>
+<h3 id="khi-nào-không-nên-dùng-nó">Khi nào không nên dùng nó</h3>
+<p>Cái giá của Maglev là việc rebuild: O(M) công việc và một bảng cỡ M
+cho mỗi pool. Với một vài upstream đứng sau một proxy, một ring
+<code>BTreeMap</code> hay HRW thuần (<a href="rendezvous-hash.html"><code>13-algorithms/rendezvous-hash.md</code></a>)
+đơn giản hơn, rebuild ngay lập tức, và lookup O(log N) hay O(N) không
+phải nút thắt cổ chai của bạn. Maglev xứng đáng với độ phức tạp của nó ở
+hàng trăm-tới-hàng-nghìn upstream và tốc độ request cao.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>,
+implement việc sinh permutation cho M=65537 và assert rằng danh sách ưu
+tiên của một upstream thăm đúng tất cả M slot một lần — đây là test bắt
+được một M không phải số nguyên tố.</li>
+<li>Implement vòng lặp population với một con trỏ riêng cho mỗi
+upstream; xây một bảng cho 10 upstream và xác nhận mỗi cái sở hữu trong
+khoảng ±1 slot so với M/10.</li>
+<li>Đo thời gian xây bảng ở 10, 100, và 1000 upstream. Sau đó cố tình
+khởi động lại việc quét danh sách ưu tiên từ chỉ số 0 mỗi vòng và đo lại
+— xác nhận sự bùng nổ bậc hai.</li>
+<li>Gỡ một upstream khỏi 10 cái, rebuild, và đo phần trăm số slot trong
+M đổi chủ. So sánh với tỉ lệ ~1/10 mà ring consistent-hash của bạn đạt
+được trong bài tập của <a href="consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>.</li>
+<li>Xây cùng một bảng hai lần từ cùng tập upstream với thứ tự input bị
+xáo trộn; xác nhận các bảng chỉ giống hệt nhau khi bạn sắp xếp theo id
+ổn định trước.</li>
+<li>Benchmark latency lookup của Maglev so với ring so với HRW ở 1000
+upstream.</li>
+</ol>
+
+</main>
+</body>
+</html>

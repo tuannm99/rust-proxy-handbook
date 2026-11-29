@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distributed</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/18-distributed/00-README.html">Tiếng Việt</a></header>
+<main>
+<h1 id="distributed">Distributed</h1>
+<p>Multi-node coordination — out of scope for a single L7 proxy
+instance, but foundational if this ever grows toward a distributed cache
+or CDN. Treat this folder as optional/advanced relative to <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy/README.md"><code>proxy/README.md</code></a>.</p>
+<h2 id="status-written-but-genuinely-optional">Status: written, but
+genuinely optional</h2>
+<p>The content below is written, but unlike the rest of the handbook it
+sits <em>outside</em> the deliverable by design: <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> is a single-instance L7
+proxy, and nothing in it requires consensus or multi-node coordination.
+Every file here leads with "you probably don't need this" and points at
+the cheaper single-node answer. Skipping this folder entirely is a valid
+way to finish the handbook.</p>
+<p>The one place the boundary touches your work is distributed rate
+limiting (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>'s
+stretch exercise, solved with a shared Redis counter, not Raft) and a
+shared cache (<a href="04-distributed-cache.html"><code>04-distributed-cache.md</code></a>,
+the file here closest to real proxy work). Come back only if you extend
+past <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy/README.md"><code>proxy/README.md</code></a>
+toward a multi-node cache or CDN.</p>
+<h2 id="files">Files</h2>
+<ul>
+<li><a href="01-raft.html"><code>01-raft.md</code></a> — leader-based
+consensus, the mechanism behind most production coordination
+systems</li>
+<li><a href="02-gossip.html"><code>02-gossip.md</code></a> —
+epidemic-style state propagation, used by systems like Consul/Cassandra
+for membership</li>
+<li><a href="03-leader-election.html"><code>03-leader-election.md</code></a> —
+the specific sub-problem Raft (and simpler alternatives) solve</li>
+<li><a href="04-distributed-cache.html"><code>04-distributed-cache.md</code></a>
+— sharding/replicating a cache across nodes, once a single-node cache
+(<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>)
+isn't enough</li>
+</ul>
+<p>Consistent hashing is covered in <a href="../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>,
+and single-service-instance discovery in <a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>
+— not duplicated here.</p>
+<p>For the formal theory behind why every file above chooses eventual
+consistency, or a lease TTL, or a quorum, the way it does — CAP theorem
+and the FLP impossibility result — see <a href="../22-theory/09-cap-flp.html"><code>22-theory/09-cap-flp.md</code></a>.</p>
+<hr />
+<!-- nav -->
+
+<p>Next: <a href="01-raft.html"><code>18-distributed/01-raft.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

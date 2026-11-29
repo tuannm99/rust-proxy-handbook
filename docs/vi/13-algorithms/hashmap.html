@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hash Map: Chaining so với Open Addressing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/hashmap.html">English</a></header>
+<main>
+<h1 id="hash-map-chaining-so-với-open-addressing">Hash Map: Chaining so
+với Open Addressing</h1>
+<p>Được dùng ở khắp nơi trong handbook này — route table, upstream pool,
+rate-limit bucket, cache key. File này nói về những gì thực sự nằm bên
+trong <code>HashMap</code> mà bạn dùng mặc định, và một gotcha
+production áp dụng riêng cho trường hợp key của map trong một proxy
+thường đến từ attacker.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="hai-họ">Hai họ</h3>
+<p><strong>Chaining</strong>: mỗi bucket giữ một danh sách (hoặc
+<code>Vec</code> nhỏ) chứa mọi entry đã hash vào đó; một va chạm chỉ đơn
+giản làm danh sách dài thêm. Đơn giản, suy giảm nhẹ nhàng, nhưng mỗi lần
+lookup sau chỉ số bucket đầu tiên là một lần đuổi theo con trỏ — không
+thân thiện với cache.</p>
+<p><strong>Open addressing</strong>: mọi entry nằm trực tiếp trong mảng
+backing; khi va chạm, dò tới một slot khác (linear, quadratic, hoặc qua
+một hash thứ hai) cho tới khi tìm được slot trống. Không đuổi theo con
+trỏ, hành vi cache tốt hơn nhiều — toàn bộ bảng là một vùng allocate
+liền mạch — nhưng cần tombstone hoặc dịch chuyển ngược
+(backward-shifting) để xử lý việc xóa mà không phá vỡ chuỗi dò của các
+entry được insert sau một va chạm.</p>
+<h3 id="hashmap-chuẩn-của-rust-thực-chất-là-gì"><code>HashMap</code>
+chuẩn của Rust thực chất là gì</h3>
+<p>Từ Rust 1.36, <code>std::collections::HashMap</code> dựa trên
+<code>hashbrown</code>, một bản port Rust của thiết kế SwissTable của
+Google: open addressing với việc dò được tăng tốc bằng SIMD (một control
+byte cho mỗi slot cho phép việc dò kiểm tra tới 16 slot mỗi lệnh SIMD)
+và dò theo từng nhóm slot với bước nhảy tam giác (triangular probing),
+giữ bảng đầy tối đa 7/8 để chuỗi dò ngắn. Đây là lý do "cứ dùng
+<code>HashMap</code>" thực sự là lời khuyên tốt trong Rust cụ thể — nó
+không phải map chaining ngây thơ mà một số ngôn ngữ khác dùng mặc
+định.</p>
+<h3 id="hash-flooding-một-không-gian-key-do-attacker-chọn">Hash
+flooding: một không gian key do attacker chọn</h3>
+<p>Một <code>HashMap&lt;IpAddr, TokenBucket&gt;</code> (<a href="token-bucket.html"><code>13-algorithms/token-bucket.md</code></a>)
+hay bất kỳ map nào có key đến từ dữ liệu client kiểm soát (header, query
+param) có phân phối key được chọn bởi bất kỳ ai gửi request. Với một hàm
+hash <strong>không có key</strong> (FxHash, một FNV thô, bất cứ thứ gì
+không có seed ngẫu nhiên theo từng process), một attacker biết thuật
+toán hash có thể chọn input khiến tất cả va chạm, làm suy giảm mọi thao
+tác về phía độ dài chuỗi va chạm — O(n) cho mỗi lookup thay vì O(1),
+biến một hash map thành chính một vector tấn công từ chối dịch vụ (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).</p>
+<p>Hasher mặc định của Rust (SipHash, có key với một seed ngẫu nhiên
+sinh ra mỗi process khi khởi động) được thiết kế riêng để chống DoS kiểu
+này: nếu không biết key ngẫu nhiên của process, attacker không thể đoán
+trước input nào sẽ va chạm. <strong>Vì vậy, chuyển sang một hasher nhanh
+hơn (<code>ahash</code>, <code>FxHash</code>, cả hai đều là lời khuyên
+hiệu năng phổ biến) chỉ an toàn cho các key mà bản thân proxy kiểm
+soát</strong> (ví dụ một route table nội bộ xây từ config tĩnh). Với key
+bắt nguồn từ input của client (source IP, giá trị header), nó chỉ an
+toàn nếu hasher nhanh đó cũng có key và được seed ngẫu nhiên, không đoán
+trước được. Hãy kiểm tra trước khi đổi. Đừng cho rằng "hash map nhanh
+hơn" là một chiến thắng miễn phí khi có key do client kiểm soát.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement một hash map chaining và một hash map open-addressing đồ
+chơi (linear probing) trên cùng một kiểu key; so sánh thời gian lookup
+khi load factor tăng từ rỗng tới gần đầy.</li>
+<li>Tái tạo hash flooding: chọn một hàm hash không key, xây một tập
+input mà tất cả đều map vào cùng một bucket, và đo việc lookup của map
+chaining suy giảm về phía O(n). Xác nhận <code>HashMap</code> mặc định
+của Rust với cùng các input được chế tạo đó không suy giảm theo cách
+tương tự.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>,
+benchmark map bucket theo từng IP với hasher mặc định của
+<code>HashMap</code> so với <code>ahash</code>/<code>FxHash</code>; rồi
+lặp lại nỗ lực flooding ở bước 2 nhắm cụ thể vào phiên bản hasher nhanh
+hơn để xem nó có còn kháng được hay không.</li>
+<li>Kiểm toán các map trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> (hoặc thiết kế chúng, nếu
+chưa viết) và phân loại mỗi cái theo việc key của nó được tin cậy
+(config nội bộ) hay không tin cậy (bắt nguồn từ client) — quyết định
+hasher cho mỗi cái dựa trên đó, không chỉ dựa trên tốc độ
+benchmark.</li>
+</ol>
+
+</main>
+</body>
+</html>

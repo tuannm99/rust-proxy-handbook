@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recall and Review: Making the Rust Material Stick</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/19-recall-and-review.html">English</a></header>
+<main>
+<h1 id="recall-and-review-making-the-rust-material-stick">Recall and
+Review: Making the Rust Material Stick</h1>
+<p>Rust là thư mục mà kiểu "đọc xong thấy hiểu" lộ ra nhanh nhất, vì
+compiler không cho bạn giả vờ. File này là bộ câu hỏi ôn tập cho
+<code>03-rust/</code>, cùng dạng với <a href="../01-network/22-recall-and-review.html"><code>01-network/22-recall-and-review.md</code></a>
+và <a href="../02-linux/22-recall-and-review.html"><code>02-linux/22-recall-and-review.md</code></a>:
+một bộ khung để nhớ, câu hỏi theo từng file, hình vẽ lại từ trí nhớ, và
+các thí nghiệm "đoán trước rồi compile". File này không dạy thêm gì mới;
+nó bắt bạn dùng lại những gì các file khác đã dạy. Phương pháp (che đáp
+án, tự trả lời thành tiếng hoặc bằng chữ, rồi mới kiểm tra; ôn lại sau
+1/3/7/21 ngày) nằm ở <a href="../00-introduction/03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="một-câu-hỏi-gom-mọi-thứ-lại">Một câu hỏi gom mọi thứ lại</h3>
+<p><em>Giá trị này thuộc về ai, ai được xem hoặc sửa nó ngay lúc này, và
+điều đó đúng trong bao lâu?</em> Ownership trả lời "ai sở hữu",
+borrowing trả lời "ai được xem hoặc sửa", lifetime trả lời "trong bao
+lâu", <code>Send</code>/<code>Sync</code> trả lời "từ những thread nào",
+<code>Pin</code> trả lời "nó có được di chuyển không". Khi một thông báo
+lỗi làm bạn rối, hãy hỏi xem nó thật sự đang nói về cái nào trong năm
+cái đó.</p>
+<h3 id="bộ-khung-mười-hai-điều-cần-nhớ">Bộ khung: mười hai điều cần
+nhớ</h3>
+<ol type="1">
+<li>Một giá trị có <strong>đúng một owner</strong>; gán một giá trị
+không phải <code>Copy</code> là <strong>move</strong> nó. <a href="01-ownership.html"><code>01-ownership.md</code></a></li>
+<li>Borrowing là quy tắc <strong>riêng</strong>: nhiều
+<code>&amp;T</code> <strong>hoặc</strong> một <code>&amp;mut T</code>,
+không bao giờ cùng sống một lúc. Quy tắc này có để loại bỏ
+use-after-free, iterator invalidation và data race. <a href="01-ownership.html"><code>01-ownership.md</code></a></li>
+<li><strong>Lifetime</strong> là bằng chứng rằng một reference không
+sống lâu hơn dữ liệu nó trỏ tới; phần lớn được compiler tự suy ra
+(<strong>elision</strong>). <a href="02-lifetimes.html"><code>02-lifetimes.md</code></a></li>
+<li><code>unsafe</code> không tắt các kiểm tra; nó cho phép bạn tự khẳng
+định những invariant mà compiler không kiểm chứng được, và
+<strong>bạn</strong> chịu trách nhiệm cho chúng. <a href="03-unsafe.html"><code>03-unsafe.md</code></a></li>
+<li><code>Arc</code> chia sẻ ownership giữa các thread;
+<code>Mutex</code>/<code>RwLock</code>/atomic làm cho việc sửa dữ liệu
+an toàn; <strong><code>Send</code></strong> = được chuyển sang thread
+khác, <strong><code>Sync</code></strong> = <code>&amp;T</code> được chia
+sẻ giữa các thread. <a href="04-sync.html"><code>04-sync.md</code></a></li>
+<li>Một <code>async fn</code> là một <strong>state machine</strong>
+không làm gì cho tới khi được poll; <code>.await</code> là điểm tạm
+dừng; <strong>drop một future là hủy nó</strong>. <a href="05-async.html"><code>05-async.md</code></a></li>
+<li><strong><code>Pin</code></strong> tồn tại vì một future giữ
+reference vào chính nó sẽ hỏng nếu bị di chuyển. <a href="06-pin.html"><code>06-pin.md</code></a></li>
+<li>Generic là <strong>static dispatch</strong> (monomorphization,
+nhanh, binary lớn hơn); <code>dyn Trait</code> là <strong>dynamic
+dispatch</strong> (vtable, chỉ một bản code, có luật object safety). <a href="07-traits-and-generics.html"><code>07-traits-and-generics.md</code></a></li>
+<li>Library trả về <strong>error có kiểu</strong>
+(<code>thiserror</code>); application thì dùng <code>anyhow</code> để
+nối các phần lại; <code>?</code> chuyển đổi error qua <code>From</code>.
+<a href="08-error-handling.html"><code>08-error-handling.md</code></a></li>
+<li>Một closure là <code>Fn</code>, <code>FnMut</code> hay
+<code>FnOnce</code> tùy <strong>nó làm gì với thứ nó bắt được</strong>;
+<code>move</code> nói về việc <strong>giá trị được bắt nằm ở
+đâu</strong>, và bắt buộc khi closure phải sống lâu hơn scope tạo ra nó
+(như <code>spawn</code>). <a href="09-iterators-and-closures.html"><code>09-iterators-and-closures.md</code></a>,
+<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a></li>
+<li>Chia sẻ bằng <strong>message passing</strong> khi có thể, bằng lock
+khi buộc phải; đừng bao giờ giữ guard của <code>Mutex</code> trong std
+qua một <code>.await</code>. <a href="11-concurrency-patterns.html"><code>11-concurrency-patterns.md</code></a></li>
+<li>Một public API là một <strong>hợp đồng</strong>: visibility,
+newtype, builder và sealed trait là cách bạn giữ lời hứa mà vẫn còn sửa
+được về sau. <a href="13-api-design-and-modules.html"><code>13-api-design-and-modules.md</code></a></li>
+</ol>
+<h3 id="bộ-câu-hỏi-theo-từng-file">Bộ câu hỏi, theo từng file</h3>
+<p>Trả lời từng câu mà không xem ghi chú, rồi mới mở file kiểm tra. Câu
+có dấu sao (*) là những câu mọi người hay sai nhất.</p>
+<p><strong>01 ownership</strong> (<a href="01-ownership.html"><code>01-ownership.md</code></a>)</p>
+<ul>
+<li>Lỗi ownership và lỗi borrowing khác nhau thế nào? Cho một ví dụ mỗi
+loại. *</li>
+<li>Vì sao <code>let first = &amp;v[0]; v.push(4); use(first);</code>
+không compile? Nếu compile được thì chuyện gì xảy ra trong bộ nhớ?
+*</li>
+<li>Khi nào <code>Copy</code> là đúng, và khi nào một
+<code>.clone()</code> vô tình là bug hiệu năng?</li>
+<li>Biến local bị drop theo thứ tự nào, còn field của struct thì theo
+thứ tự nào?</li>
+</ul>
+<p><strong>02 lifetimes</strong> (<a href="02-lifetimes.html"><code>02-lifetimes.md</code></a>)</p>
+<ul>
+<li>Một lifetime annotation thay đổi gì lúc chạy? *</li>
+<li>Vì sao struct giữ một <code>&amp;[u8]</code> trỏ vào read buffer cần
+một lifetime parameter?</li>
+<li><code>'static</code> nghĩa là gì khi nằm trong một bound, so với khi
+nằm trên một reference? *</li>
+</ul>
+<p><strong>03 unsafe</strong> (<a href="03-unsafe.html"><code>03-unsafe.md</code></a>)</p>
+<ul>
+<li>Kể tên năm việc <code>unsafe</code> cho phép. Nó <em>không</em> tắt
+cái gì?</li>
+<li>Bạn phải ghi tài liệu invariant nào cho một <code>unsafe fn</code>,
+và ghi ở đâu?</li>
+</ul>
+<p><strong>04 sync</strong> (<a href="04-sync.html"><code>04-sync.md</code></a>)</p>
+<ul>
+<li><code>Arc&lt;Mutex&lt;T&gt;&gt;</code> vs
+<code>Arc&lt;RwLock&lt;T&gt;&gt;</code> vs atomic: chọn một cái cho bộ
+đếm request, một cho config snapshot đọc trên mọi request, và một cho
+connection pool. Bảo vệ lựa chọn của bạn.</li>
+<li><code>Send</code> và <code>Sync</code> mỗi cái hứa điều gì? Vì sao
+<code>Rc</code> không phải cả hai? *</li>
+<li><code>Ordering::Relaxed</code> cho bạn điều gì, và không cho điều
+gì?</li>
+</ul>
+<p><strong>05 async</strong> (<a href="05-async.html"><code>05-async.md</code></a>)</p>
+<ul>
+<li><code>async fn f()</code> trả về gì, và thân hàm bắt đầu chạy khi
+nào? *</li>
+<li>Khi một future bị drop ở một <code>.await</code>, phần còn lại của
+hàm sẽ ra sao? Cho một bug do điều này gây ra. *</li>
+<li>Vì sao không thể giữ một <code>std::sync::MutexGuard</code> qua
+<code>.await</code> trong một task đã spawn?</li>
+</ul>
+<p><strong>06 pin</strong> (<a href="06-pin.html"><code>06-pin.md</code></a>)</p>
+<ul>
+<li>Giải thích <code>Pin</code> cho một người bạn mà lần đầu không dùng
+từ "self-referential". Rồi giải thích lại có dùng từ đó. *</li>
+<li>Những type nào là <code>Unpin</code>, và vì sao điều đó làm
+<code>Pin</code> thành vô nghĩa với chúng?</li>
+</ul>
+<p><strong>07 traits and generics</strong> (<a href="07-traits-and-generics.html"><code>07-traits-and-generics.md</code></a>)</p>
+<ul>
+<li>Trong một proxy, khi nào bạn chọn <code>dyn Trait</code> thay vì
+generic parameter?</li>
+<li>Điều gì làm một trait không object-safe? *</li>
+</ul>
+<p><strong>08 error handling</strong> (<a href="08-error-handling.html"><code>08-error-handling.md</code></a>)</p>
+<ul>
+<li>Ngoài việc return sớm, <code>?</code> còn làm gì? *</li>
+<li><code>thiserror</code> và <code>anyhow</code>, cái nào nên nằm trong
+public API của một library, và vì sao?</li>
+</ul>
+<p><strong>09 iterators and closures</strong> (<a href="09-iterators-and-closures.html"><code>09-iterators-and-closures.md</code></a>)</p>
+<ul>
+<li>Với <code>|x| x + n</code>, <code>|x| { n += x; }</code> và
+<code>|x| drop(s)</code> (<code>s</code> là biến được bắt), mỗi cái là
+trait <code>Fn*</code> nào? *</li>
+<li>Khi nào bắt buộc dùng <code>move</code>, và nó có đổi trait
+<code>Fn*</code> bạn nhận được không? *</li>
+<li>Vì sao một iterator chain là lazy, và cái gì cuối cùng chạy nó?</li>
+</ul>
+<p><strong>10 smart pointers</strong> (<a href="10-smart-pointers-and-interior-mutability.html"><code>10-smart-pointers-and-interior-mutability.md</code></a>)</p>
+<ul>
+<li><code>Box</code> vs <code>Rc</code> vs <code>Arc</code>: mỗi cái
+thêm gì so với một giá trị thường?</li>
+<li><code>RefCell</code> dời việc kiểm tra borrow sang đâu, và chuyện gì
+xảy ra khi bạn vi phạm?</li>
+</ul>
+<p><strong>11-18</strong> (concurrency, macros, API design, FFI, layout,
+testing, workspace, async traits)</p>
+<ul>
+<li>Loại channel nào trả một reply về cho đúng một caller? Loại nào
+broadcast config mới nhất? (<code>11</code>)</li>
+<li>Điều gì khiến một derive macro chạy code của bạn lúc compile, và
+hygiene bảo vệ điều gì? (<code>12</code>)</li>
+<li>Một item <code>pub(crate)</code> hứa điều gì mà <code>pub</code>
+không hứa? (<code>13</code>)</li>
+<li>Vì sao một <code>dyn Trait</code> của Rust không thể an toàn đi qua
+ranh giới <code>dylib</code>? (<code>14</code>)</li>
+<li>Padding là gì, và <code>repr(C)</code> thay đổi điều gì?
+(<code>15</code>)</li>
+<li>Vì sao <code>async fn</code> trong một trait không tự dùng được như
+<code>dyn Trait</code>? (<code>18</code>)</li>
+</ul>
+<h3 id="vẽ-lại-từ-trí-nhớ">Vẽ lại từ trí nhớ</h3>
+<p>Vẽ các hình sau ra giấy, không xem ghi chú, rồi so lại:</p>
+<ul>
+<li>Một <code>Vec&lt;u8&gt;</code> trên stack và heap
+(<code>ptr, len, cap</code>) cùng một slice <code>&amp;[u8]</code> trỏ
+vào nó, rồi vẽ <code>push</code> làm gì với cả hai.</li>
+<li>Hình <code>Arc&lt;Mutex&lt;T&gt;&gt;</code>: các handle, control
+block với strong count, cái lock, và dữ liệu.</li>
+<li>State machine của một future cho một <code>async fn</code> có hai
+<code>.await</code>: biến nào sống qua điểm tạm dừng nào.</li>
+</ul>
+<h3 id="đoán-trước-rồi-compile">Đoán trước, rồi compile</h3>
+<p>Với mỗi đoạn code, viết dự đoán trước (compile được hay không; lỗi
+gì; hoặc in ra gì). Rồi chạy và đọc hết thông báo.</p>
+<ul>
+<li>Lấy ví dụ <code>first</code>/<code>push</code> và dời
+<code>println!</code> lên trước <code>push</code>.</li>
+<li>Spawn một task bằng
+<code>tokio::spawn(async { println!("{n}") })</code> với <code>n</code>
+là biến local, có và không có <code>move</code>.</li>
+<li>Giữ một <code>std::sync::MutexGuard</code> qua một
+<code>.await</code> bên trong <code>tokio::spawn</code>.</li>
+<li>Đưa một <code>Rc</code> vào <code>thread::spawn</code>.</li>
+</ul>
+<h3
+id="gotcha-compiler-là-người-thầy-nhưng-chỉ-khi-bạn-chịu-đọc">Gotcha:
+compiler là người thầy, nhưng chỉ khi bạn chịu đọc</h3>
+<p>Phần lớn người mới lướt qua lỗi rồi thử luôn cách sửa đầu tiên được
+gợi ý. Hãy đọc hết thông báo (các nhãn dưới đoạn code chỉ ra
+<em>hai</em> chỗ dùng xung đột nhau), nói bằng lời xem nó đang bảo vệ
+quy tắc nào, rồi mới sửa code. Nếu cách sửa là <code>.clone()</code>,
+hãy hỏi nó tốn bao nhiêu và liệu thiết kế mới là chỗ sai.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Làm bộ câu hỏi <code>01</code>-<code>05</code> mà không xem tài
+liệu, viết ra giấy. <strong>Done when</strong> bạn có một danh sách mọi
+câu đã sai, kèm mục trong file trả lời câu đó.</li>
+<li>Trả lời lại các câu đã sai sau 1, 3, 7 và 21 ngày (xem <a href="../00-introduction/03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>).
+<strong>Done when</strong> mỗi câu được trả lời đúng ở hai lần ôn liên
+tiếp.</li>
+<li>Chạy cả bốn đoạn trong "Đoán trước, rồi compile". <strong>Done
+when</strong> mỗi dự đoán được viết ra <em>trước</em> khi chạy, và với
+câu nào đoán sai bạn giải thích được vì sao sai.</li>
+<li>Vẽ lại ba hình từ trí nhớ. <strong>Done when</strong> lần đối chiếu
+với các file không tìm ra lỗi cấu trúc nào.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>, chú
+thích mọi <code>move</code>, <code>&amp;</code>, <code>&amp;mut</code>
+và <code>.clone()</code> trong code của bạn bằng một comment nói rõ điều
+nào trong mười hai điều của bộ khung buộc bạn viết như vậy. <strong>Done
+when</strong> không còn chỗ nào bạn không giải thích được.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="18-async-traits.html"><code>03-rust/18-async-traits.md</code></a> ·
+<a href="00-README.html">Mục lục</a></p>
+
+</main>
+</body>
+</html>

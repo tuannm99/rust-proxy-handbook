@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/02-linux/17-signals.html">English</a></header>
+<main>
+<h1 id="signal">Signal</h1>
+<p>HUP, TERM, QUIT.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ba-signal-mà-proxy-thực-sự-quan-tâm">Ba signal mà proxy thực sự
+quan tâm</h3>
+<ul>
+<li><code>SIGHUP</code>: theo quy ước nghĩa là "reload config mà không
+restart". Không có handler mặc định nào ép nghĩa này. Đó là quy ước mà
+nginx và hầu hết daemon tuân theo. Liên quan trực tiếp tới <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>.</li>
+<li><code>SIGTERM</code>: "tắt một cách graceful". Ngừng nhận connection
+mới, hoàn tất các request đang xử lý dở, rồi thoát. Đây là signal mà
+orchestrator (systemd, Kubernetes) gửi trước khi leo thang lên
+<code>SIGKILL</code>. Liên quan trực tiếp tới <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>.</li>
+<li><code>SIGINT</code>/<code>SIGQUIT</code>: <code>SIGINT</code> là
+Ctrl-C, thường được xử lý giống <code>SIGTERM</code> khi dev.
+<code>SIGQUIT</code> theo truyền thống tạo ra core dump, và hiếm khi
+được xử lý riêng trong một proxy.</li>
+</ul>
+<h3 id="ràng-buộc-về-signal-safety">Ràng buộc về signal-safety</h3>
+<p>Một signal handler Unix truyền thống chạy bất đồng bộ. Nó có thể chạy
+<em>bên trong</em> một syscall khác, trên bất kỳ thread nào mà kernel
+chọn. Allocate bộ nhớ, lock một mutex, hay gọi hầu hết hàm libc từ trong
+một raw handler là hành vi gần với undefined behavior (chúng không
+"async-signal-safe").</p>
+<p>Cách sửa chuẩn, và là điều mọi async runtime nghiêm túc đều làm: raw
+handler chỉ ghi một byte vào pipe/eventfd (hoặc tăng một atomic). Logic
+reload/shutdown thật chạy sau đó trên một thread bình thường, được wake
+up bởi byte đó.</p>
+<h3 id="tokiosignal">tokio::signal</h3>
+<p>Tokio implement đúng mẫu đó cho bạn:</p>
+<pre class="rust"><code>use tokio::signal::unix::{signal, SignalKind};
+
+let mut sighup = signal(SignalKind::hangup())?;
+let mut sigterm = signal(SignalKind::terminate())?;
+
+tokio::select! {
+    _ = sighup.recv() =&gt; { /* reload config */ }
+    _ = sigterm.recv() =&gt; { /* bắt đầu graceful shutdown */ }
+}</code></pre>
+<p>Gotcha: đăng ký một handler <code>tokio::signal</code> cho một
+<code>SignalKind</code> sẽ thay disposition mặc định một lần, toàn cục,
+cho cả process. Bạn không thể có hai listener độc lập cùng tranh làm
+handler SIGTERM. Hãy lấy tín hiệu duy nhất đó rồi phân phát nó tới mọi
+subsystem cần phản ứng (drain connection, flush log, dừng listener) từ
+một chỗ.</p>
+<h3 id="thứ-tự-trong-triển-khai-thật">Thứ tự trong triển khai thật</h3>
+<p>Kubernetes gửi <code>SIGTERM</code>, chờ
+<code>terminationGracePeriodSeconds</code> (mặc định 30 giây), rồi gửi
+<code>SIGKILL</code>. Nếu graceful shutdown của bạn (drain request đang
+xử lý dở, đóng upstream connection cho sạch) có thể mất lâu hơn khoảng
+đó dưới tải đỉnh, request vẫn bị giết cứng. Hãy chỉnh grace period theo
+p99 request duration thực tế của bạn, đừng để mặc định.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Viết một binary nhỏ đăng ký handler <code>tokio::signal</code> cho
+SIGHUP và SIGTERM, và chỉ in ra cái nào vừa bắn.</li>
+<li>Gửi <code>kill -HUP &lt;pid&gt;</code> và
+<code>kill -TERM &lt;pid&gt;</code> bằng tay, và xác nhận cả hai đều bắt
+được mà không giết process.</li>
+<li>Implement config reload kích hoạt bởi SIGHUP trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> theo <a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>.
+Xác nhận các connection hiện có không bị ảnh hưởng bởi một lần
+reload.</li>
+<li>Implement graceful shutdown kích hoạt bởi SIGTERM theo <a href="../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>:
+dừng listener, để request đang xử lý dở hoàn tất, rồi thoát.</li>
+<li>Mô phỏng kịch bản grace period của Kubernetes: giữ một request chậm
+đang mở, gửi SIGTERM, và xác nhận shutdown của bạn hoặc hoàn tất kịp
+thời, hoặc bị giết một cách sạch sẽ mà không làm hỏng state.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="16-memory.html"><code>02-linux/16-memory.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="18-zerocopy.html"><code>02-linux/18-zerocopy.md</code></a> →</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>io_uring Internals</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/16-kernel/02-io_uring-internals.html">Tiếng Việt</a></header>
+<main>
+<h1 id="io_uring-internals">io_uring Internals</h1>
+<p><a href="../02-linux/15-io_uring.html"><code>02-linux/15-io_uring.md</code></a>
+covers using <code>io_uring</code> from the application side. This file
+covers the submission/completion mechanics underneath that make it
+different in kind from epoll, not just a faster version of it.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="two-ring-buffers-shared-with-the-kernel">Two ring buffers,
+shared with the kernel</h3>
+<p><code>io_uring</code> sets up a <strong>submission queue
+(SQ)</strong> and <strong>completion queue (CQ)</strong> as memory
+regions <code>mmap</code>'d into both the process and the kernel — no
+copy is needed to hand a request to the kernel or to read a result back,
+because both sides are reading and writing the same memory. A submission
+queue entry (<strong>SQE</strong>) describes one operation: which
+syscall- equivalent (<code>read</code>, <code>write</code>,
+<code>accept</code>, <code>connect</code>, ...), which fd, which buffer,
+which offset. A completion queue entry (<strong>CQE</strong>) reports
+the result once the kernel finishes it. Submitting many operations is
+writing many SQEs into the ring, not making many syscalls.</p>
+<h3 id="why-this-is-a-different-model-than-epoll-not-just-faster">Why
+this is a different model than epoll, not just faster</h3>
+<p>epoll only ever tells you an fd is <em>ready</em> — the actual
+<code>read()</code>/<code>write()</code> is still a normal, potentially
+blocking syscall you issue yourself afterward. For file I/O in
+particular, "ready" isn't really well-defined the way it is for a
+socket, which is why async file I/O under the epoll model has always
+meant offloading to a blocking thread pool (<a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>'s
+cooperative-scheduling problem — this is exactly why
+<code>tokio::fs</code> does that). <code>io_uring</code> operations are
+genuinely asynchronous at the kernel level for every operation it
+supports, including file reads: you submit the SQE and get a CQE when
+it's done, with no blocking syscall on the calling thread at any
+point.</p>
+<h3 id="registeredfixed-buffers">Registered/fixed buffers</h3>
+<p>Passing a raw userspace pointer in an SQE means the kernel validates
+and pins it fresh on every single operation. Pre-registering a set of
+buffers once (<code>io_uring_register_buffers</code>) and referencing
+them by index in subsequent SQEs skips that per-operation validation — a
+real throughput win at high operation rates, at the cost of managing a
+fixed buffer pool yourself (see <a href="../14-memory/04-buffer-pool.html"><code>14-memory/04-buffer-pool.md</code></a>).</p>
+<h3 id="sqpoll-skipping-the-submission-syscall-entirely">SQPOLL:
+skipping the submission syscall entirely</h3>
+<p>Normally, after writing SQEs into the ring, you still need one
+<code>io_uring_enter</code> syscall to tell the kernel new work exists.
+In <code>SQPOLL</code> mode, a dedicated kernel thread polls the SQ ring
+continuously, so a busy submitter never needs to call
+<code>io_uring_enter</code> for submission at all — pure ring-buffer
+writes, no syscall in the loop. This trades a CPU core (the polling
+kernel thread) for eliminating submission syscall overhead entirely;
+worth it only under very high operation rates.</p>
+<h3
+id="gotcha-availability-and-attack-surface-concerns-are-real">Gotcha:
+availability and attack-surface concerns are real</h3>
+<p><code>io_uring</code> has a track record of kernel
+privilege-escalation CVEs specifically in its own code — enough that
+some environments (Docker's default seccomp profile at various points,
+ChromeOS, some managed cloud platforms) have disabled or restricted it
+outright. Check your actual deployment target's kernel version and
+syscall allow-list before designing <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> around it as a hard
+dependency; treat it as an optimization with a fallback, not a
+foundation.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Read the <code>io-uring</code> or <code>tokio-uring</code> crate's
+source for how it maps SQE submission and CQE completion onto Rust
+futures/wakers.</li>
+<li>Benchmark file-read latency for a cold, disk-backed file via a
+traditional <code>tokio::fs</code> (thread-pool-offloaded) path versus
+an <code>io_uring</code>-based path, on a system where both are
+available.</li>
+<li>Register a fixed buffer set and compare per-operation overhead
+against passing raw pointers, at a high operation rate.</li>
+<li>Check whether your actual deployment target (a container image, a
+specific cloud VM type) allows the <code>io_uring</code> syscalls at all
+— <code>docker run --security-opt seccomp=... </code> or the platform's
+own docs — before assuming it's available in production.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="01-epoll-internals.html"><code>16-kernel/01-epoll-internals.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="03-tcp-stack.html"><code>16-kernel/03-tcp-stack.md</code></a> →</p>
+
+</main>
+</body>
+</html>

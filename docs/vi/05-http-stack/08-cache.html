@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP Cache</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/05-http-stack/08-cache.html">English</a></header>
+<main>
+<h1 id="http-cache">HTTP Cache</h1>
+<p>Các thuật toán eviction (LRU, LFU, ARC, TinyLFU) được bao quát ở <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>; file này bao
+quát semantics caching riêng của proxy.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="các-directive-cache-control-quan-trọng-với-một-proxy">Các
+directive Cache-Control quan trọng với một proxy</h3>
+<p><code>max-age</code>, <code>s-maxage</code> (riêng cho shared/proxy
+cache, ghi đè <code>max-age</code> với proxy), <code>no-store</code>
+(không bao giờ cache), <code>no-cache</code> (cache nhưng luôn
+revalidate), và <code>private</code> (không cache trong một shared cache
+như proxy này — chỉ end client mới được phép). Một proxy bỏ qua
+<code>private</code>/<code>no-store</code> có thể làm rò rỉ response của
+người dùng này sang người khác.</p>
+<p>Bốn cái nữa đáng để tâm:</p>
+<ul>
+<li><strong><code>must-revalidate</code></strong>: khi đã stale, cache
+<em>không được</em> serve bản stale ngay cả khi origin không thể liên
+lạc được. Nó loại bỏ lối thoát stale-on-error bên dưới, đôi khi chính
+xác là những gì một response cần đúng đắn tuyệt đối.</li>
+<li><strong><code>immutable</code></strong>: cái này sẽ không bao giờ
+thay đổi trong suốt vòng đời tươi mới của nó, nên đừng cả revalidate khi
+người dùng chủ động reload. Đi cùng với tên file asset content-hashed
+(<a href="06-static.html"><code>05-http-stack/06-static.md</code></a>).</li>
+<li><strong><code>stale-while-revalidate=N</code></strong>: serve ngay
+bản stale và làm mới ở nền trong tối đa N giây. Đây là directive có đòn
+bẩy cao nhất cho một proxy cache — nó tách hoàn toàn latency người dùng
+thấy khỏi latency của origin.</li>
+<li><strong><code>stale-if-error=N</code></strong>: serve stale thay vì
+lan truyền lỗi origin. Biến một lần origin sập thành nội dung hơi cũ
+thay vì một 5xx người dùng thấy.</li>
+</ul>
+<p>Gotcha: phát ra một header <code>Age</code>, và tính nó đúng (thời
+gian trong cache này cộng bất kỳ <code>Age</code> nào đã có từ một cache
+upstream). Cache và client downstream dùng nó để tính độ tươi còn lại;
+bỏ nó khiến mọi cache bên dưới bạn coi response stale của bạn là hoàn
+toàn mới.</p>
+<h3 id="freshness-so-với-validation">Freshness so với validation</h3>
+<p>Một response đã cache hoặc <em>tươi</em> (trong <code>max-age</code>)
+và có thể serve nguyên trạng, hoặc <em>stale</em> và phải được
+revalidate với origin (một conditional request dùng
+<code>ETag</code>/<code>Last-Modified</code>, xem <a href="06-static.html"><code>05-http-stack/06-static.md</code></a>) trước
+khi tái sử dụng. Serve dữ liệu stale mà không revalidate là một bug về
+đúng đắn, không phải một tối ưu.</p>
+<p>Gotcha: chuyện gì xảy ra khi origin không gửi <em>bất kỳ</em> thông
+tin freshness nào? RFC 9111 cho phép <strong>heuristic
+freshness</strong> — thường là 10% thời gian kể từ
+<code>Last-Modified</code> — và một proxy âm thầm áp dụng nó bắt đầu
+cache các response mà origin chưa bao giờ nói là cacheable. Điều đó tuân
+thủ chuẩn nhưng vẫn là một bất ngờ với người viết upstream. Với một
+proxy cache, mặc định "không có freshness rõ ràng nghĩa là đừng cache"
+là chính sách an toàn hơn; biến heuristic caching thành opt-in theo từng
+route.</p>
+<h3 id="tính-freshness-và-age-chính-xác">Tính freshness và age chính
+xác</h3>
+<p>RFC 9111 §4.2 biến câu hỏi "entry này còn fresh không?" thành phép
+tính. Ghi lại hai mốc thời gian khi fetch: <code>request_time</code>
+(lúc bạn gửi request lên upstream) và <code>response_time</code> (lúc
+response tới nơi).</p>
+<p><strong>Freshness lifetime</strong> là cái đầu tiên áp dụng được
+trong danh sách sau, với một shared cache như proxy:</p>
+<ol type="1">
+<li><code>s-maxage=N</code> → N giây.</li>
+<li><code>max-age=N</code> → N giây.</li>
+<li><code>Expires</code> trừ <code>Date</code> (cả hai là HTTP date,
+trong response).</li>
+<li>Nếu không có gì thì không có, trừ khi bạn đã bật heuristic freshness
+(ở trên).</li>
+</ol>
+<p><strong>Current age</strong> tính cả thời gian response đã nằm trong
+các cache phía trên bạn và thời gian trên đường truyền:</p>
+<pre class="text"><code>apparent_age          = max(0, response_time - Date)
+corrected_age_value   = Age (header, mặc định 0) + (response_time - request_time)
+corrected_initial_age = max(apparent_age, corrected_age_value)
+current_age           = corrected_initial_age + (now - response_time)</code></pre>
+<p>Entry còn <strong>fresh</strong> khi
+<code>freshness_lifetime &gt; current_age</code>. Khi phục vụ nó, gửi
+<code>Age: current_age</code> tính bằng giây nguyên. Một entry có
+<code>max-age=60</code> mà đến nơi đã mang <code>Age: 50</code> thì chỉ
+còn fresh thêm 10 giây, và bỏ qua <code>Age</code> đi vào là cách nội
+dung stale bị phục vụ như fresh dọc theo một chuỗi cache.</p>
+<p><strong>Khớp Vary</strong> (§4.1): một response đã lưu chỉ trả lời
+được một request mới nếu, với mọi header có tên trong <code>Vary</code>
+của response đã lưu, giá trị trong request mới bằng giá trị trong
+request đã <em>sinh ra</em> response đó. Vì vậy một entry phải nhớ các
+giá trị header gốc đó của request. Đó là lý do key là "method + URI"
+cộng một phép khớp phụ trên các header được vary, không chỉ riêng URI.
+<code>Vary: *</code> không bao giờ khớp, nên response đó thực tế không
+cache được.</p>
+<p><strong>Revalidation</strong> (§4.3): với một entry stale, gửi
+request lên upstream kèm <code>If-None-Match: &lt;ETag đã lưu&gt;</code>
+(hoặc <code>If-Modified-Since: &lt;Last-Modified đã lưu&gt;</code> nếu
+không có ETag). Một <code>304 Not Modified</code> nghĩa là "bản của bạn
+vẫn dùng được". Cập nhật các header đã lưu từ header của
+<code>304</code>, đặt lại
+<code>request_time</code>/<code>response_time</code> của entry để age
+tính lại từ đầu, và phục vụ <em>body đã lưu</em> cho client như một
+<code>200</code> bình thường. Một <code>200</code> nghĩa là resource đã
+thay đổi: thay entry. Một <code>5xx</code> nghĩa là chỉ phục vụ bản
+stale nếu <code>stale-if-error</code> cho phép, nếu không thì chuyển lỗi
+đi tiếp.</p>
+<h3 id="cái-gì-thậm-chí-đủ-điều-kiện-để-cache">Cái gì thậm chí đủ điều
+kiện để cache</h3>
+<p>Trước tất cả những điều trên: method phải là <code>GET</code> hoặc
+<code>HEAD</code> (không bao giờ cache một response <code>POST</code>
+chỉ dựa trên URL), và status code phải là một trong những cái spec cho
+phép cache theo mặc định — 200, 203, 204, 206, 300, 301, 404, 405, 410,
+414, 501. Cache 404 và 301 là hợp pháp và có giá trị; cache một 500 thì
+không.</p>
+<p>Gotcha: một request mang <code>Authorization</code> không được lưu
+response của nó vào một <em>shared</em> cache trừ khi response cho phép
+rõ ràng (<code>public</code>, <code>s-maxage</code>, hoặc
+<code>must-revalidate</code>). Bỏ qua kiểm tra này là con đường trực
+tiếp tới việc serve response của một user đã authenticate cho một user
+khác — bug nghiêm trọng nhất mà file này có thể ngăn.</p>
+<h3 id="thiết-kế-cache-key">Thiết kế cache key</h3>
+<p>Cache key ngây thơ là URL, nhưng để đúng đắn cần bao gồm các header
+được liệt kê trong <code>Vary</code> (ví dụ
+<code>Vary: Accept-Encoding</code> nghĩa là response gzip và không nén
+phải được cache riêng) và thường cả ngữ cảnh auth/session nếu response
+khác nhau theo từng người dùng — nếu không bạn serve response của user A
+cho user B.</p>
+<pre class="rust"><code>// sketch: cache key must fold in Vary-listed request headers
+struct CacheKey {
+    method: Method,
+    uri: String,
+    vary_header_values: Vec&lt;(String, String)&gt;, // (header name, request&#39;s value) for each name in Vary
+}</code></pre>
+<p>Gotcha: <code>Vary</code> có thể làm hit rate tụt mạnh nếu tuân theo
+nghĩa đen. <code>Vary: User-Agent</code> nghĩa là mỗi phiên bản browser
+có entry riêng và hit rate của bạn sụp đổ về gần zero;
+<code>Vary: *</code> nghĩa là không bao giờ tái sử dụng. Và giá trị
+<code>Accept-Encoding</code> ngoài đời là những chuỗi rất đa dạng nhưng
+đều mang cùng vài nghĩa — normalize chúng thành một tập bucket nhỏ
+(<code>gzip</code> / <code>br</code> / <code>identity</code>) trước khi
+keying, nếu không bạn chia nhỏ cache thành hàng chục entry tương đương
+nhau.</p>
+<p>Gotcha: query string là một phần của key, và <em>thứ tự</em> của nó
+thường không nên là vậy. <code>?a=1&amp;b=2</code> và
+<code>?b=2&amp;a=1</code> là cùng một resource với hầu hết origin nhưng
+là hai entry với một cache ngây thơ. Sắp xếp parameter (và quyết định rõ
+ràng về những cái không ảnh hưởng response, như tracking parameter) khi
+xây key.</p>
+<h3 id="cache-poisoning-tấn-công-input-chưa-được-keyed">Cache poisoning:
+tấn công input chưa được keyed</h3>
+<p>Nếu bất kỳ input nào ảnh hưởng <em>response</em> nhưng không phải một
+phần của <em>key</em>, một attacker kiểm soát input đó có thể đầu độc
+entry cho mọi người khác. Hình mẫu kinh điển: một origin phản chiếu
+<code>X-Forwarded-Host</code> vào URL tuyệt đối trong trang, proxy không
+đưa header đó vào key, nên một request của attacker với
+<code>X-Forwarded-Host: evil.com</code> cache một trang trỏ mọi khách
+truy cập sau đó tới domain của attacker.</p>
+<p>Hai biện pháp phòng thủ, cả hai đều cần. Strip các header mà origin
+dù sao cũng không nên thấy từ client (kỷ luật trust-boundary từ <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+và <a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>).
+Và coi bất kỳ header nào bạn cố tình forward là một input của key trừ
+khi bạn đã xác lập chắc chắn response không phụ thuộc vào nó.</p>
+<p>Gotcha: "input chưa keyed" bao gồm cả những thứ không trông giống
+input — các quirk của request method, port trong <code>Host</code>, path
+có trailing slash hay không, và bất cứ gì chính proxy của bạn thêm vào
+trước khi forward. Cách hệ thống để tìm chúng là thay đổi từng input một
+và diff response.</p>
+<h3 id="cache-stampede">Cache stampede</h3>
+<p>Khi một entry phổ biến expire, mọi request đồng thời cho nó miss cùng
+lúc và tất cả đi tới origin — cache gây thiệt hại tối đa đúng lúc nó
+ngừng giúp ích. Request coalescing (single-flight) cộng
+<code>stale-while-revalidate</code> loại bỏ hoàn toàn vấn đề này, và một
+cold start sau một lần restart là cùng vấn đề đó cho mọi key cùng một
+lúc.</p>
+<p>Xem <a href="09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>.</p>
+<h3 id="invalidation">Invalidation</h3>
+<p>Expire theo thời gian (<code>max-age</code>) là trường hợp dễ.
+Invalidation rõ ràng (origin đẩy một lần purge, hoặc một lần ghi làm
+invalidate một lần đọc liên quan) là trường hợp khó mà mọi cache thật
+cuối cùng đều cần — lên kế hoạch cho một cơ chế purge-theo-key hoặc
+purge-theo-prefix ngay từ đầu thay vì gắn thêm sau.</p>
+<p>Gotcha: với N instance proxy, mỗi cái giữ cache riêng, nên một lần
+purge phải tới được tất cả chúng — và một purge endpoint mà bất kỳ
+client nào cũng gọi được là một denial-of-service kiểu xả cache (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).
+Authenticate đường purge, và chấp nhận rằng việc lan truyền là
+eventually-consistent: thiết kế cho "purge tới mọi instance trong vài
+giây", không phải tức thì.</p>
+<p>Gotcha: invalidation theo tag ("purge mọi thứ gắn tag
+<code>user:42</code>") tổng quát hóa tốt hơn nhiều so với
+purge-theo-URL, vì code thực hiện một lần ghi biết nó đã thay đổi gì
+nhưng không biết những URL nào đã render nó. Lưu một tập tag cho mỗi
+entry tốn ít và rất khó để thêm vào sau.</p>
+<h3 id="vị-trí-của-một-proxy-cache-so-với-một-cdn">Vị trí của một proxy
+cache so với một CDN</h3>
+<p>Một CDN cache ở edge, gần người dùng, trên nhiều origin. Cache của
+một L7 proxy (nếu có) nằm trực tiếp trước một origin/service, chủ yếu để
+chắn cho origin đó khỏi các request giống hệt nhau lặp lại — quy mô khác
+nhau, cơ chế giống nhau (RFC 9111).</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>,
+thêm một cache trong memory key theo method+URI chỉ cho
+<code>GET</code>. <strong>Done when</strong> một request giống hệt lần
+hai được serve từ cache mà không chạm origin (chứng minh bằng một
+counter phía origin).</li>
+<li>Thêm các kiểm tra điều kiện: method, status code cacheable,
+<code>no-store</code>, <code>private</code>, và quy tắc
+<code>Authorization</code>. <strong>Done when</strong> một response đã
+authenticate không bao giờ được serve cho user thứ hai — viết một test
+fail với implementation bước 1 của bạn.</li>
+<li>Thêm hỗ trợ <code>Vary</code> với normalization
+<code>Accept-Encoding</code> và sắp xếp query parameter. <strong>Done
+when</strong> hai client với <code>Accept-Encoding</code> khác nhau nhận
+hai entry riêng, và <code>?a=1&amp;b=2</code> /
+<code>?b=2&amp;a=1</code> dùng chung một.</li>
+<li>Thêm freshness (<code>max-age</code>/<code>s-maxage</code>), header
+<code>Age</code>, và revalidation qua conditional request. <strong>Done
+when</strong> một entry stale kích hoạt đúng một conditional request và
+một <code>304</code> làm mới nó mà không truyền body.</li>
+<li>Làm các bài tập của <a href="09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>.
+<strong>Done when</strong> 500 request đồng thời cho một key vừa expire
+tạo ra đúng một lần chạm origin, và <code>stale-while-revalidate</code>
+nghĩa là không cái nào phải chờ.</li>
+<li>Thêm <code>stale-if-error</code>. <strong>Done when</strong> đưa
+origin hoàn toàn offline vẫn serve nội dung đã cache thay vì 5xx.</li>
+<li>Dàn dựng một cuộc tấn công cache-poisoning: làm origin phản chiếu
+một header bạn forward nhưng không keying, đầu độc một entry, rồi lấy nó
+như một client khác. <strong>Done when</strong> cuộc tấn công thành
+công. Sau đó strip hoặc keying header đó cho tới khi nó bị chặn.</li>
+<li>Thêm purge có authenticate, theo key và theo tag. <strong>Done
+when</strong> một lần purge theo tag evict mọi entry liên quan, một lần
+purge không authenticate bị reject, và chạy hai instance proxy cho thấy
+cả hai hội tụ sau một lần purge.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="07-compression.html"><code>05-http-stack/07-compression.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

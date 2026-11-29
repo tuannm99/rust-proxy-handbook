@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CI &amp; Static Tooling</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/12-testing/04-ci-tooling.html">Tiếng Việt</a></header>
+<main>
+<h1 id="ci--static-tooling">CI &amp; Static Tooling</h1>
+<p>Verification that runs before the proxy ever handles a real request —
+linting, formatting, and undefined-behavior detection for the workspace
+itself.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="clippy--rustfmt-as-a-non-optional-gate">clippy + rustfmt as a
+non-optional gate</h3>
+<p><code>cargo clippy --workspace --all-targets -- -D warnings</code>
+and <code>cargo fmt --check</code> are cheap (seconds) and catch a large
+class of bugs and style drift before anything more expensive runs.
+<code>-D warnings</code> matters specifically — without it, clippy's
+lints are advisory and get ignored under deadline pressure; with it, a
+lint failure fails the build the same way a compile error would.</p>
+<h3 id="miri-for-the-unsafe-code-specifically">miri for the unsafe code
+specifically</h3>
+<p><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a> is
+exactly the kind of crate most likely to contain real
+<code>unsafe</code> (raw pointers into buffers) — see <a href="../03-rust/03-unsafe.html"><code>03-rust/03-unsafe.md</code></a>.
+<code>cargo +nightly miri test</code> runs test code under an
+interpreter that detects undefined behavior real hardware would silently
+tolerate: out-of-bounds access, use-after-free, data races, invalid
+pointer arithmetic. Know its limits: miri can't execute real syscalls,
+so the raw-epoll exercise's actual
+<code>epoll_wait</code>/<code>libc</code> calls (<a href="../02-linux/14-epoll.html"><code>02-linux/14-epoll.md</code></a>)
+can't run under it directly — miri is for testing the pure-Rust unsafe
+logic (a hand-rolled buffer pool, pointer arithmetic in the parser) in
+isolation from the syscalls around it.</p>
+<pre class="yaml"><code># .github/workflows/ci.yml (excerpt)
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+  miri:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup +nightly component add miri
+      - run: cargo +nightly miri test -p http-parser</code></pre>
+<p>Gotcha: don't run <code>cargo miri test</code> over the
+<em>whole</em> workspace by default — crates that open real sockets
+(<code>tcp-server</code>, <code>reverse-proxy</code>, ...) will fail or
+hang under miri for reasons that have nothing to do with unsafety in
+your code. Scope it to the crates whose unsafe logic is actually being
+verified.</p>
+<h3 id="cargo-deny--cargo-audit">cargo-deny / cargo-audit</h3>
+<p>Once the workspace depends on network-facing crates (TLS libraries,
+hyper, tokio), dependency-level auditing matters:
+<code>cargo audit</code> checks the dependency tree against the RustSec
+advisory database for known vulnerabilities;
+<code>cargo deny check</code> can additionally enforce license policy
+and ban duplicate/unwanted crate versions. Both are near-instant against
+a <code>Cargo.lock</code> that's already resolved — there's no reason to
+skip them once the workspace has real dependencies, which it already
+does (<code>tokio-rustls</code> in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>).</p>
+<h3 id="what-blocks-a-commit-vs-what-runs-on-a-schedule">What blocks a
+commit vs what runs on a schedule</h3>
+<p>Fast checks (fmt, clippy, unit tests, miri on the small unsafe
+crates) belong on every push — they're seconds to low-minutes and give
+immediate feedback. Slow checks (fuzzing corpus regression from <a href="02-fuzzing.html"><code>12-testing/02-fuzzing.md</code></a>, load
+tests from <a href="01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>,
+chaos runs from <a href="03-chaos.html"><code>12-testing/03-chaos.md</code></a>) belong on a
+schedule (nightly, or on release branches) — running a multi-minute load
+test on every single push just slows down iteration without adding
+proportional signal for most commits.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Add a GitHub Actions (or equivalent) workflow that runs
+<code>cargo fmt --check</code> and
+<code>cargo clippy --workspace --all-targets -- -D warnings</code> on
+every push; fix whatever clippy flags (should be near-zero in the stub
+state, but re-run after every exercise you implement).</li>
+<li>Add a <code>miri</code> job scoped to <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+specifically (not the whole workspace); confirm it passes on the stub
+code and re-run it as you implement the unsafe parsing logic.</li>
+<li>Add <code>cargo-deny</code> with a <code>deny.toml</code> that at
+minimum denies known-vulnerable advisories; run it once against the
+current dependency set and fix anything it flags.</li>
+<li>Split the workflow into a fast job (fmt/clippy/miri, on every push)
+and a separate scheduled/manual job for anything from <a href="01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>
+or <a href="02-fuzzing.html"><code>12-testing/02-fuzzing.md</code></a>
+that takes more than a minute or two to run.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="03-chaos.html"><code>12-testing/03-chaos.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="05-debugging.html"><code>12-testing/05-debugging.md</code></a> →</p>
+
+</main>
+</body>
+</html>

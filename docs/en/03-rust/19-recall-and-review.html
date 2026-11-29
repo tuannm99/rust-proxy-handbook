@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recall and Review: Making the Rust Material Stick</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/03-rust/19-recall-and-review.html">Tiếng Việt</a></header>
+<main>
+<h1 id="recall-and-review-making-the-rust-material-stick">Recall and
+Review: Making the Rust Material Stick</h1>
+<p>Rust is the directory where "I read it and it made sense" fails
+hardest: the compiler will not let you fake it. This file is the
+retrieval kit for <code>03-rust/</code>, the same shape as <a href="../01-network/22-recall-and-review.html"><code>01-network/22-recall-and-review.md</code></a>
+and <a href="../02-linux/22-recall-and-review.html"><code>02-linux/22-recall-and-review.md</code></a>:
+a skeleton to hold in your head, questions per file, things to draw from
+memory, and predict-then-compile experiments. It teaches nothing new; it
+makes you use what the other files taught. The method (cover, answer
+aloud or in writing, then check; spaced reviews at 1/3/7/21 days) is in
+<a href="../00-introduction/03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-one-question-that-organizes-everything">The one question
+that organizes everything</h3>
+<p><em>Who owns this value, who may look at it or change it right now,
+and for how long does that stay true?</em> Ownership answers "who",
+borrowing answers "who may look or change", lifetimes answer "for how
+long", <code>Send</code>/<code>Sync</code> answer "from which threads",
+<code>Pin</code> answers "may it move". When an error message confuses
+you, ask which of those five it is really about.</p>
+<h3 id="the-skeleton-twelve-facts-to-hold-in-your-head">The skeleton:
+twelve facts to hold in your head</h3>
+<ol type="1">
+<li>A value has <strong>one owner</strong>; assignment of a
+non-<code>Copy</code> value <strong>moves</strong> it. <a href="01-ownership.html"><code>01-ownership.md</code></a></li>
+<li>Borrowing is a <strong>separate</strong> rule: many
+<code>&amp;T</code> <strong>or</strong> one <code>&amp;mut T</code>,
+never both alive together. It exists to rule out use-after-free,
+iterator invalidation and data races. <a href="01-ownership.html"><code>01-ownership.md</code></a></li>
+<li>A <strong>lifetime</strong> is a proof that a reference does not
+outlive its data; most are inferred (<strong>elision</strong>). <a href="02-lifetimes.html"><code>02-lifetimes.md</code></a></li>
+<li><code>unsafe</code> does not turn checks off; it lets you assert
+invariants the compiler cannot verify, and <strong>you</strong> own
+them. <a href="03-unsafe.html"><code>03-unsafe.md</code></a></li>
+<li><code>Arc</code> shares ownership across threads;
+<code>Mutex</code>/<code>RwLock</code>/atomics make mutation safe;
+<strong><code>Send</code></strong> = may move to another thread,
+<strong><code>Sync</code></strong> = <code>&amp;T</code> may be shared
+across threads. <a href="04-sync.html"><code>04-sync.md</code></a></li>
+<li>An <code>async fn</code> is a <strong>state machine</strong> that
+does nothing until polled; <code>.await</code> is a suspension point;
+<strong>dropping a future cancels it</strong>. <a href="05-async.html"><code>05-async.md</code></a></li>
+<li><strong><code>Pin</code></strong> exists because a future holding a
+reference into itself breaks if it is moved. <a href="06-pin.html"><code>06-pin.md</code></a></li>
+<li>Generics are <strong>static dispatch</strong> (monomorphized, fast,
+bigger binary); <code>dyn Trait</code> is <strong>dynamic
+dispatch</strong> (vtable, one copy, object-safety rules). <a href="07-traits-and-generics.html"><code>07-traits-and-generics.md</code></a></li>
+<li>Libraries return <strong>typed errors</strong>
+(<code>thiserror</code>); applications glue with <code>anyhow</code>;
+<code>?</code> converts via <code>From</code>. <a href="08-error-handling.html"><code>08-error-handling.md</code></a></li>
+<li>A closure is <code>Fn</code>, <code>FnMut</code> or
+<code>FnOnce</code> by <strong>what it does with what it
+captures</strong>; <code>move</code> is about <strong>where the captured
+value lives</strong>, and it is required whenever the closure must
+outlive its scope (<code>spawn</code>). <a href="09-iterators-and-closures.html"><code>09-iterators-and-closures.md</code></a>,
+<a href="../04-runtime/01-tokio.html"><code>04-runtime/01-tokio.md</code></a></li>
+<li>Share by <strong>message passing</strong> when you can, by a lock
+when you must; never hold a std <code>Mutex</code> guard across
+<code>.await</code>. <a href="11-concurrency-patterns.html"><code>11-concurrency-patterns.md</code></a></li>
+<li>A public API is a <strong>contract</strong>: visibility, newtypes,
+builders and sealed traits are how you keep promises you can still
+change later. <a href="13-api-design-and-modules.html"><code>13-api-design-and-modules.md</code></a></li>
+</ol>
+<h3 id="question-bank-by-file">Question bank, by file</h3>
+<p>Answer each without notes, then check the file. Starred (*) questions
+are the ones people most often get wrong.</p>
+<p><strong>01 ownership</strong> (<a href="01-ownership.html"><code>01-ownership.md</code></a>)</p>
+<ul>
+<li>What is the difference between an ownership error and a borrowing
+error? Give one example of each. *</li>
+<li>Why does <code>let first = &amp;v[0]; v.push(4); use(first);</code>
+not compile? What would happen in memory if it did? *</li>
+<li>When is <code>Copy</code> right and when is an accidental
+<code>.clone()</code> a performance bug?</li>
+<li>In what order are locals dropped, and in what order are struct
+fields dropped?</li>
+</ul>
+<p><strong>02 lifetimes</strong> (<a href="02-lifetimes.html"><code>02-lifetimes.md</code></a>)</p>
+<ul>
+<li>What does a lifetime annotation change at runtime? *</li>
+<li>Why does a struct that holds a <code>&amp;[u8]</code> into a read
+buffer need a lifetime parameter?</li>
+<li>What does <code>'static</code> mean on a bound, as opposed to on a
+reference? *</li>
+</ul>
+<p><strong>03 unsafe</strong> (<a href="03-unsafe.html"><code>03-unsafe.md</code></a>)</p>
+<ul>
+<li>Name the five things <code>unsafe</code> allows. What does it
+<em>not</em> disable?</li>
+<li>What invariant must you document on an <code>unsafe fn</code>, and
+where does it go?</li>
+</ul>
+<p><strong>04 sync</strong> (<a href="04-sync.html"><code>04-sync.md</code></a>)</p>
+<ul>
+<li><code>Arc&lt;Mutex&lt;T&gt;&gt;</code> vs
+<code>Arc&lt;RwLock&lt;T&gt;&gt;</code> vs an atomic: pick one for a
+request counter, a config snapshot read on every request, and a
+connection pool. Defend each.</li>
+<li>What do <code>Send</code> and <code>Sync</code> each promise? Why is
+<code>Rc</code> neither? *</li>
+<li>What does <code>Ordering::Relaxed</code> give you, and what does it
+not?</li>
+</ul>
+<p><strong>05 async</strong> (<a href="05-async.html"><code>05-async.md</code></a>)</p>
+<ul>
+<li>What does <code>async fn f()</code> return, and when does its body
+start running? *</li>
+<li>What happens to the rest of a function when a future is dropped at
+an <code>.await</code>? Give a bug this causes. *</li>
+<li>Why can't you hold a <code>std::sync::MutexGuard</code> across
+<code>.await</code> in a spawned task?</li>
+</ul>
+<p><strong>06 pin</strong> (<a href="06-pin.html"><code>06-pin.md</code></a>)</p>
+<ul>
+<li>Explain <code>Pin</code> to a friend without the word
+"self-referential" on the first try. Then with it. *</li>
+<li>Which types are <code>Unpin</code>, and why does that make
+<code>Pin</code> a no-op for them?</li>
+</ul>
+<p><strong>07 traits and generics</strong> (<a href="07-traits-and-generics.html"><code>07-traits-and-generics.md</code></a>)</p>
+<ul>
+<li>When would you choose <code>dyn Trait</code> over a generic
+parameter, in a proxy?</li>
+<li>What makes a trait not object-safe? *</li>
+</ul>
+<p><strong>08 error handling</strong> (<a href="08-error-handling.html"><code>08-error-handling.md</code></a>)</p>
+<ul>
+<li>What does <code>?</code> do besides early return? *</li>
+<li>Which of <code>thiserror</code> and <code>anyhow</code> belongs in a
+library's public API, and why?</li>
+</ul>
+<p><strong>09 iterators and closures</strong> (<a href="09-iterators-and-closures.html"><code>09-iterators-and-closures.md</code></a>)</p>
+<ul>
+<li>Given <code>|x| x + n</code>, <code>|x| { n += x; }</code> and
+<code>|x| drop(s)</code> (where <code>s</code> is captured), name the
+<code>Fn*</code> trait of each. *</li>
+<li>When is <code>move</code> required, and does it change which
+<code>Fn*</code> trait you get? *</li>
+<li>Why is an iterator chain lazy, and what finally runs it?</li>
+</ul>
+<p><strong>10 smart pointers</strong> (<a href="10-smart-pointers-and-interior-mutability.html"><code>10-smart-pointers-and-interior-mutability.md</code></a>)</p>
+<ul>
+<li><code>Box</code> vs <code>Rc</code> vs <code>Arc</code>: what does
+each add over a plain value?</li>
+<li>Where does <code>RefCell</code> move the borrow check, and what
+happens when you break it?</li>
+</ul>
+<p><strong>11-18</strong> (concurrency, macros, API design, FFI, layout,
+testing, workspace, async traits)</p>
+<ul>
+<li>Which channel type returns a reply to one caller? Which broadcasts
+the latest config? (<code>11</code>)</li>
+<li>What makes a derive macro run your code at compile time, and what
+does hygiene protect? (<code>12</code>)</li>
+<li>What does a <code>pub(crate)</code> item promise that
+<code>pub</code> does not? (<code>13</code>)</li>
+<li>Why can a Rust <code>dyn Trait</code> not cross a <code>dylib</code>
+boundary safely? (<code>14</code>)</li>
+<li>What is padding, and what does <code>repr(C)</code> change?
+(<code>15</code>)</li>
+<li>Why does <code>async fn</code> in a trait not work as
+<code>dyn Trait</code> for free? (<code>18</code>)</li>
+</ul>
+<h3 id="draw-it-from-memory">Draw it from memory</h3>
+<p>Reproduce these on paper, no notes, then compare:</p>
+<ul>
+<li>A <code>Vec&lt;u8&gt;</code> on the stack and heap
+(<code>ptr, len, cap</code>) with one <code>&amp;[u8]</code> slice into
+it, then what <code>push</code> does to both.</li>
+<li>The <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> picture: handles, control
+block with strong count, the lock, the data.</li>
+<li>A future's state machine for an <code>async fn</code> with two
+<code>.await</code>s: which variables live across which suspension
+points.</li>
+</ul>
+<h3 id="predict-then-compile">Predict, then compile</h3>
+<p>For each snippet, write your prediction first (compiles or not; which
+error; or what it prints). Then run it and read the full message.</p>
+<ul>
+<li>Take the <code>first</code>/<code>push</code> example and move the
+<code>println!</code> above the <code>push</code>.</li>
+<li>Spawn a task with
+<code>tokio::spawn(async { println!("{n}") })</code> where
+<code>n</code> is a local, with and without <code>move</code>.</li>
+<li>Hold a <code>std::sync::MutexGuard</code> across an
+<code>.await</code> inside <code>tokio::spawn</code>.</li>
+<li>Put an <code>Rc</code> into <code>thread::spawn</code>.</li>
+</ul>
+<h3 id="gotcha-the-compiler-is-a-tutor-but-only-if-you-read-it">Gotcha:
+the compiler is a tutor, but only if you read it</h3>
+<p>Most beginners skim the error and try the first suggested fix. Read
+the whole message (the labels under the code point at the <em>two</em>
+conflicting uses), say in words what rule it enforces, and only then
+change code. If a fix is <code>.clone()</code>, ask what it costs and
+whether the design is what is wrong.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Do the question bank for <code>01</code>-<code>05</code> cold, in
+writing. <strong>Done when</strong> you have a list of every question
+you missed, with the file section that answers it.</li>
+<li>Re-answer your missed questions after 1, 3, 7 and 21 days (see <a href="../00-introduction/03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>).
+<strong>Done when</strong> every question has been answered correctly on
+two consecutive reviews.</li>
+<li>Run all four "Predict, then compile" snippets. <strong>Done
+when</strong> each prediction is written down <em>before</em> the run
+and you can say why any that were wrong were wrong.</li>
+<li>Draw the three diagrams from memory. <strong>Done when</strong> a
+second pass against the files finds no structural mistake.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>,
+annotate every <code>move</code>, <code>&amp;</code>,
+<code>&amp;mut</code> and <code>.clone()</code> in your own code with
+one comment saying which of the twelve skeleton facts forced it.
+<strong>Done when</strong> you cannot find one you cannot justify.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="18-async-traits.html"><code>03-rust/18-async-traits.md</code></a> ·
+<a href="00-README.html">Index</a></p>
+
+</main>
+</body>
+</html>

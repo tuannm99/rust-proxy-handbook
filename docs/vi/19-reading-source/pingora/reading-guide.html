@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading guide: pingora</title>
+<link rel="stylesheet" href="../../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../../index.html">Home</a> · <a href="../../../en/19-reading-source/pingora/reading-guide.html">English</a></header>
+<main>
+<h1 id="reading-guide-pingora">Reading guide: pingora</h1>
+<p>Một lộ trình đi qua pingora của Cloudflare, kèm các câu hỏi cần trả
+lời trên đường đi. Đọc cái này sau khi <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy/</code></a> đã chạy được, như <a href="../00-README.html"><code>19-reading-source/00-README.md</code></a>
+giải thích: mọi câu hỏi bên dưới thực chất là "cái này so với thứ bạn đã
+build thế nào?", và nó không có câu trả lời cho tới khi bạn đã build một
+cái. Đây là guide, không phải notes — các file theo project trong <a href="00-README.html"><code>00-README.md</code></a> là để bạn tự viết.</p>
+<p>Repository: <code>github.com/cloudflare/pingora</code>, một workspace
+gồm nhiều crate. Path khớp với version tại thời điểm viết; nếu một path
+đã chuyển chỗ, hãy search tên type hoặc trait được nêu.</p>
+<h2 id="các-crate-bạn-sẽ-ghé-qua">Các crate bạn sẽ ghé qua</h2>
+<ul>
+<li><code>pingora-core</code> — server, service, listener, xử lý
+protocol (<code>src/protocols/</code>), và connector ra ngoài
+(<code>src/connectors/</code>).</li>
+<li><code>pingora-proxy</code> — logic HTTP proxy và trait
+<code>ProxyHttp</code> mà bạn implement để build một proxy.</li>
+<li><code>pingora-load-balancing</code> — các giải thuật chọn upstream,
+health check, service discovery.</li>
+<li><code>pingora-pool</code> — connection pool tới upstream.</li>
+<li><code>pingora-cache</code>, <code>pingora-limits</code>,
+<code>pingora-timeout</code>, <code>pingora-error</code> — caching, ước
+lượng rate, timer, kiểu lỗi.</li>
+</ul>
+<h2 id="lộ-trình">Lộ trình</h2>
+<h3 id="điểm-dừng-1-điểm-mở-rộng-proxyhttp">Điểm dừng 1: điểm mở rộng:
+<code>ProxyHttp</code></h3>
+<p>Bắt đầu trong <code>pingora-proxy</code> với trait
+<code>ProxyHttp</code> (file riêng của nó, <code>proxy_trait.rs</code>)
+và đọc doc comment của từng method theo thứ tự. Chúng được gọi ở những
+điểm cố định trong vòng đời một request — chọn upstream, filter request,
+filter response, logging, xử lý lỗi connection.</p>
+<ul>
+<li>Vẽ thứ tự các callback này được gọi cho một request thành công.
+Middleware trong proxy của bạn (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/14-plugin"><code>labs/14-plugin</code></a>) lẽ ra
+chạy ở đâu trong thứ tự đó?</li>
+<li>Callback nào có thể kết thúc request sớm, và bằng cách nào?</li>
+<li>So với <a href="../../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>
+và <a href="../../03-rust/18-async-traits.html"><code>03-rust/18-async-traits.md</code></a>:
+pingora làm cho callback async hoạt động trên một trait thế nào, và cái
+giá là gì?</li>
+</ul>
+<h3 id="điểm-dừng-2-một-request-từ-đầu-tới-cuối">Điểm dừng 2: một
+request từ đầu tới cuối</h3>
+<p>Theo một request HTTP/1 từ downstream, từ session phía server của
+<code>pingora-core</code> (<code>src/protocols/http/v1/server.rs</code>)
+vào <code>pingora-proxy</code> (đường HTTP/1, <code>proxy_h1.rs</code>),
+đi ra qua một connector tới upstream
+(<code>src/protocols/http/v1/client.rs</code>), rồi quay lại.</p>
+<ul>
+<li>Body request và response được chuyển giữa hai connection thế nào —
+nguyên khối, hay stream từng chunk? Backpressure từ một client chậm sẽ
+block việc đọc từ upstream ở đâu?</li>
+<li>Connection tới upstream được trả về pool ở đâu, và trong điều kiện
+nào nó bị bỏ đi thay vì trả về?</li>
+</ul>
+<h3 id="điểm-dừng-3-connection-pool-pingora-pool">Điểm dừng 3:
+connection pool: <code>pingora-pool</code></h3>
+<ul>
+<li>Một connection trong pool được đánh key thế nào — chỉ theo địa chỉ,
+hay nhiều hơn? Vì sao TLS/SNI quan trọng với key?</li>
+<li>Pool phát hiện một connection rảnh trong pool đã bị upstream đóng
+trước khi dùng lại thế nào?</li>
+<li>So với thiết kế của bạn từ <a href="../../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>.
+Lựa chọn nào của pool lẽ ra đã cứu bạn khỏi một bug?</li>
+</ul>
+<h3
+id="điểm-dừng-4-load-balancing-và-health-check-pingora-load-balancing">Điểm
+dừng 4: load balancing và health check:
+<code>pingora-load-balancing</code></h3>
+<ul>
+<li>Có những giải thuật chọn upstream nào, và giải thuật nào từ <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>
+bị thiếu?</li>
+<li>Implementation consistent hashing so với <a href="../../13-algorithms/consistent-hash.html"><code>13-algorithms/consistent-hash.md</code></a>
+thế nào?</li>
+<li>Kết quả health check quay lại ảnh hưởng việc chọn upstream thế nào,
+và so với <a href="../../06-proxy/03-healthcheck.html"><code>06-proxy/03-healthcheck.md</code></a>
+ra sao?</li>
+</ul>
+<h3 id="điểm-dừng-5-chạy-như-một-server">Điểm dừng 5: chạy như một
+server</h3>
+<p>Trong <code>pingora-core</code>, tìm phần bootstrap server và đường
+graceful upgrade (search việc chuyển listening socket giữa process cũ và
+process mới).</p>
+<ul>
+<li>Một process pingora mới tiếp quản listening socket từ process cũ mà
+không làm rớt connection thế nào?</li>
+<li>So với cách bạn làm <a href="../../09-architecture/04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>
+và <a href="../../09-architecture/05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>.
+Cách của pingora cho bạn thứ gì mà drain-rồi-restart không cho?</li>
+</ul>
+<h3 id="điểm-dừng-6-ước-lượng-rate-pingora-limits">Điểm dừng 6: ước
+lượng rate: <code>pingora-limits</code></h3>
+<ul>
+<li>Bộ ước lượng rate của nó dùng cấu trúc dữ liệu gì, và nó liên quan
+tới <a href="../../13-algorithms/count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>
+thế nào?</li>
+<li>Nó đánh đổi mất gì so với implementation trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/11-rate-limit"><code>labs/11-rate-limit</code></a>
+của bạn?</li>
+</ul>
+<h2 id="viết-gì-vào-notes">Viết gì vào notes</h2>
+<p><code>architecture.md</code> nên có sơ đồ của riêng bạn về các crate
+và cách một request đi qua chúng. <code>interesting-code.md</code> nên
+ghi lại, theo từng điểm dừng, một lựa chọn thiết kế khác bạn nhất và bây
+giờ bạn có áp dụng nó không. File này là phần thưởng của cả handbook —
+nó ghi càng trung thực chỗ proxy của bạn còn thua kém, nó càng có giá
+trị.</p>
+
+</main>
+</body>
+</html>

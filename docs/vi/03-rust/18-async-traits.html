@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Async Trait Methods and Dyn-Compatibility</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/18-async-traits.html">English</a></header>
+<main>
+<h1 id="async-trait-methods-and-dyn-compatibility">Async Trait Methods
+and Dyn-Compatibility</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="vì-sao-trait-foo--async-fn-barself--không-tự-dùng-được-như-dyn-foo">Vì
+sao <code>trait Foo { async fn bar(&amp;self); }</code> không tự dùng
+được như <code>dyn Foo</code></h3>
+<p><code>async fn</code> viết thẳng trong trait (stable từ Rust 1.75)
+được compiler biến thành một method trả về một type
+<code>impl Future</code> mờ, do compiler sinh ra. Type mờ này khác nhau
+ở mỗi implementor. Một trait object (<code>dyn Foo</code>) cần một
+layout vtable cố định, dùng chung cho mọi implementor. Nhưng "mỗi impl
+một concrete future type khác nhau" chính là thứ vtable không tự xóa đi
+được. Kết quả là <code>async fn</code> trong trait compile ổn với static
+dispatch (<code>impl Foo</code>, generic), nhưng trait đó không dùng
+được như <code>dyn Foo</code> nếu không làm thêm gì.</p>
+<pre class="rust"><code>trait Middleware {
+    async fn handle(&amp;self, req: Request) -&gt; Response; // ổn với `impl Middleware`, không ổn với `dyn Middleware`
+}</code></pre>
+<h3 id="cách-sửa-bằng-tay-trả-về-một-boxed-future-rõ-ràng">Cách sửa bằng
+tay: trả về một boxed future rõ ràng</h3>
+<p>Thay vì <code>async fn</code>, hãy viết method trả về trực tiếp
+<code>Pin&lt;Box&lt;dyn Future&lt;Output = Response&gt; + Send + '_&gt;&gt;</code>,
+và implement nó bằng một block <code>async move</code> bọc trong
+<code>Box::pin</code>. Như vậy return type trở nên cụ thể và giống nhau
+ở mọi implementor, đúng thứ vtable cần.</p>
+<pre class="rust"><code>trait Middleware: Send + Sync {
+    fn handle&lt;&#39;a&gt;(&amp;&#39;a self, req: Request) -&gt; Pin&lt;Box&lt;dyn Future&lt;Output = Response&gt; + Send + &#39;a&gt;&gt;;
+}
+
+impl Middleware for LoggingMiddleware {
+    fn handle&lt;&#39;a&gt;(&amp;&#39;a self, req: Request) -&gt; Pin&lt;Box&lt;dyn Future&lt;Output = Response&gt; + Send + &#39;a&gt;&gt; {
+        Box::pin(async move {
+            tracing::info!(&quot;request in&quot;);
+            self.inner.handle(req).await
+        })
+    }
+}</code></pre>
+<p>Đây chính là <code>Pin&lt;Box&lt;dyn Future&gt;&gt;</code> trong <a href="10-smart-pointers-and-interior-mutability.html"><code>03-rust/10-smart-pointers-and-interior-mutability.md</code></a>,
+và là lý do <code>Pin</code> tồn tại trong <a href="06-pin.html"><code>03-rust/06-pin.md</code></a>, chỉ khác là được áp
+dụng ở ranh giới của một trait thay vì bên trong một executor tự
+viết.</p>
+<h3 id="crate-async-trait-cùng-cách-sửa-làm-bằng-macro">Crate
+<code>async-trait</code>: cùng cách sửa, làm bằng macro</h3>
+<p><code>#[async_trait]</code> trên một trait (và trên từng
+<code>impl</code>) tự viết lại các method <code>async fn</code> thành
+đúng dạng boxed-future ở trên. Hãy dùng nó thay vì tự viết signature đã
+box khi trait có nhiều method async: chữ ký viết tay dài đến mức lặp lại
+nó qua năm method còn tệ hơn việc chấp nhận một allocation mỗi lần gọi
+do macro sinh ra. Điều này nối với <a href="12-macros.html"><code>03-rust/12-macros.md</code></a>: biết một
+derive/attribute macro expand ra gì giúp việc dùng
+<code>async-trait</code> là một lựa chọn có chủ đích, chứ không phải
+"đoạn code ai đó paste từ Stack Overflow".</p>
+<h3 id="chi-phí-thật-một-allocation-mỗi-lần-gọi">Chi phí thật: một
+allocation mỗi lần gọi</h3>
+<p>Mỗi lần gọi qua một trait method trả về boxed future đều allocate một
+<code>Box</code> cho future của lần gọi đó, kể cả khi caller chỉ dùng
+một implementor cụ thể và ở chỗ gọi đó không cần dynamic dispatch. Với
+một chuỗi middleware/plugin (<a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>)
+chạy trên mỗi request, đây là chi phí thật, đo được ở tốc độ request
+cao, không phải sai số làm tròn. Hãy profile (<a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>)
+trước khi cho là nó ổn. Nếu tập plugin thực ra cố định từ lúc compile,
+hãy cân nhắc một enum các middleware đã biết, dispatch bằng
+<code>match</code> (static dispatch), thay vì
+<code>Vec&lt;Box&lt;dyn Middleware&gt;&gt;</code>.</p>
+<h3 id="khi-bạn-hoàn-toàn-không-cần-dyn">Khi bạn hoàn toàn không cần
+<code>dyn</code></h3>
+<p>Nếu mọi implementor của trait đều biết trước lúc compile (một tập cố
+định các chiến lược load-balancing chọn từ config, không phải plugin
+load động), một hàm generic hoặc một enum dispatch bằng
+<code>match</code> tránh hẳn vấn đề này. <code>async fn</code> trong
+trait chạy ổn ở đó, vì không có gì cần đến trait object
+<code>dyn</code>. Chỉ dùng pattern boxed-future khi bạn thật sự cần
+polymorphism lúc chạy (một plugin nạp từ config, một <code>Vec</code>
+các handler khác loại). Đây vẫn là quyết định static-vs-dynamic dispatch
+như trong <a href="07-traits-and-generics.html"><code>03-rust/07-traits-and-generics.md</code></a>,
+chỉ thêm async lên trên.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Viết một trait có một method <code>async fn</code> gốc, implement nó
+cho hai type, rồi xác nhận <code>dyn YourTrait</code> không compile vì
+lỗi object-safety. Đọc kỹ thông báo lỗi.</li>
+<li>Viết lại trait đó bằng tay để trả về
+<code>Pin&lt;Box&lt;dyn Future&lt;Output = T&gt; + Send + '_&gt;&gt;</code>,
+implement cho cùng hai type, và xác nhận
+<code>Box&lt;dyn YourTrait&gt;</code> giờ compile và chạy được.</li>
+<li>Làm lại cùng trait đó với <code>#[async_trait]</code>, và dùng
+<code>cargo expand</code> (từ <a href="12-macros.html"><code>03-rust/12-macros.md</code></a>) để so
+signature macro sinh ra với bản bạn tự viết.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/14-plugin"><code>labs/14-plugin</code></a>, thiết kế
+trait middleware theo cả hai cách:
+<code>Vec&lt;Box&lt;dyn Middleware&gt;&gt;</code> với boxed future, và
+một enum cố định các middleware đã biết dispatch bằng
+<code>match</code>. Benchmark (phần <code>criterion</code> trong <a href="16-testing-idioms.html"><code>03-rust/16-testing-idioms.md</code></a>)
+một call path nặng allocation của cách này so với cách kia.</li>
+<li>Quyết định, và viết ra, xem việc chọn strategy của <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>
+có thật sự cần <code>dyn LoadBalancer</code> (cấu hình được lúc chạy),
+hay một enum lúc compile cũng đúng và nhanh hơn. Giải thích câu trả lời
+bằng những gì format config thật sự cho phép.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="17-cargo-workspace.html"><code>03-rust/17-cargo-workspace.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="19-recall-and-review.html"><code>03-rust/19-recall-and-review.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

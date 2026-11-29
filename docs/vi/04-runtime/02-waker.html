@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waker &amp; Poll</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/04-runtime/02-waker.html">English</a></header>
+<main>
+<h1 id="waker--poll">Waker &amp; Poll</h1>
+<p>Cách một <code>Future</code> báo cho executor "poll tôi lần nữa."</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="hợp-đồng-của-futurepoll">Hợp đồng của
+<code>Future::poll</code></h3>
+<p><code>Future::poll(self: Pin&lt;&amp;mut Self&gt;, cx: &amp;mut Context&lt;'_&gt;) -&gt; Poll&lt;Self::Output&gt;</code>
+hoặc trả về <code>Poll::Ready(value)</code> hoặc
+<code>Poll::Pending</code>. Trả về <code>Pending</code> là một lời hứa:
+<em>thứ gì đó</em> sẽ gọi <code>cx.waker().wake()</code> một khi future
+này có thể tiến triển tiếp. Nếu không có gì gọi nó, task sleep mãi mãi —
+một lớp bug thật và phổ biến ("lost wakeup").</p>
+<pre class="rust"><code>impl Future for MyTimer {
+    type Output = ();
+    fn poll(self: Pin&lt;&amp;mut Self&gt;, cx: &amp;mut Context&lt;&#39;_&gt;) -&gt; Poll&lt;()&gt; {
+        if self.deadline_reached() {
+            Poll::Ready(())
+        } else {
+            self.register_waker(cx.waker().clone()); // ai đó phải gọi .wake() sau này
+            Poll::Pending
+        }
+    }
+}</code></pre>
+<h3 id="waker-rawwaker-và-stdtaskwake"><code>Waker</code>,
+<code>RawWaker</code>, và <code>std::task::Wake</code></h3>
+<p>Một <code>Waker</code> là một handle bị xóa kiểu (type-erased) trỏ
+ngược tới "schedule lại chính task này." Trước đây bạn phải xây một cái
+từ một <code>RawWaker</code> + một vtable tự viết tay
+(clone/wake/wake_by_ref/drop dưới dạng con trỏ hàm thô trên một con trỏ
+kiểu <code>Arc</code>) — unsafe, dễ làm sai.
+<code>std::task::Wake</code> (stable từ 1.68) bọc lại sự unsafe đó:
+implement <code>wake(self: Arc&lt;Self&gt;)</code> trên type task của
+bạn và standard library tự xây vtable cho bạn.</p>
+<h3 id="wakeup-thực-sự-đến-từ-đâu">Wakeup thực sự đến từ đâu</h3>
+<p>Với các future I/O, waker cuối cùng được lưu trong reactor, keyed
+theo fd đã đăng ký (xem <a href="01-tokio.html"><code>04-runtime/01-tokio.md</code></a>); epoll báo
+readiness chính là thứ kích hoạt <code>.wake()</code>. Với một future tự
+viết tay (một timer, một channel), <em>bạn</em> chịu trách nhiệm gọi
+<code>.wake()</code> đúng thời điểm — ví dụ một thread nền bắn khi tới
+deadline, hoặc phía gửi của một channel wake up phía nhận.</p>
+<h3 id="mô-hình-poll-driven-vs-push-driven">Mô hình poll-driven vs
+push-driven</h3>
+<p>Nghĩ về <code>poll</code> như "hỏi, đừng báo" sẽ hữu ích: executor
+hỏi một future "xong chưa?", và cách duy nhất future có thể nói "chưa,
+nhưng tôi sẽ báo khi xong" là lưu waker. Nhiều lời gọi
+<code>.poll()</code> với các waker khác nhau (ví dụ giữa các nhánh
+<code>select!</code>) luôn phải wake up waker <em>mới nhất</em> đã đăng
+ký, không phải một cái cũ — đây là một bug kinh điển trong các future tự
+viết tay.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trong executor tự viết tay từ bài tập <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a>,
+implement một <code>Waker</code> qua <code>std::task::Wake</code>:
+<code>wake()</code> nên đẩy id của task trở lại một run queue (ví dụ một
+<code>VecDeque</code> sau một <code>Mutex</code>, hoặc một channel
+<code>mpsc</code>).</li>
+<li>Viết tay một future <code>Delay</code> (lưu một deadline
+<code>Instant</code>) spawn một <code>std::thread</code> nền để sleep
+rồi gọi <code>.wake()</code>, và drive nó tới hoàn thành trên mini
+executor của bạn.</li>
+<li>Cố tình implement một future có bug là drop waker thay vì lưu nó,
+chạy nó, và quan sát task không bao giờ được wake up — xác nhận bạn hiểu
+vì sao.</li>
+<li>So sánh waker tự viết tay của bạn với waker thật của tokio bằng cách
+chạy cùng một future dưới <code>#[tokio::main]</code> và dưới executor
+của riêng bạn.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-tokio.html"><code>04-runtime/01-tokio.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-runtime-config.html"><code>04-runtime/03-runtime-config.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

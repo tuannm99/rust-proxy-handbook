@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Virtual Host / Multi-Tenant Routing</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/05-http-stack/12-vhost-routing.html">English</a></header>
+<main>
+<h1 id="virtual-host--multi-tenant-routing">Virtual Host / Multi-Tenant
+Routing</h1>
+<p>Route tới backend khác nhau theo <em>site nào</em> mà một request
+nhắm tới, không chỉ path của nó — thứ mà <a href="04-router.html"><code>04-router.md</code></a> giả định đã được quyết
+định rồi.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="routing-theo-host-header-sau-tls-tầng-http">Routing theo Host
+header (sau TLS, tầng HTTP)</h3>
+<p><a href="04-router.html"><code>04-router.md</code></a> bao quát việc
+match path và method trong bảng route của một backend. Một proxy đứng
+trước nhiều site/tenant trước tiên phải chọn <em>bảng route nào</em> để
+dùng, dựa trên header <code>Host</code> (HTTP/1.1) hoặc pseudo-header
+<code>:authority</code> (HTTP/2, xem <a href="../01-network/17-http2.html"><code>01-network/17-http2.md</code></a>)
+— cả hai mang cùng thông tin, chỉ framing khác nhau. Lookup này xảy ra
+sau khi TLS đã terminate, vì header nằm trong request đã mã hóa.</p>
+<pre class="rust"><code>use std::collections::HashMap;
+
+struct VirtualHost {
+    upstream_pool: UpstreamPoolId,
+}
+
+fn route_by_host&lt;&#39;a&gt;(
+    vhosts: &amp;&#39;a HashMap&lt;String, VirtualHost&gt;,
+    host_header: &amp;str,
+) -&gt; Option&lt;&amp;&#39;a VirtualHost&gt; {
+    // strip a trailing :port — clients often send &quot;example.com:443&quot;
+    let host = host_header.split(&#39;:&#39;).next().unwrap_or(host_header);
+    vhosts.get(host)
+}</code></pre>
+<p>Gotcha: mặc định reject (404, hoặc một vhost catch-all riêng) bất kỳ
+<code>Host</code> nào không khớp một entry đã biết. Âm thầm rơi xuống
+một backend "mặc định" nào đó chính xác là cách các bug Host-header
+injection và cache-poisoning xảy ra — một attacker gửi một
+<code>Host</code> bất ngờ và bị route tới nơi không định trước, hoặc một
+cache key lỏng lẻo theo Host serve response của tenant sai cho người
+khác.</p>
+<p>Gotcha: normalize trước khi lookup, cùng cách <a href="04-router.html"><code>04-router.md</code></a> normalize path.
+Hostname không phân biệt hoa thường (<code>EXAMPLE.com</code> phải khớp
+<code>example.com</code>), một dấu chấm cuối là hợp lệ và mang cùng
+nghĩa (<code>example.com.</code>), và các dạng IDN/punycode
+(<code>xn--...</code>) phải ánh xạ về một dạng canonical duy nhất. Một
+bảng lookup key theo byte thô coi mỗi biến thể là một tenant khác — hoặc
+là một 404 cho một người dùng hợp lệ, hoặc, nếu một biến thể rơi xuống
+một mặc định, một lỗ hổng bypass routing.</p>
+<p>Gotcha: cách tách port ở trên sai với IPv6 literal
+(<code>[::1]:8443</code>), thứ chứa dấu hai chấm. Xử lý rõ ràng dạng có
+ngoặc vuông thay vì tách theo dấu hai chấm đầu tiên.</p>
+<h3 id="sự-bất-khớp-host-và-sni-domain-fronting">Sự bất khớp Host và SNI
+(domain fronting)</h3>
+<p>Dưới TLS, client nói cho bạn hostname <strong>hai lần</strong>: một
+lần trong SNI extension của ClientHello, ở dạng rõ, trước khi handshake
+hoàn tất; và một lần trong header
+<code>Host</code>/<code>:authority</code>, đã mã hóa, sau đó. Không gì
+trong protocol buộc chúng phải khớp nhau.</p>
+<p>Một attacker khai thác khoảng trống đó: connect với
+<code>SNI: allowed.example.com</code> — thứ mà bất kỳ middlebox mạng,
+firewall dựa trên SNI, hay tầng routing theo SNI nào thấy và cho phép —
+rồi gửi <code>Host: internal.example.com</code> bên trong request đã mã
+hóa, thứ mà proxy của bạn thực sự dùng để route. Đây là domain fronting,
+và nó biến một access control dựa trên SNI thành đồ trang trí.</p>
+<p>Nếu proxy của bạn terminate TLS và route theo <code>Host</code>,
+validate rằng cả hai khớp nhau và reject khi chúng không khớp. Nếu một
+client hợp lệ thực sự cần chúng khác nhau, điều đó nên là một cấu hình
+rõ ràng, không phải một tai nạn.</p>
+<p>Gotcha: đây là cùng kiểm tra mà <a href="04-router.html"><code>04-router.md</code></a> mô tả cho tính nhất
+quán <code>Host</code>/<code>:authority</code>/SNI. Làm nó một lần, ở
+một chỗ, tại điểm mà metadata TLS của connection vẫn còn sẵn cùng với
+request — không phải ở hai component có thể bất đồng về cái nào là
+authoritative.</p>
+<h3 id="routing-theo-sni-trước-tls-không-cần-giải-mã">Routing theo SNI
+(trước TLS, không cần giải mã)</h3>
+<p>ClientHello của TLS mang hostname đích ở dạng rõ trong SNI extension
+— kể cả dưới TLS 1.3, cho tới khi Encrypted Client Hello (ECH) trở nên
+phổ biến. Một proxy có thể chỉ nhìn vào ClientHello, đọc SNI, và quyết
+định <em>backend terminate-TLS nào</em> để forward byte vẫn còn mã hóa
+tới, mà không cần giữ private key của backend đó. Đây là cách một tầng
+passthrough đứng trước nhiều bộ terminate TLS độc lập (mỗi cái có
+certificate riêng) route traffic mà không trở thành bên thứ tư của phiên
+TLS.</p>
+<p>Gotcha: nhìn trộm nghĩa là đọc byte từ socket mà sau đó bạn phải
+forward <em>bao gồm</em> các byte bạn đã tiêu thụ — backend cần trọn vẹn
+ClientHello. Buffer và replay nó thay vì tiêu thụ nó, và giới hạn cả
+buffer lẫn thời gian bạn sẽ chờ một ClientHello hoàn chỉnh, nếu không
+một client connect rồi gửi 3 byte mãi mãi là một vector làm cạn
+connection (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).</p>
+<p>Gotcha: SNI là tùy chọn. Một client connect bằng IP, một client cũ,
+hay một probe cố ý có thể không gửi gì cả — quyết định đó là một backend
+mặc định hay một sự reject, và nhận thức rằng "backend mặc định" là cùng
+rủi ro rơi-xuống như một <code>Host</code> không khớp.</p>
+<h3
+id="routing-theo-sni-và-routing-theo-host-header-không-thể-hoán-đổi-cho-nhau">Routing
+theo SNI và routing theo Host header không thể hoán đổi cho nhau</h3>
+<p>Routing theo SNI quyết định <em>trước</em> khi giải mã và chỉ thấy
+hostname — nó không thấy được path, method, hay bất kỳ header nào.
+Routing theo Host header quyết định <em>sau</em> khi giải mã và thấy
+toàn bộ request, nhưng đòi hỏi proxy làm việc routing đó cũng phải là
+bên terminate TLS (giữ certificate). Một proxy có thể làm một trong hai,
+hoặc cả hai theo trình tự (route theo SNI tới đúng instance
+terminate-TLS, cái đó rồi route theo Host tới đúng upstream pool của
+tenant) — biết cái nào một deployment cụ thể thực sự cần trước khi xây
+nó.</p>
+<h3 id="chọn-certificate-ở-quy-mô-multi-tenant">Chọn certificate ở quy
+mô multi-tenant</h3>
+<p>Terminate TLS cho nhiều hostname nghĩa là chọn một certificate
+<em>trong lúc</em> handshake, từ SNI, trước khi bạn biết bất cứ gì khác
+về request. rustls phơi bày cái này như một callback resolver
+(<code>ResolvesServerCert</code>), và ba mối quan tâm thực tế theo
+sau:</p>
+<ul>
+<li><strong>Callback nằm trên hot path của handshake.</strong> Load và
+parse một certificate từ đĩa ở đó thêm latency vào mỗi connection mới;
+giữ certificate đã parse trong memory, key theo hostname, và reload khi
+config thay đổi (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+thay vì mỗi lần handshake.</li>
+<li><strong>Wildcard và match chính xác phải có precedence rõ
+ràng.</strong> Với cả <code>example.com</code> lẫn
+<code>*.example.com</code> được cấu hình, một match chính xác nên thắng;
+wildcard chỉ match đúng một label (<code>*.example.com</code> bao phủ
+<code>a.example.com</code> nhưng không phải
+<code>a.b.example.com</code>).</li>
+<li><strong>Expire là theo từng tenant và im lặng.</strong> Certificate
+expire của một tenant chỉ làm fail handshake của tenant đó, nên traffic
+tổng thể trông vẫn ổn. Export thời gian-tới-khi-hết-hạn như một metric
+theo từng certificate (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>);
+đây là gotcha mTLS từ <a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>
+nhân lên theo số tenant.</li>
+</ul>
+<h3
+id="certificate-wildcardmulti-domain-tương-tác-với-cả-hai">Certificate
+wildcard/multi-domain tương tác với cả hai</h3>
+<p>Một certificate wildcard (<code>*.example.com</code>) hay một
+certificate SAN bao phủ nhiều hostname cho phép một instance
+terminate-TLS trả lời cho nhiều vhost dưới một handshake — đơn giản hóa
+routing theo Host header (một certificate, nhiều giá trị
+<code>Host</code>) nhưng làm routing theo SNI trở nên vô nghĩa cho các
+hostname đó (chúng đều là cùng một backend theo định nghĩa). Xem <a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a> cho
+cơ chế handshake mà điều này phụ thuộc vào.</p>
+<h3 id="cách-ly-giữa-các-tenant-không-chỉ-routing">Cách ly giữa các
+tenant, không chỉ routing</h3>
+<p>Routing tách <em>traffic</em> của các tenant; nó không làm gì để tách
+<em>tiêu thụ tài nguyên</em> của chúng. Một đợt tăng traffic của một
+tenant tiêu thụ ngân sách connection chung (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>),
+concurrency của upstream pool chung, dung lượng cache chung (<a href="08-cache.html"><code>05-http-stack/08-cache.md</code></a>), và
+worker thread — nên mọi tenant khác đều tệ đi. Đó là vấn đề
+noisy-neighbor, và trong một proxy multi-tenant nó là hành vi mặc định
+trừ khi bạn thiết kế để chống lại nó.</p>
+<p>Các cơ chế kiểm soát là phiên bản theo-từng-tenant của những thứ bạn
+đã có: rate limit key theo tenant (<a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>),
+một giới hạn concurrency theo từng vhost để một tenant không thể giữ
+toàn bộ connection upstream, và tính toán cache theo từng tenant để
+object lớn của một tenant không evict working set của tenant khác.</p>
+<p>Gotcha: làm identity của tenant thành một phần của mọi key xuyên
+suốt, và làm điều đó sớm. Thêm chiều tenant vào cache key, nhãn metric
+(<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>),
+và key rate-limit sau khi đã xây xong là một thay đổi lớn, dễ sai — và
+kiểu sai đó là serve response đã cache của một tenant cho tenant
+khác.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>, thêm một vhost
+map key theo <code>Host</code> đã normalize (viết thường, bỏ dấu chấm
+cuối, bỏ port với IPv6 được xử lý riêng), load từ config. <strong>Done
+when</strong> <code>EXAMPLE.com.</code>, <code>example.com:443</code>,
+và <code>example.com</code> đều resolve về cùng một tenant.</li>
+<li>Reject các host không khớp một cách rõ ràng. <strong>Done
+when</strong> một request với <code>Host</code> không xác định nhận một
+response 404 hoặc catch-all và không bao giờ chạm tới backend của một
+tenant thật — xác minh bằng logging phía upstream, không chỉ góc nhìn
+của client.</li>
+<li>Thêm validate tính nhất quán <code>Host</code>/SNI. <strong>Done
+when</strong> một connection với <code>SNI: a.example.com</code> mang
+<code>Host: b.example.com</code> bị reject; dùng
+<code>openssl s_client -servername</code> để dựng nó.</li>
+<li>Thêm chọn certificate theo từng hostname qua một resolver rustls dựa
+trên một map trong memory. <strong>Done when</strong> hai hostname trình
+bày certificate khác nhau trên cùng một listener, match chính xác thắng
+wildcard, và resolver không truy cập filesystem nào mỗi lần
+handshake.</li>
+<li>Export thời gian-tới-khi-hết-hạn theo từng certificate như một
+metric. <strong>Done when</strong> một certificate expire trong 7 ngày
+thấy được mà không ai phải tự kiểm tra.</li>
+<li>Thêm một test config-reload cho vhost map (<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>).
+<strong>Done when</strong> swap map dưới tải đồng thời thay đổi routing
+cho request mới mà không ảnh hưởng bất kỳ request nào đang bay.</li>
+<li>Thêm giới hạn concurrency và rate limit theo từng tenant, với tenant
+là một nhãn trên metric và một thành phần của cache key. <strong>Done
+when</strong> một tenant đẩy một load test tới bão hòa để lại p99 của
+tenant khác không đổi — đo cả hai, vì đó chính là mục đích.</li>
+<li>(Stretch) Implement passthrough nhìn-trộm-SNI: buffer ClientHello,
+trích SNI, forward byte thô bao gồm cả những gì bạn đã buffer.
+<strong>Done when</strong> một connection TLS terminate ở đúng backend
+mà proxy không bao giờ giữ private key của nó, và một client bị treo
+giữa ClientHello bị timeout thay vì bị giữ mãi.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="11-grpc.html"><code>05-http-stack/11-grpc.md</code></a> · <a href="00-README.html">Mục lục</a></p>
+
+</main>
+</body>
+</html>

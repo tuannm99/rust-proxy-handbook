@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ring Buffer</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/ring-buffer.html">English</a></header>
+<main>
+<h1 id="ring-buffer">Ring Buffer</h1>
+<p>Một circular buffer kích thước cố định. <a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>
+cần một cái để logging không bao giờ allocate trên hot path của request
+và không bao giờ block nó khi chờ một writer chậm.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cấu-trúc">Cấu trúc</h3>
+<p>Một <code>Vec&lt;T&gt;</code> dung lượng cố định cộng với một head và
+tail index, cả hai đều lấy modulo theo capacity:</p>
+<pre class="rust"><code>struct RingBuffer&lt;T&gt; {
+    buf: Vec&lt;Option&lt;T&gt;&gt;,
+    head: usize, // vị trí ghi tiếp theo
+    tail: usize, // vị trí đọc tiếp theo
+    cap: usize,
+}
+// push: buf[head] = Some(item); head = (head + 1) % cap
+// pop:  let item = buf[tail].take(); tail = (tail + 1) % cap</code></pre>
+<p>Không allocate sau khi khởi tạo, không dịch chuyển phần tử — mỗi push
+và pop đều là O(1), đó là lý do cấu trúc này hợp với hot path.</p>
+<h3 id="spsc-lock-free-giữa-đúng-một-producer-và-một-consumer">SPSC:
+lock-free giữa đúng một producer và một consumer</h3>
+<p>Khi chỉ có đúng một thread ghi và một thread đọc — trường hợp phổ
+biến "request handler tạo ra dòng log, một task nền ghi chúng xuống đĩa"
+— ring buffer không cần lock nào cả: producer chỉ ghi <code>head</code>
+và đọc <code>tail</code>, consumer chỉ ghi <code>tail</code> và đọc
+<code>head</code>, và mỗi bên publish chỉ số của mình bằng
+<code>Ordering::Release</code> và đọc chỉ số của bên kia bằng
+<code>Acquire</code>, để bên kia thấy đúng nội dung slot. Các crate SPSC
+ring như <code>ringbuf</code> implement đúng điều này.
+<code>tracing_appender::non_blocking</code> (được nhắc tới trong <a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>)
+theo cùng ý tưởng giao dòng log cho một writer riêng mà không block
+caller, dù nó dùng một bounded channel thay vì một ring tự viết.</p>
+<h3 id="chính-sách-khi-đầy-không-bao-giờ-block-hot-path">Chính sách khi
+đầy: không bao giờ block hot path</h3>
+<p>Một ring buffer dùng cho logging phải quyết định chuyện gì xảy ra khi
+đầy, và "block producer" là lựa chọn mặc định sai cho một thread xử lý
+request — nó biến việc đĩa chậm thành latency của request. Hai lựa chọn
+tiêu chuẩn là <strong>drop cái mới nhất</strong> (từ chối dòng log vừa
+đến, rẻ, mất event gần đây nhất) hoặc <strong>ghi đè cái cũ
+nhất</strong> (dịch <code>tail</code> theo cùng với <code>head</code>,
+mất lịch sử nhưng không bao giờ từ chối). Chọn dựa trên việc "chúng ta
+biết mình đã mất gì đó" (kèm một metric đếm số bị drop, <a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>)
+có quan trọng hơn việc giữ event mới nhất hay không.</p>
+<h3 id="gotcha-false-sharing-giữa-head-và-tail">Gotcha: false sharing
+giữa head và tail</h3>
+<p><code>head</code> và <code>tail</code> được ghi bởi hai thread khác
+nhau (trong trường hợp SPSC) nhưng nếu chúng nằm trên cùng một cache
+line, mỗi lần ghi vào một cái sẽ làm invalidate bản cache của core kia
+cho cache line đó — hai thread cuối cùng bị serialize trên lưu lượng
+cache dù đang chạm vào dữ liệu độc lập về mặt logic. Đây chính xác là
+kiểu thất bại của <a href="../17-performance/02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>;
+pad <code>head</code> và <code>tail</code> sang các cache line riêng
+biệt (<code>#[repr(align(64))]</code> trên một wrapper, hoặc xen kẽ với
+các trường padding) để sửa nó.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement ring buffer SPSC ở trên với
+<code>Acquire</code>/<code>Release</code> ordering đúng; viết một test
+với một thread producer và một thread consumer xác nhận không bao giờ có
+item bị mất hoặc trùng lặp dưới tải.</li>
+<li>Implement cả hai chính sách khi đầy (drop-newest, overwrite-oldest)
+đằng sau một flag, và thêm một counter đếm số dòng bị drop được export
+thành metric.</li>
+<li>Nối ring buffer làm buffer đứng sau một đường logging bất đồng bộ
+trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> (hoặc một test
+harness độc lập mô phỏng nó), và load-test với một "disk writer"
+consumer cố tình chậm để xác nhận việc xử lý request không bao giờ bị
+block bởi nó.</li>
+<li>Tái hiện chi phí false sharing: benchmark throughput với
+<code>head</code> và <code>tail</code> nằm liền kề trong bộ nhớ, rồi với
+chúng được pad sang các cache line riêng, và đo sự khác biệt dưới truy
+cập đồng thời.</li>
+</ol>
+
+</main>
+</body>
+</html>

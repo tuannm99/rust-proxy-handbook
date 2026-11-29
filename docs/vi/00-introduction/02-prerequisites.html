@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điều kiện tiên quyết: Phase 0</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/00-introduction/02-prerequisites.html">English</a></header>
+<main>
+<h1 id="điều-kiện-tiên-quyết-phase-0">Điều kiện tiên quyết: Phase 0</h1>
+<p>Những gì bạn cần có <em>trước</em> <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>, và
+cách để có nếu chưa có. Handbook dạy systems, networking, và async Rust
+từ một điểm xuất phát thực dụng, nhưng cố ý không dạy syntax Rust — <a href="../03-rust/00-README.html"><code>03-rust/</code></a> nói rõ điều đó ngay đoạn
+đầu. Nếu bạn bắt đầu với những lỗ hổng lớn về Rust, networking, hay hệ
+điều hành, đây là nơi bắt đầu, và dành ba bốn tháng ở đây là hoàn toàn
+bình thường.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="tự-kiểm-tra-bạn-đã-sẵn-sàng-cho-lab-00-chưa">Tự kiểm tra: bạn đã
+sẵn sàng cho lab 00 chưa?</h3>
+<p>Trả lời mà không tra cứu gì. Mỗi câu trả lời "chưa" trỏ tới phần bên
+dưới giúp bạn lấp chỗ hổng đó.</p>
+<p><strong>Rust:</strong></p>
+<ul>
+<li>Bạn có viết được một <code>struct</code> và một <code>enum</code> có
+dữ liệu, rồi <code>match</code> trên enum đó không?</li>
+<li>Bạn có viết được một hàm trả về <code>Result&lt;T, E&gt;</code> và
+dùng <code>?</code> bên trong không?</li>
+<li>Gặp một lỗi borrow checker ("cannot borrow <code>x</code> as mutable
+because it is also borrowed as immutable"), bạn có giải thích được
+<em>vì sao</em> compiler từ chối, chứ không chỉ làm nó biến mất bằng
+<code>.clone()</code> không?</li>
+<li>Bạn có dùng được <code>Vec</code>, <code>HashMap</code>,
+<code>String</code> vs <code>&amp;str</code>, iterator với
+<code>.map()</code>/<code>.filter()</code>, và closure không?</li>
+<li>Bạn đã từng viết một trait và implement nó cho hai type chưa?</li>
+</ul>
+<p><strong>Networking:</strong></p>
+<ul>
+<li>Bạn có mô tả được, từng bước, chuyện gì xảy ra giữa lúc gõ
+<code>curl http://example.com</code> và lúc thấy HTML — tra DNS,
+handshake TCP, HTTP request, response không?</li>
+<li>Bạn có biết port là gì, và vì sao hai chương trình không thể cùng
+listen trên port 8080 không?</li>
+</ul>
+<p><strong>Hệ điều hành:</strong></p>
+<ul>
+<li>Bạn có giải thích được sự khác nhau giữa process và thread
+không?</li>
+<li>Bạn có biết system call và file descriptor là gì, ít nhất ở mức đại
+khái không?</li>
+</ul>
+<p>Nếu mọi câu Rust đều là "có", nhảy sang lab 00 và dùng track người
+mới của <a href="../01-network/00-README.html"><code>01-network/</code></a> và <a href="../02-linux/00-README.html"><code>02-linux/</code></a> song song. Nếu phần lớn là
+"chưa", làm phần còn lại của file này trước.</p>
+<h3 id="rust-từ-số-0-lộ-trình-tối-thiểu">Rust từ số 0: lộ trình tối
+thiểu</h3>
+<p>Đi qua <em>The Rust Programming Language</em> ("the Book", miễn phí
+tại doc.rust-lang.org/book) theo thứ tự, tới hết các chương về generics,
+trait, lifetime, closure, iterator, smart pointer, và fearless
+concurrency. Tự gõ lại mọi ví dụ — đọc Rust mà không compile gần như
+không dạy được gì, vì chính các thông báo lỗi của compiler là một nửa
+giáo trình.</p>
+<p>Chạy <strong>Rustlings</strong> (github.com/rust-lang/rustlings) song
+song: các bài tập nhỏ không compile cho tới khi bạn sửa đúng. Đây là con
+đường nhanh nhất biến "tôi đã đọc về ownership" thành "tôi làm borrow
+checker hài lòng được".</p>
+<p>Sau đó đọc hai chương nối thẳng sang handbook này:</p>
+<ul>
+<li>Chương async của the Book — vốn từ vựng mà <a href="../03-rust/05-async.html"><code>03-rust/05-async.md</code></a> xây
+tiếp.</li>
+<li>Dự án cuối của the Book, "Building a Multithreaded Web Server" — một
+TCP server với thread pool tự viết, chính là thiết kế mà <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> thay
+bằng tokio. Làm phiên bản thread pool trước sẽ khiến <em>vì sao</em>
+async tồn tại trở nên hiển nhiên.</li>
+</ul>
+<p>Cuối cùng là <strong>Tokio tutorial</strong> chính thức
+(tokio.rs/tokio/tutorial), xây một mini-Redis từng bước. Nó bao quát
+<code>spawn</code>, shared state, channel, và framing — đúng bộ công cụ
+của lab 00-05.</p>
+<p>Gotcha: đừng bắt đầu <a href="../03-rust/00-README.html"><code>03-rust/</code></a>
+hay <a href="../04-runtime/00-README.html"><code>04-runtime/</code></a> trước khi xong
+các chương trait và lifetime của the Book. Hai thư mục đó giải thích
+<em>vì sao</em> <code>Pin</code> và các bound <code>Send</code> tồn tại;
+thiếu nền tảng, câu nào đọc cũng như nhiễu, và bạn sẽ kết luận — sai —
+rằng mình không đủ khả năng.</p>
+<h3 id="networking-và-os-dùng-track-người-mới-ở-đây">Networking và OS:
+dùng track người mới ở đây</h3>
+<p>Bạn không cần một khóa học bên ngoài. <a href="../01-network/00-README.html"><code>01-network/</code></a> và <a href="../02-linux/00-README.html"><code>02-linux/</code></a> mỗi thư mục có phần "Cách
+đọc thư mục này" với một track người mới: đọc mọi file theo thứ tự, bắt
+đầu từ <code>01-fundamentals.md</code>, và làm Practice trước khi đi
+tiếp. Hai nhóm fundamentals đó được viết như primer từ số 0 cho đúng
+tình huống này.</p>
+<p>Nếu muốn thêm một góc nhìn thứ hai, có hai tài liệu miễn phí đúng độ
+sâu: <em>Beej's Guide to Network Programming</em> (socket bằng C, tầng
+mà tokio che đi) và <em>Operating Systems: Three Easy Pieces</em> (phần
+virtualization và concurrency). Cả hai có trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/instruction-vi/21-reading-list"><code>21-reading-list/</code></a>.</p>
+<h3 id="các-mốc-phải-qua">Các mốc phải qua</h3>
+<p>Chưa pass thì đừng đi tiếp. Đây là bài kiểm tra, không phải bài
+đọc.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Trước</th>
+<th>Bạn làm được</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a></td>
+<td>Tự làm lại dự án multithreaded web server của the Book không nhìn
+tài liệu; giải thích được mọi lỗi borrow gặp phải</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a></td>
+<td>Viết lại lab 00 từ đầu không nhìn code cũ; giải thích được mỗi
+<code>.await</code> đang chờ cái gì</td>
+</tr>
+<tr class="odd">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/02-http-server"><code>labs/02-http-server</code></a></td>
+<td>Giải thích được vì sao một lần đọc TCP có thể trả về nửa HTTP
+request, và parser của bạn xử lý chuyện đó thế nào</td>
+</tr>
+<tr class="even">
+<td><a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a></td>
+<td>Giải thích được <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> so với
+channel cho shared state, và vì sao một future phải <code>Send</code>
+mới spawn được</td>
+</tr>
+</tbody>
+</table>
+<h3 id="thời-gian-cần-dành">Thời gian cần dành</h3>
+<p>Với khoảng mười giờ mỗi tuần: the Book cộng Rustlings mất hai tới ba
+tháng với người bắt đầu từ số 0; track người mới của <a href="../01-network/00-README.html"><code>01-network/</code></a> và <a href="../02-linux/00-README.html"><code>02-linux/</code></a> mất thêm khoảng một tháng
+và có thể chạy chồng lên nhau. <a href="03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>
+có phần còn lại của timeline.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Trả lời phần tự kiểm tra ở trên bằng văn bản, trung thực. Giữ lại
+câu trả lời — bạn sẽ làm lại sau phase 0 và so sánh.</li>
+<li>Hoàn thành dự án multithreaded web server của the Book. <strong>Done
+when</strong> nó phục vụ request đồng thời qua thread pool của chính bạn
+và shutdown sạch khi drop.</li>
+<li>Làm xong Rustlings. <strong>Done when</strong> mọi bài pass và bạn
+giải thích được cách sửa của bất kỳ mười bài nào cho người khác.</li>
+<li>Hoàn thành mini-Redis của Tokio tutorial. <strong>Done when</strong>
+hai client set và get key đồng thời được trên server của bạn.</li>
+<li>Đọc <a href="../01-network/01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+và <a href="../02-linux/01-fundamentals.html"><code>02-linux/01-fundamentals.md</code></a>,
+làm phần Practice của chúng, rồi làm lại phần tự kiểm tra. <strong>Done
+when</strong> mọi câu trả lời đều là "có".</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="01-learning-roadmap.html"><code>00-introduction/01-learning-roadmap.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FSM (Finite State Machine) như một Design Pattern</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/fsm.html">English</a></header>
+<main>
+<h1 id="fsm-finite-state-machine-như-một-design-pattern">FSM (Finite
+State Machine) như một Design Pattern</h1>
+<p><a href="dfa.html"><code>13-algorithms/dfa.md</code></a> nói về lý
+thuyết automaton accept/reject. File này nói về finite state machine như
+một thứ bạn cố tình dùng đến khi <em>viết</em> Rust — protocol parser và
+vòng đời connection là state machine dù bạn có mô hình hóa chúng như vậy
+hay không, và việc mô hình hóa chúng một cách rõ ràng chính là thứ ngăn
+các bug do trạng thái không hợp lệ xuất hiện khi bạn không làm vậy.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vượt-ra-ngoài-acceptreject-máy-có-hành-động">Vượt ra ngoài
+accept/reject: máy có hành động</h3>
+<p>Một DFA chỉ trả lời "accept hay reject." Một <strong>máy
+Mealy</strong> (hành động ở mỗi transition) hay <strong>máy
+Moore</strong> (hành động ở mỗi state) gắn hành vi vào chính các
+transition — đây chính xác là bản chất của một connection HTTP/1.1:
+<code>Idle -&gt; ReadingRequestLine -&gt; ReadingHeaders -&gt; ReadingBody -&gt; Idle</code>
+(keep-alive) hoặc <code>-&gt; Closed</code>, với công việc thật xảy ra ở
+mỗi cạnh, chứ không chỉ một câu trả lời có/không ở cuối. Xem <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>
+và <a href="../05-http-stack/05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>
+để có các state cụ thể; file này nói về cách mã hóa bản thân cái máy
+đó.</p>
+<h3 id="enum--match-trường-hợp-phổ-biến">Enum + match: trường hợp phổ
+biến</h3>
+<pre class="rust"><code>enum ParseState {
+    RequestLine,
+    Headers { partial: Vec&lt;u8&gt; },
+    Body { remaining: usize },
+    Done,
+}
+
+fn advance(state: ParseState, byte: u8) -&gt; ParseState {
+    match state {
+        ParseState::RequestLine =&gt; { /* ... */ ParseState::Headers { partial: vec![] } }
+        // ...
+        _ =&gt; state,
+    }
+}</code></pre>
+<p>Rẻ để viết, dễ đọc, và việc kiểm tra tính đầy đủ (exhaustiveness) của
+<code>match</code> mà compiler làm nghĩa là thêm một state mới buộc bạn
+phải xử lý nó ở mọi nơi — một sự bảo vệ thật sự, miễn phí.</p>
+<h3
+id="typestate-đẩy-các-transition-bất-hợp-lệ-lên-compile-time">Typestate:
+đẩy các transition bất hợp lệ lên compile time</h3>
+<p>Cách tiếp cận enum vẫn cho phép code <em>lúc chạy</em> gọi sai method
+trên sai state (không gì ngăn bạn cố đọc body trước khi header parse
+xong ngoại trừ một arm <code>match</code> mà bạn phải nhớ viết).
+<strong>Typestate pattern</strong> mã hóa mỗi state thành một type riêng
+biệt, để lời gọi bất hợp lệ trở thành lỗi compile-time, không phải một
+nhánh runtime:</p>
+<pre class="rust"><code>struct Idle;
+struct HeadersRead { content_length: Option&lt;usize&gt; }
+
+impl Idle {
+    fn read_headers(self) -&gt; HeadersRead { /* ... */ HeadersRead { content_length: None } }
+}
+impl HeadersRead {
+    fn read_body(self) -&gt; Body { /* chỉ gọi được khi header đã tồn tại */ Body }
+}</code></pre>
+<p><code>Idle</code> đơn giản là không có method <code>read_body</code>
+— gọi nó sai thứ tự thì không compile được, thay vì panic hoặc âm thầm
+sai lệch trong production. Xem <a href="../03-rust/01-ownership.html"><code>03-rust/01-ownership.md</code></a>
+để hiểu vì sao việc consume <code>self</code> (chứ không phải
+<code>&amp;self</code>) mới là thứ khiến pattern này thực sự ép buộc các
+transition một chiều.</p>
+<h3 id="chọn-giữa-hai-cách">Chọn giữa hai cách</h3>
+<p>Đảm bảo compile-time của typestate tốn nhiều boilerplate hơn (một
+type cho mỗi state, các phép chuyển đổi giữa chúng) và không compose tốt
+khi state phải được lưu trong một field của struct hoặc truyền qua một
+ranh giới <code>.await</code> bên trong cùng một future (type sẽ phải
+thay đổi giữa lúc poll). Mặc định dùng enum+match; dùng typestate cụ thể
+cho một state machine nơi một transition bất hợp lệ là một lớp bug bạn
+đã thực sự gặp phải hoặc sẽ là một vấn đề bảo mật (ví dụ gửi response
+trước khi xác nhận request đã được đọc đầy đủ).</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Mô hình hóa các state parse-request của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+thành một enum rõ ràng <em>trước khi</em> viết logic parsing; dùng tính
+đầy đủ của <code>match</code> để xác nhận mọi state đều có transition
+được định nghĩa cho mọi lớp byte nó có thể thấy.</li>
+<li>Viết lại vòng đời connection keep-alive từ <a href="../05-http-stack/05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>
+(idle → reading → responding → idle/closed) thành một chuỗi typestate;
+thử gọi một method sai thứ tự và xác nhận nó không compile được.</li>
+<li>Chọn một transition mà parser dựa trên enum của bạn xử lý bằng
+<code>_ =&gt; unreachable!()</code> hoặc fallthrough âm thầm, và giải
+thích bằng văn bản vì sao typestate sẽ (hoặc sẽ không) bắt được một bug
+ở đó tại compile time thay vì tại runtime.</li>
+</ol>
+
+</main>
+</body>
+</html>

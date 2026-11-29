@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mTLS (Mutual TLS)</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/07-security/03-mtls.html">English</a></header>
+<main>
+<h1 id="mtls-mutual-tls">mTLS (Mutual TLS)</h1>
+<p>Xác thực <em>connection</em> bằng một client certificate, trước khi
+bất kỳ HTTP request nào được parse. <a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a> nói
+về cơ chế handshake; <a href="01-auth.html"><code>07-security/01-auth.md</code></a> nói về việc
+này kết hợp thế nào với identity ở mức request.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="mtls-ở-tầng-proxy">mTLS ở tầng proxy</h3>
+<p>Với mutual TLS, TLS server của proxy (xem <a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>)
+yêu cầu và xác minh một client certificate trong lúc handshake, trước
+khi bất kỳ HTTP request nào được parse. Proxy kiểm tra cert có chain tới
+một CA tin cậy và tùy chọn kiểm tra các trường cụ thể (CN/SAN) so với
+một allowlist. Điều này xác thực <em>connection</em>, không nhất thiết
+là end user — thường được kết hợp với JWT (<a href="02-jwt.html"><code>07-security/02-jwt.md</code></a>) cho identity ở
+mức user nằm trên mTLS ở mức service.</p>
+<p>Gotcha: việc xác minh client cert xảy ra ở tầng TLS (rustls
+<code>WebPkiClientVerifier</code> hoặc tương tự) — nếu bạn chỉ kiểm tra
+cert sau khi đã accept connection ở tầng HTTP, bạn đã tiêu tốn tài
+nguyên cho một peer chưa xác thực, và bản thân điều đó là một vector
+DoS.</p>
+<h3 id="chain-tới-một-ca-tin-cậy-yếu-hơn-nó-nghe-có-vẻ">"Chain tới một
+CA tin cậy" yếu hơn nó nghe có vẻ</h3>
+<p>Nếu CA tin cậy phát hành cert cho bất kỳ ai — một CA công cộng, hoặc
+một CA nội bộ dùng chung toàn công ty — thì <em>bất kỳ</em> cert hợp lệ
+nào cũng xác thực được, và bạn chỉ mới xác minh rằng client tồn tại chứ
+chưa xác minh rằng nó được ủy quyền. Pin vào các giá trị SAN/CN cụ thể,
+hoặc dùng một CA riêng chỉ ký cho đúng trust domain này.</p>
+<p>Gotcha: match theo CN đã lỗi thời và mơ hồ; hãy match theo SAN. Và
+match <em>toàn bộ</em> giá trị thay vì một chuỗi con — một kiểm tra
+"chứa <code>payments</code>" sẽ bị thỏa mãn bởi
+<code>payments.evil.example.com</code>.</p>
+<h3 id="expire-là-một-outage-bạn-có-thể-lên-lịch-trước">Expire là một
+outage bạn có thể lên lịch trước</h3>
+<p>Certificate expire, và một client cert đã expire fail ngay tại thời
+điểm handshake với một lỗi không bao giờ tới được HTTP-layer logging của
+bạn — vì không có request nào để log. Traffic tổng thể trông vẫn ổn
+trong khi một client bị lock hoàn toàn.</p>
+<p>Theo dõi thời gian expiry của certificate như một metric kèm cảnh báo
+từ sớm trước ngày đó (<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>);
+"client cert expire qua đêm" là một nguyên nhân hàng đầu của các outage
+buổi sáng, và tín hiệu này vô hình trừ khi bạn chủ động đi tìm nó. Điều
+tương tự áp dụng cho từng tenant ở phía server (<a href="../05-http-stack/12-vhost-routing.html"><code>05-http-stack/12-vhost-routing.md</code></a>),
+nơi một cert expire chỉ làm fail handshake của đúng tenant đó.</p>
+<h3
+id="revocation-gặp-vấn-đề-giống-jwt-với-ergonomics-tệ-hơn">Revocation
+gặp vấn đề giống JWT, với ergonomics tệ hơn</h3>
+<p>CRL lớn và cũ; OCSP thêm một network dependency vào đường handshake,
+và một lần OCSP responder sập trở thành một lần handshake sập trừ khi
+bạn soft-fail — mà tại điểm đó revocation coi như không được thực thi
+nữa.</p>
+<p>Client cert sống ngắn (vài giờ, tự động renew, như SPIFFE và hầu hết
+service mesh làm) né tránh vấn đề này giống hệt cách <code>exp</code>
+ngắn làm với JWT: cửa sổ mà một credential bị lộ còn hoạt động được giới
+hạn bởi vòng đời của nó thay vì bởi một cơ chế revocation mà bạn phải
+vận hành.</p>
+<h3 id="proxy-làm-gì-với-identity-đã-xác-thực">Proxy làm gì với identity
+đã xác thực</h3>
+<p>Subject của certificate là một identity mà upstream thường muốn có.
+Nó đi theo cùng cách các claim JWT đi — một header do proxy set, sau khi
+loại bỏ bất kỳ phiên bản nào do client tự cung cấp. Xem phần
+identity-propagation ở <a href="01-auth.html"><code>07-security/01-auth.md</code></a>; quy tắc loại
+bỏ là vô điều kiện và áp dụng y hệt ở đây.</p>
+<p>Gotcha: khi proxy terminate mTLS và mở connection <em>của chính
+nó</em> lên upstream, upstream thấy identity của proxy, không phải của
+client. Nếu upstream cần đưa ra quyết định authorization dựa trên client
+gốc, proxy phải chuyển tiếp identity đó một cách rõ ràng — và upstream
+chỉ nên tin duy nhất proxy để set nó.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm lần lượt theo thứ tự sau.</p>
+<ol type="1">
+<li>Cấu hình TLS listener của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>) để
+yêu cầu và xác minh client certificate cho một route, dùng
+<code>tokio-rustls</code>. <strong>Done when</strong> một client không
+có cert bị từ chối ngay tại handshake, trước khi bất kỳ request nào được
+parse.</li>
+<li>Pin vào một SAN cụ thể. <strong>Done when</strong> một certificate
+do đúng CA phát hành nhưng mang sai SAN bị từ chối — bài test chứng minh
+rằng chỉ tin CA thôi là chưa bao giờ đủ.</li>
+<li>Export thời gian còn lại tới khi expire của từng certificate như một
+metric. <strong>Done when</strong> một cert còn 7 ngày là expire hiện rõ
+trên dashboard mà không cần ai kiểm tra thủ công.</li>
+<li>Set identity của client cert thành một header sau khi loại bỏ bất kỳ
+bản sao inbound nào. <strong>Done when</strong> một client gửi một
+identity header giả mạo kèm theo một cert hợp lệ chỉ khiến upstream nhận
+được giá trị lấy từ cert.</li>
+<li>(Mở rộng) Phát hành cert sống ngắn (1 giờ) với renew tự động và xác
+nhận việc xoay vòng diễn ra mà không có handshake nào thất bại.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="02-jwt.html"><code>07-security/02-jwt.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="04-normalization.html"><code>07-security/04-normalization.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

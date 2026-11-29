@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UDP</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/09-udp.html">English</a></header>
+<main>
+<h1 id="udp">UDP</h1>
+<p>UDP là transport protocol còn lại. Nó không có connection, không đảm
+bảo thứ tự, không retransmit. QUIC/HTTP/3 và DNS đều được xây trên UDP.
+Khi bạn biết rõ UDP <em>không</em> cho bạn những gì, bạn sẽ hiểu vì sao
+TCP phải có nhiều cơ chế như vậy (<a href="12-tcp.html"><code>12-tcp.md</code></a>, <a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>).</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="udp-là-gì-port-cộng-với-một-checksum">UDP là gì: port cộng với
+một checksum</h3>
+<p>UDP header dài 8 byte: source port, destination port, length,
+checksum. Protocol chỉ có vậy. IP đưa packet tới đúng một <em>máy</em>
+(<a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>). Việc
+duy nhất UDP thêm vào là <strong>port</strong>, để chọn ra
+<em>process</em> nào trên máy đó nhận packet (<a href="02-addressing.html"><code>02-addressing.md</code></a>).</p>
+<p>Mọi thứ khác mà một transport protocol có thể làm đều không có: thiết
+lập connection, giữ thứ tự, đảm bảo giao hàng, điều chỉnh tốc độ.
+Checksum chỉ dùng để phát hiện dữ liệu bị hỏng. Packet sai checksum bị
+drop mà không báo gì.</p>
+<h3 id="datagram-giữ-ranh-giới-message-stream-thì-không">Datagram giữ
+ranh giới message, stream thì không</h3>
+<p>Một lần <code>sendto</code> 300 byte tạo ra đúng một datagram. Ở phía
+bên kia, một lần <code>recvfrom</code> trả về đúng 300 byte đó, hoặc
+không trả về gì. Ranh giới message được giữ nguyên. TCP thì khác: hai
+lần write có thể tới thành một lần read, và một lần write có thể bị tách
+thành hai lần read (<a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>).</p>
+<p>Đổi lại có một điều cần cẩn thận: nếu buffer của bạn nhỏ hơn
+datagram, phần thừa bị <strong>cắt bỏ và mất luôn</strong>. Nó không
+được giữ lại cho lần read sau.</p>
+<pre class="rust"><code>let sock = tokio::net::UdpSocket::bind(&quot;0.0.0.0:5353&quot;).await?;
+let mut buf = [0u8; 1500];
+let (n, peer) = sock.recv_from(&amp;mut buf).await?; // một datagram nguyên vẹn
+sock.send_to(&amp;buf[..n], peer).await?;</code></pre>
+<p>UDP không có <code>accept</code>, và không có socket riêng cho từng
+peer. Một socket nhận packet từ tất cả mọi người, và mỗi lần
+<code>recv_from</code> cho bạn biết ai gửi. Nếu bạn cần khái niệm
+"connection", ứng dụng phải tự xây.</p>
+<h3 id="cái-gì-có-thể-sai-và-ai-xử-lý">Cái gì có thể sai, và ai xử
+lý</h3>
+<p>Một UDP datagram có thể bị <strong>mất</strong>, bị <strong>nhân
+đôi</strong>, <strong>đến sai thứ tự</strong>, hoặc <strong>đến
+trễ</strong>. Bên gửi không bao giờ được báo. Cách duy nhất để biết là
+gián tiếp: nếu không có gì listen ở port đích, bạn nhận một ICMP
+port-unreachable (<a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>). Nếu bạn
+dùng <em>connected</em> UDP socket (gọi <code>connect()</code> trên UDP
+socket chỉ để ghi nhớ peer mặc định), ICMP đó hiện ra thành lỗi
+<code>ECONNREFUSED</code> ở lần gọi kế tiếp.</p>
+<p>Bất cứ thứ gì cần độ tin cậy đều phải tự thêm vào. DNS tự gửi lại
+query sau timeout. QUIC tự làm lại việc sắp xếp thứ tự, loss recovery,
+congestion control và mã hóa, tất cả ở user space (<a href="18-http3.html"><code>18-http3.md</code></a>).</p>
+<h3 id="không-có-congestion-control-bên-gửi-phải-tự-biết-điều">Không có
+congestion control: bên gửi phải tự biết điều</h3>
+<p>TCP tự chậm lại khi mạng bị congestion. UDP thì cứ gửi ở tốc độ tối
+đa, kể cả khi link đã quá tải. Việc đó làm mọi thứ tệ hơn cho tất cả, kể
+cả chính bạn. Vì vậy protocol chạy trên UDP phải tự có congestion
+control (QUIC có), hoặc giữ lưu lượng rất thấp (DNS). Một proxy đứng
+trước lưu lượng UDP không nên forward không giới hạn. Lý do giống như
+việc buffer không giới hạn là bug.</p>
+<h3 id="giới-hạn-kích-thước-và-fragmentation">Giới hạn kích thước và
+fragmentation</h3>
+<p>Nếu datagram lớn hơn path MTU, IP sẽ fragment nó. Chỉ cần mất một
+fragment là mất cả datagram. Vì vậy ứng dụng UDP thường giữ payload dưới
+khoảng 1200 byte để vừa trong một packet trên gần như mọi đường đi. Kích
+thước packet tối thiểu của QUIC là 1200 cũng vì lý do này. Giới hạn cứng
+là 65507 byte (65535 trừ header IP và UDP). DNS answer quá lớn so với
+giới hạn này là lý do DNS chuyển sang TCP (<a href="14-dns.html"><code>14-dns.md</code></a>).</p>
+<h3 id="udp-và-các-middlebox-có-state">UDP và các middlebox có
+state</h3>
+<p>NAT và firewall vẫn theo dõi "flow" của UDP bằng 4-tuple, dù UDP
+không có khái niệm flow. Vì UDP không có FIN để báo kết thúc, mapping
+này bị xóa bằng <strong>timer</strong>, thường sau 30–120 giây. Nếu một
+QUIC connection hoặc UDP session idle quá lâu, NAT mapping có thể bị xóa
+và connection ngừng hoạt động mà không có thông báo nào.</p>
+<p>Vì thế các protocol gửi keepalive định kỳ. QUIC còn hỗ trợ
+<strong>connection migration</strong>: nó nhận diện connection bằng
+connection ID thay vì dựa vào 4-tuple (<a href="18-http3.html"><code>18-http3.md</code></a>).</p>
+<h3 id="proxy-udp-và-gotcha-reflection-attack">Proxy UDP và gotcha
+reflection attack</h3>
+<p>Giả mạo source address của UDP rất dễ, vì không có handshake nào để
+kiểm tra. Kẻ tấn công gửi một query nhỏ, với source address là địa chỉ
+của nạn nhân, tới một server sẽ trả lời bằng dữ liệu lớn hơn nhiều. Kết
+quả là nạn nhân bị dội một lượng traffic lớn. Đây gọi là
+<strong>amplification</strong> (ví dụ: open DNS resolver, memcached qua
+UDP, NTP).</p>
+<p>Mọi UDP service bạn expose ra ngoài phải làm một trong hai việc: xác
+minh source address, hoặc không bao giờ reply nhiều hơn lượng dữ liệu đã
+nhận (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).
+QUIC chọn cách thứ nhất: server không được gửi quá 3 lần số byte đã nhận
+từ một địa chỉ chưa được xác minh, và dùng retry token để xác minh địa
+chỉ đó. Về bản thân QUIC, xem <a href="18-http3.html"><code>18-http3.md</code></a>.</p>
+<p>Load balancing cho UDP cũng cần affinity. Vì không có connection để
+làm điểm neo, balancer phải gắn một 4-tuple (hoặc một QUIC connection
+ID) vào một backend cố định.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chạy UDP listener bằng <code>nc -u -l 9999</code>, rồi gửi datagram
+bằng <code>echo -n hello | nc -u -w1 127.0.0.1 9999</code>. Gửi hai
+datagram liên tiếp và xác nhận mỗi cái tới thành một message riêng. Đối
+chiếu với TCP, nơi <code>nc -l</code> có thể gộp chúng lại.</li>
+<li>Viết một tokio UDP echo nhỏ (scratch project, không nằm trong
+workspace) dựa trên đoạn code ở trên. Thu nhỏ receive buffer còn 4 byte,
+gửi 10 byte, và quan sát phần bị cắt.</li>
+<li>Chạy <code>sudo tcpdump -n -i lo udp port 9999</code> trong lúc làm
+mục 1. Dùng <code>tcpdump -n -X</code> để xem hex dump, và chỉ ra từng
+field của UDP header 8 byte.</li>
+<li>Gửi tới một UDP port không có listener, dùng một socket <em>đã
+connect</em> (scratch program: <code>UdpSocket::connect</code> rồi
+<code>send</code> hai lần). Quan sát <code>ECONNREFUSED</code> ở lần gọi
+thứ hai. Đối chiếu nó với ICMP message bạn bắt được bằng
+<code>tcpdump icmp</code>.</li>
+<li>Chạy <code>tc qdisc add dev lo root netem loss 30%</code> (xem <a href="../12-testing/03-chaos.html"><code>12-testing/03-chaos.md</code></a>)
+và gửi 100 datagram có đánh số. Đếm xem bao nhiêu cái tới nơi. Thêm
+<code>delay 20ms 10ms</code> để xem có cái nào tới sai thứ tự không.
+Giải thích vì sao bên gửi không biết gì về việc đó.</li>
+<li>So sánh cấu trúc của <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> (một
+vòng lặp <code>accept</code>, spawn một task cho mỗi connection) với thứ
+một UDP service cần (một socket, một vòng lặp <code>recv_from</code>, và
+state của từng peer lưu trong một map với key là source address). Ghi
+vào notes những gì phải đổi. Đây chính là bước chuyển cấu trúc mà <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/09-http3"><code>labs/09-http3</code></a> yêu cầu.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="08-ip-and-icmp.html"><code>01-network/08-ip-and-icmp.md</code></a> ·
+<a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="10-packet-capture-and-tools.html"><code>01-network/10-packet-capture-and-tools.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP Cache</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/05-http-stack/08-cache.html">Tiếng Việt</a></header>
+<main>
+<h1 id="http-cache">HTTP Cache</h1>
+<p>Eviction algorithms (LRU, LFU, ARC, TinyLFU) are covered in <a href="../13-algorithms/00-README.html"><code>13-algorithms/</code></a>; this file
+covers proxy-specific caching semantics.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cache-control-directives-that-matter-for-a-proxy">Cache-Control
+directives that matter for a proxy</h3>
+<p><code>max-age</code>, <code>s-maxage</code> (shared/proxy caches
+specifically, overrides <code>max-age</code> for proxies),
+<code>no-store</code> (never cache), <code>no-cache</code> (cache but
+always revalidate), and <code>private</code> (do not cache in a shared
+cache like this proxy — only the end client may). A proxy that ignores
+<code>private</code>/<code>no-store</code> can leak one user's response
+to another.</p>
+<p>Four more that earn their keep:</p>
+<ul>
+<li><strong><code>must-revalidate</code></strong>: once stale, the cache
+may <em>not</em> serve the stale copy even if the origin is unreachable.
+It removes the stale-on-error escape hatch below, which is sometimes
+exactly what a correctness- critical response needs.</li>
+<li><strong><code>immutable</code></strong>: this will never change
+within its freshness lifetime, so don't even revalidate on a
+user-initiated reload. Pairs with content-hashed asset filenames (<a href="06-static.html"><code>05-http-stack/06-static.md</code></a>).</li>
+<li><strong><code>stale-while-revalidate=N</code></strong>: serve the
+stale copy immediately and refresh in the background for up to N
+seconds. This is the single highest-leverage directive for a proxy cache
+— it decouples user-facing latency from origin latency entirely.</li>
+<li><strong><code>stale-if-error=N</code></strong>: serve stale rather
+than propagating an origin error. Turns an origin outage into
+slightly-old content instead of a user-visible 5xx.</li>
+</ul>
+<p>Gotcha: emit an <code>Age</code> header, and compute it correctly
+(time in this cache plus any <code>Age</code> already present from an
+upstream cache). Downstream caches and clients use it to compute
+remaining freshness; omitting it makes every cache below you treat your
+stale response as brand new.</p>
+<h3 id="freshness-vs-validation">Freshness vs validation</h3>
+<p>A cached response is either <em>fresh</em> (within its
+<code>max-age</code>) and can be served as-is, or <em>stale</em> and
+must be revalidated with the origin (a conditional request using
+<code>ETag</code>/<code>Last-Modified</code>, see <a href="06-static.html"><code>05-http-stack/06-static.md</code></a>) before
+being reused. Serving stale data without revalidation is a correctness
+bug, not an optimization.</p>
+<p>Gotcha: what happens when the origin sends <em>no</em> freshness
+information at all? RFC 9111 permits <strong>heuristic
+freshness</strong> — typically 10% of the time since
+<code>Last-Modified</code> — and a proxy that quietly applies it starts
+caching responses the origin never said were cacheable. That is
+standards- compliant and still a surprise to whoever wrote the upstream.
+For a proxy cache, defaulting to "no explicit freshness means don't
+cache" is the safer policy; make heuristic caching opt-in per route.</p>
+<h3 id="computing-freshness-and-age-exactly">Computing freshness and age
+exactly</h3>
+<p>RFC 9111 §4.2 turns "is this entry fresh?" into arithmetic. Record
+two timestamps when you fetch: <code>request_time</code> (when you sent
+the request upstream) and <code>response_time</code> (when the response
+arrived).</p>
+<p><strong>Freshness lifetime</strong> is the first of these that
+applies, for a shared cache like a proxy:</p>
+<ol type="1">
+<li><code>s-maxage=N</code> → N seconds.</li>
+<li><code>max-age=N</code> → N seconds.</li>
+<li><code>Expires</code> minus <code>Date</code> (both HTTP dates, in
+the response).</li>
+<li>Otherwise none, unless you opted into heuristic freshness
+(above).</li>
+</ol>
+<p><strong>Current age</strong> accounts for time the response already
+spent in caches upstream of you and time in transit:</p>
+<pre class="text"><code>apparent_age          = max(0, response_time - Date)
+corrected_age_value   = Age (header, default 0) + (response_time - request_time)
+corrected_initial_age = max(apparent_age, corrected_age_value)
+current_age           = corrected_initial_age + (now - response_time)</code></pre>
+<p>The entry is <strong>fresh</strong> while
+<code>freshness_lifetime &gt; current_age</code>. When you serve it,
+send <code>Age: current_age</code> in whole seconds. A cached entry with
+<code>max-age=60</code> that arrived carrying <code>Age: 50</code> is
+fresh for only 10 more seconds, and ignoring the incoming
+<code>Age</code> is how stale content gets served as fresh down a chain
+of caches.</p>
+<p><strong>Vary matching</strong> (§4.1): a stored response can answer a
+new request only if, for every header named in the stored response's
+<code>Vary</code>, the new request's value equals the value in the
+request that <em>produced</em> the stored response. So an entry must
+remember those original request header values. That's why the key is
+"method + URI" plus a secondary match on the varied headers, not the URI
+alone. <code>Vary: *</code> never matches, which makes the response
+effectively uncacheable.</p>
+<p><strong>Revalidation</strong> (§4.3): for a stale entry, send the
+upstream request with <code>If-None-Match: &lt;stored ETag&gt;</code>
+(or <code>If-Modified-Since: &lt;stored Last-Modified&gt;</code> if
+there's no ETag). A <code>304 Not Modified</code> means "your copy is
+still good". Update the stored headers from the <code>304</code>'s
+headers, reset the entry's
+<code>request_time</code>/<code>response_time</code> so its age starts
+over, and serve the <em>stored body</em> to the client as a normal
+<code>200</code>. A <code>200</code> means the resource changed: replace
+the entry. A <code>5xx</code> means serve stale only if
+<code>stale-if-error</code> allows it, otherwise pass the error on.</p>
+<h3 id="what-is-even-eligible-to-cache">What is even eligible to
+cache</h3>
+<p>Before any of the above: the method must be <code>GET</code> or
+<code>HEAD</code> (never cache a <code>POST</code> response against the
+URL alone), and the status code must be one the spec allows caching by
+default — 200, 203, 204, 206, 300, 301, 404, 405, 410, 414, 501. Caching
+404s and 301s is legitimate and valuable; caching a 500 is not.</p>
+<p>Gotcha: a request carrying <code>Authorization</code> must not have
+its response stored in a <em>shared</em> cache unless the response
+explicitly permits it (<code>public</code>, <code>s-maxage</code>, or
+<code>must-revalidate</code>). Skipping this check is a direct path to
+serving one authenticated user's response to another — the
+highest-severity bug this file can prevent.</p>
+<h3 id="cache-key-design">Cache key design</h3>
+<p>The naive cache key is the URL, but correctness requires including
+<code>Vary</code>-listed headers (e.g.
+<code>Vary: Accept-Encoding</code> means gzip and uncompressed responses
+must be cached separately) and often the auth/session context if
+responses differ per user — otherwise you serve user A's response to
+user B.</p>
+<pre class="rust"><code>// sketch: cache key must fold in Vary-listed request headers
+struct CacheKey {
+    method: Method,
+    uri: String,
+    vary_header_values: Vec&lt;(String, String)&gt;, // (header name, request&#39;s value) for each name in Vary
+}</code></pre>
+<p>Gotcha: <code>Vary</code> is a hit-rate destroyer when honored
+literally. <code>Vary: User-Agent</code> means every browser version
+gets its own entry and your hit rate collapses toward zero;
+<code>Vary: *</code> means never reuse, ever. And
+<code>Accept-Encoding</code> values in the wild are wildly varied
+strings that all mean the same few things — normalize them to a small
+set of buckets (<code>gzip</code> / <code>br</code> /
+<code>identity</code>) before keying, or you fragment the cache across
+dozens of equivalent entries.</p>
+<p>Gotcha: the query string is part of the key, and its <em>order</em>
+usually shouldn't be. <code>?a=1&amp;b=2</code> and
+<code>?b=2&amp;a=1</code> are the same resource to most origins and two
+entries to a naive cache. Sort parameters (and decide explicitly about
+ones that don't affect the response, like tracking parameters) when
+building the key.</p>
+<h3 id="cache-poisoning-the-unkeyed-input-attack">Cache poisoning: the
+unkeyed-input attack</h3>
+<p>If any input influences the <em>response</em> but is not part of the
+<em>key</em>, an attacker who controls that input can poison the entry
+for everyone else. The classic shape: an origin reflects
+<code>X-Forwarded-Host</code> into absolute URLs in the page, the proxy
+doesn't include that header in the key, so one attacker request with
+<code>X-Forwarded-Host: evil.com</code> caches a page that points every
+subsequent visitor at the attacker's domain.</p>
+<p>Two defenses, both needed. Strip headers the origin shouldn't be
+seeing from clients anyway (the trust-boundary discipline from <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+and <a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>).
+And treat any header you deliberately forward as a key input unless you
+have positively established the response doesn't depend on it.</p>
+<p>Gotcha: "unkeyed input" includes things that don't look like inputs —
+request method quirks, the port in <code>Host</code>, whether the path
+had a trailing slash, and anything your own proxy adds before
+forwarding. The systematic way to find them is to vary one input at a
+time and diff the response.</p>
+<h3 id="cache-stampede">Cache stampede</h3>
+<p>When a popular entry expires, every concurrent request for it misses
+at once and they all go to the origin — the cache doing maximum damage
+at the moment it stops helping. Request coalescing (single-flight) plus
+<code>stale-while-revalidate</code> removes it entirely, and a cold
+start after a restart is the same problem for every key at once.</p>
+<p>See <a href="09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>.</p>
+<h3 id="invalidation">Invalidation</h3>
+<p>Time-based expiry (<code>max-age</code>) is the easy case. Explicit
+invalidation (origin pushes a purge, or a write invalidates a related
+read) is the hard case every real cache eventually needs — plan for a
+purge-by-key or purge-by-prefix mechanism from the start rather than
+bolting it on later.</p>
+<p>Gotcha: with N proxy instances, each holds its own cache, so a purge
+must reach all of them — and a purge endpoint that any client can call
+is a cache-flushing denial of service (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>).
+Authenticate the purge path, and accept that propagation is
+eventually-consistent: design for "purge reaches all instances within a
+few seconds", not instantly.</p>
+<p>Gotcha: tag-based invalidation ("purge everything tagged
+<code>user:42</code>") generalizes far better than purge-by-URL, because
+the code doing a write knows what it changed but not which URLs rendered
+it. Storing a tag set per entry costs little and is very hard to
+retrofit.</p>
+<h3 id="where-a-proxy-cache-sits-vs-a-cdn">Where a proxy cache sits vs a
+CDN</h3>
+<p>A CDN caches at the edge, close to users, across many origins. An L7
+proxy's cache (if it has one) sits directly in front of one
+origin/service, primarily to shield that origin from repeated identical
+requests — different scale, same mechanics (RFC 9111).</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/10-cache"><code>labs/10-cache</code></a>, add
+an in-memory cache keyed by method+URI for <code>GET</code> only.
+<strong>Done when</strong> a second identical request is served from
+cache without touching the origin (prove it with an origin-side
+counter).</li>
+<li>Add eligibility checks: method, cacheable status codes,
+<code>no-store</code>, <code>private</code>, and the
+<code>Authorization</code> rule. <strong>Done when</strong> an
+authenticated response is never served to a second user — write a test
+that fails against your step-1 implementation.</li>
+<li>Add <code>Vary</code> support with <code>Accept-Encoding</code>
+normalization and query parameter sorting. <strong>Done when</strong>
+two clients with different <code>Accept-Encoding</code> get distinct
+entries, and <code>?a=1&amp;b=2</code> / <code>?b=2&amp;a=1</code> share
+one.</li>
+<li>Add freshness (<code>max-age</code>/<code>s-maxage</code>), the
+<code>Age</code> header, and revalidation via conditional requests.
+<strong>Done when</strong> a stale entry triggers exactly one
+conditional request and a <code>304</code> refreshes it without
+transferring the body.</li>
+<li>Work through <a href="09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>'s
+exercises. <strong>Done when</strong> 500 concurrent requests for one
+expired key produce exactly one origin hit, and
+<code>stale-while-revalidate</code> means none of them wait.</li>
+<li>Add <code>stale-if-error</code>. <strong>Done when</strong> taking
+the origin fully offline still serves cached content rather than
+5xx.</li>
+<li>Mount a cache-poisoning attack: make the origin reflect a header you
+forward but don't key on, poison an entry, and fetch it as a different
+client. <strong>Done when</strong> the attack works, and then
+<strong>done again when</strong> stripping/keying that header stops
+it.</li>
+<li>Add authenticated purge, by key and by tag. <strong>Done
+when</strong> a tagged purge evicts every related entry, an
+unauthenticated purge is rejected, and running two proxy instances shows
+both converging after a purge.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="07-compression.html"><code>05-http-stack/07-compression.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="09-cache-stampede.html"><code>05-http-stack/09-cache-stampede.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

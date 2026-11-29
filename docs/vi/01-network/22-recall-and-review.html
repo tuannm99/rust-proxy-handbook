@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recall và Review: Làm cho Kiến thức Networking Nhớ Lâu</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/01-network/22-recall-and-review.html">English</a></header>
+<main>
+<h1 id="recall-và-review-làm-cho-kiến-thức-networking-nhớ-lâu">Recall và
+Review: Làm cho Kiến thức Networking Nhớ Lâu</h1>
+<p>Đọc một file một lần chỉ tạo ra <em>cảm giác</em> là mình hiểu, chưa
+tạo ra <em>trí nhớ</em>. Vì thế bạn học một thứ vào thứ Hai thì đến thứ
+Tư nó đã biến mất. Trí nhớ được xây bằng <strong>retrieval</strong>: gập
+trang lại, tự lôi câu trả lời ra từ đầu mình, rồi mới kiểm tra.</p>
+<p>File này là bộ retrieval cho <code>01-network/</code>. Nó gồm: một bộ
+khung để treo các chi tiết lên, câu hỏi cho từng file, hình để vẽ lại từ
+trí nhớ, và các thí nghiệm "dự đoán rồi chạy". File này không dạy gì
+mới. Nó buộc bạn phải dùng những gì các file khác đã dạy.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="cách-dùng-file-này">Cách dùng file này</h3>
+<ol type="1">
+<li><strong>Che lại, trả lời, rồi kiểm tra.</strong> Đọc một câu hỏi,
+trả lời <em>thành tiếng hoặc bằng chữ</em> mà không nhìn tài liệu, rồi
+mở section được link để so sánh. Phát hiện một câu sai ngay bây giờ có
+giá trị hơn nhiều so với một câu đúng mà bạn chỉ "nhận ra".</li>
+<li><strong>Đừng đọc lại ngay.</strong> Nếu không trả lời được, đừng
+lướt lại file. Hãy thử <em>suy ra</em> câu trả lời từ bản đồ layer ở
+dưới: "layer này đang giải vấn đề gì? Thiếu nó thì cái gì hỏng?" Sau đó
+mới kiểm tra. Thứ bạn tự suy ra được mới nhớ lâu.</li>
+<li><strong>Giãn cách thời gian.</strong> Ôn câu hỏi của một file sau
+khoảng 1 ngày kể từ lúc học, rồi 3 ngày, 7 ngày, 21 ngày, sau đó hàng
+tháng. Mỗi lần ôn chỉ cần vài phút. Nếu một câu bạn sai hai lần, hãy ghi
+vào log của bạn (xem <a href="../00-introduction/03-study-loop.html"><code>00-introduction/03-study-loop.md</code></a>)
+và làm một flashcard.</li>
+<li><strong>Dạy lại.</strong> Giải thích "vòng đời request" (<a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>)
+cho một con vịt cao su hoặc một người bạn, không dùng ghi chú. Chỗ nào
+bạn bị kẹt chính là lỗ hổng.</li>
+<li><strong>Chạy thử.</strong> Mỗi khái niệm dưới đây đều có một lệnh để
+tận mắt thấy nó. Một sự thật mà bạn đã <em>thấy trong
+<code>tcpdump</code></em> sẽ nhớ lâu hơn nhiều so với một thứ bạn chỉ
+đọc.</li>
+</ol>
+<h3 id="bộ-khung-mười-hai-sự-thật-cần-giữ-trong-đầu">Bộ khung: mười hai
+sự thật cần giữ trong đầu</h3>
+<p>Mọi thứ khác trong thư mục này đều treo vào mười hai sự thật này. Nếu
+bạn nói được cả mười hai và giải thích mỗi cái trong một câu, bạn đã nắm
+được cấu trúc.</p>
+<ol type="1">
+<li><strong>Layer</strong> bọc dữ liệu trong các header lồng nhau: frame
+(tới hop kế tiếp) → packet (tới đúng host) → segment (tới đúng process)
+→ message (tới đúng ý nghĩa). <a href="01-fundamentals.html"><code>01-fundamentals.md</code></a></li>
+<li>Layer 1–3 làm việc <strong>hop-by-hop</strong>. Layer 4 trở lên làm
+việc <strong>end-to-end</strong>, cho đến khi một proxy kết thúc
+connection và trở thành một đầu mới. <a href="01-fundamentals.html"><code>01-fundamentals.md</code></a></li>
+<li>Một connection được định danh bằng <strong>4-tuple</strong>. Một
+<strong>socket</strong> là một endpoint (IP + port), không phải là port.
+<a href="02-addressing.html"><code>02-addressing.md</code></a></li>
+<li><strong>NAT</strong> viết lại địa chỉ/port và nhớ mapping. Nó chỉ
+hoạt động nếu reply quay về qua chính nó. <a href="02-addressing.html"><code>02-addressing.md</code></a>, <a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a></li>
+<li><strong>TCP là byte stream</strong>: không có ranh giới message, nên
+protocol của bạn cần tự làm framing. <a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>, <a href="12-tcp.html"><code>12-tcp.md</code></a></li>
+<li>Một TCP connection mới tốn <strong>1 RTT</strong> (handshake). TLS
+1.3 tốn thêm <strong>1 RTT</strong>. Connection mới còn bắt đầu với
+window nhỏ. Vì vậy cần <strong>reuse connection</strong>. <a href="12-tcp.html"><code>12-tcp.md</code></a>, <a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>, <a href="19-tls.html"><code>19-tls.md</code></a></li>
+<li><strong>Flow control</strong> bảo vệ bên nhận, <strong>congestion
+control</strong> bảo vệ mạng. Lượng dữ liệu đang bay tối đa là
+<code>min(rwnd, cwnd)</code>. <a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a></li>
+<li><strong>Đóng connection bằng FIN (lịch sự) hoặc RST (hủy
+ngang).</strong> Bên đóng trước giữ <code>TIME_WAIT</code>. Một đống
+<code>CLOSE_WAIT</code> là bug <em>của bạn</em>. <a href="12-tcp.html"><code>12-tcp.md</code></a></li>
+<li><strong>DNS</strong> là một lần đi xuống cây phân cấp, có cache.
+Answer âm cũng được cache. Process chạy lâu phải re-resolve. <a href="14-dns.html"><code>14-dns.md</code></a></li>
+<li><strong>HTTP</strong> là cách đóng khung stateless (dạng text hoặc
+binary) quanh method, status code và header. Một số header là
+<strong>hop-by-hop</strong>. <a href="15-http.html"><code>15-http.md</code></a>, <a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a></li>
+<li><strong>TLS</strong> = bất đối xứng để thỏa thuận key, đối xứng để
+mã hóa, certificate để chứng minh danh tính. <strong>SNI</strong> và
+<strong>ALPN</strong> cho phép proxy chọn certificate và protocol. <a href="06-crypto-basics.html"><code>06-crypto-basics.md</code></a>, <a href="19-tls.html"><code>19-tls.md</code></a></li>
+<li>Một <strong>proxy là hai connection</strong>, mỗi cái có state và
+cách hỏng riêng. Bạn chỉ thấy hop của mình. <a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a></li>
+</ol>
+<h3 id="ngân-hàng-câu-hỏi-theo-từng-file">Ngân hàng câu hỏi, theo từng
+file</h3>
+<p>Trả lời mỗi câu mà không xem ghi chú, rồi kiểm tra theo link. Câu có
+dấu sao (*) là những câu mọi người hay sai nhất.</p>
+<p><strong>01 fundamentals</strong> (<a href="01-fundamentals.html"><code>01-fundamentals.md</code></a>)</p>
+<ul>
+<li>Kể tên bốn layer TCP/IP, đơn vị dữ liệu và loại địa chỉ ở mỗi
+layer.</li>
+<li>Router làm gì với Ethernet header của packet nó forward, và vì
+sao?</li>
+<li>Vì sao proxy thêm được retry và TLS mà router thì không? *</li>
+</ul>
+<p><strong>02 addressing</strong> (<a href="02-addressing.html"><code>02-addressing.md</code></a>)</p>
+<ul>
+<li>Chính xác thì cái gì định danh một TCP connection? "Socket" có giống
+"port" không? *</li>
+<li>Một <code>/24</code> có bao nhiêu địa chỉ? Host xác định đích có nằm
+trong subnet của nó hay không bằng cách nào?</li>
+<li>NAT viết lại gì trên packet đi ra, và cái gì hỏng nếu reply đi đường
+khác?</li>
+</ul>
+<p><strong>03 byte streams</strong> (<a href="03-byte-streams.html"><code>03-byte-streams.md</code></a>)</p>
+<ul>
+<li>Bên gửi gọi hai lần <code>write</code>, mỗi lần 100 byte. Liệt kê
+mọi chuỗi read mà bên nhận có thể thấy. *</li>
+<li>Nếu chọn UDP thay vì TCP, bạn được gì và mất gì?</li>
+</ul>
+<p><strong>04 latency/throughput</strong> (<a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>)</p>
+<ul>
+<li>Trong latency, bandwidth, throughput, RTT, cái nào quyết định chi
+phí của một handshake?</li>
+<li>Tính bandwidth-delay product của link 1 Gbit/s với RTT 40 ms. Nếu
+window nhỏ hơn con số đó thì chuyện gì xảy ra? *</li>
+</ul>
+<p><strong>05 proxy taxonomy</strong> (<a href="05-proxy-taxonomy.html"><code>05-proxy-taxonomy.md</code></a>)</p>
+<ul>
+<li>Forward proxy và reverse proxy: bên nào phải được cấu hình để biết
+proxy tồn tại?</li>
+<li>L7 proxy làm được gì mà L4 không làm được, và nó tốn thêm gì?</li>
+</ul>
+<p><strong>06 crypto basics</strong> (<a href="06-crypto-basics.html"><code>06-crypto-basics.md</code></a>)</p>
+<ul>
+<li>Vì sao TLS dùng cả crypto bất đối xứng lẫn đối xứng?</li>
+<li>Certificate ràng buộc những thứ gì với nhau, và client kiểm tra
+những gì? *</li>
+<li>HMAC và digital signature: khi nào dùng cái nào?</li>
+</ul>
+<p><strong>07 link layer</strong> (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>)</p>
+<ul>
+<li>Một host gửi tới một IP nằm ngoài subnet. MAC đích là gì? Vì sao?
+*</li>
+<li>Switch học xem một MAC nằm ở port nào bằng cách nào, và làm gì với
+MAC chưa biết?</li>
+<li>Con số MSS 1460 đến từ đâu?</li>
+</ul>
+<p><strong>08 IP và ICMP</strong> (<a href="08-ip-and-icmp.html"><code>08-ip-and-icmp.md</code></a>)</p>
+<ul>
+<li>Hai route cùng khớp một đích. Router chọn cái nào? Default route là
+gì?</li>
+<li>Với bit DF được set, một packet quá lớn so với một link. Chuyện gì
+xảy ra, và triệu chứng gì xuất hiện nếu ICMP bị chặn? *</li>
+<li><code>traceroute</code> hoạt động thế nào nhờ TTL?</li>
+</ul>
+<p><strong>09 UDP</strong> (<a href="09-udp.html"><code>09-udp.md</code></a>)</p>
+<ul>
+<li>UDP thêm gì lên trên IP? Chuyện gì xảy ra với datagram lớn hơn
+receive buffer của bạn?</li>
+<li>Vì sao amplification attack chạy được trên UDP, và QUIC hạn chế nó
+thế nào?</li>
+</ul>
+<p><strong>10 tools</strong> (<a href="10-packet-capture-and-tools.html"><code>10-packet-capture-and-tools.md</code></a>)</p>
+<ul>
+<li>Giải mã dòng này:
+<code>Flags [P.], seq 1:79, ack 1, length 78</code>. Chuyện gì đã xảy
+ra?</li>
+<li><code>Recv-Q</code>/<code>Send-Q</code> có nghĩa gì trên một socket
+<em>đang listen</em>, so với một socket <em>established</em>? *</li>
+<li>Field <code>curl -w</code> nào cho biết riêng thời gian TCP connect
+và TLS handshake?</li>
+</ul>
+<p><strong>11 sockets</strong> (<a href="11-socket.html"><code>11-socket.md</code></a>)</p>
+<ul>
+<li>Liệt kê các syscall của server và của client theo thứ tự. Cái nào
+trả về một fd mới?</li>
+<li>Chuyện gì xảy ra khi listen backlog đầy, và bạn thấy nó ở đâu?
+*</li>
+<li>Phân biệt <code>SO_REUSEADDR</code> với <code>SO_REUSEPORT</code>;
+<code>shutdown(SHUT_WR)</code> với <code>close</code>.</li>
+</ul>
+<p><strong>12 TCP</strong> (<a href="12-tcp.html"><code>12-tcp.md</code></a>)</p>
+<ul>
+<li>Một segment có <code>seq=1000</code> và 500 byte payload. Peer sẽ
+gửi <code>ack</code> bằng bao nhiêu?</li>
+<li>Số <code>CLOSE_WAIT</code> tăng dần và số <code>TIME_WAIT</code>
+tăng dần: mỗi cái là bug của ai, và sửa thế nào? *</li>
+<li>Vì sao đóng một socket khi còn dữ liệu chưa đọc lại gửi RST, và cái
+gì bị mất?</li>
+<li>Vì sao TCP keepalive mặc định gần như vô dụng khi đứng sau NAT?</li>
+</ul>
+<p><strong>13 TCP reliability</strong> (<a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>)</p>
+<ul>
+<li>RTO và fast retransmit: cái gì kích hoạt từng cái? Duplicate ACK là
+gì?</li>
+<li>Flow-control window và congestion window: mỗi cái bảo vệ cái gì, và
+cái nào đang giới hạn throughput lúc này?</li>
+<li>Vì sao một connection mới thì chậm, và slow-start-after-idle là gì?
+*</li>
+<li>Giải thích từng bước vì sao Nagle + delayed ACK gây stall.</li>
+</ul>
+<p><strong>14 DNS</strong> (<a href="14-dns.html"><code>14-dns.md</code></a>)</p>
+<ul>
+<li><code>getaddrinfo</code> tra theo thứ tự nào? Vì sao
+<code>ndots:5</code> làm tăng số query?</li>
+<li>Phân biệt <code>NXDOMAIN</code> với NODATA. Answer âm được cache bao
+lâu? *</li>
+<li>Cái gì <em>không</em> tự re-resolve khi DNS đổi? Phòng thủ DNS
+rebinding thế nào?</li>
+</ul>
+<p><strong>15 HTTP</strong> (<a href="15-http.html"><code>15-http.md</code></a>)</p>
+<ul>
+<li>Kể tên bốn dạng của request target. Vì sao <code>Host</code> là bắt
+buộc?</li>
+<li>Phân biệt <code>302</code>, <code>307</code>, <code>308</code>;
+<code>304</code> nghĩa là gì?</li>
+<li>Header nào là hop-by-hop? Vì sao không nối <code>Set-Cookie</code>
+bằng dấu phẩy được? Vì sao phải coi <code>X-Forwarded-For</code> là thứ
+giả mạo được? *</li>
+</ul>
+<p><strong>16 HTTP/1.1 wire format</strong> (<a href="16-http1-wire-format.html"><code>16-http1-wire-format.md</code></a>)</p>
+<ul>
+<li>Một request có cả <code>Content-Length</code> lẫn
+<code>Transfer-Encoding: chunked</code>. Bạn phải làm gì, và làm vậy
+ngăn được cuộc tấn công nào? *</li>
+<li>Một chunked body kết thúc như thế nào? Bạn biết body của request kết
+thúc ở đâu bằng cách nào?</li>
+</ul>
+<p><strong>17 HTTP/2</strong> (<a href="17-http2.html"><code>17-http2.md</code></a>)</p>
+<ul>
+<li>Multiplexing giải quyết vấn đề nào của HTTP/1.1, và vấn đề nào vẫn
+còn do TCP?</li>
+<li>Vì sao state của HPACK là một mối nguy với proxy? Rapid Reset là
+gì?</li>
+</ul>
+<p><strong>18 HTTP/3</strong> (<a href="18-http3.html"><code>18-http3.md</code></a>)</p>
+<ul>
+<li>Vì sao QUIC chạy trên UDP, và nó tránh head-of-line blocking thế
+nào?</li>
+<li>Connection ID dùng để làm gì? Client biết một server nói được HTTP/3
+bằng cách nào?</li>
+</ul>
+<p><strong>19 TLS</strong> (<a href="19-tls.html"><code>19-tls.md</code></a>)</p>
+<ul>
+<li>Trong ClientHello có gì giúp proxy chọn được certificate và
+protocol?</li>
+<li>Một TLS 1.3 handshake tốn bao nhiêu RTT, và cái gì giúp loại bỏ
+chúng ở những lần truy cập sau?</li>
+</ul>
+<p><strong>20 PROXY protocol</strong> (<a href="20-proxy-protocol.html"><code>20-proxy-protocol.md</code></a>)</p>
+<ul>
+<li>Nó giải quyết bài toán gì mà <code>X-Forwarded-For</code> không giải
+quyết được? Lưu ý về mức độ tin cậy là gì? *</li>
+</ul>
+<p><strong>21 life of a request</strong> (<a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>)</p>
+<ul>
+<li>Kể bước 1–10 kèm số RTT. Có những connection nào, và ai sở hữu từng
+cái?</li>
+<li>"Connect bị treo rồi timeout" và "connection refused": mỗi cái đang
+cho bạn biết điều gì? *</li>
+</ul>
+<h3 id="vẽ-lại-từ-trí-nhớ">Vẽ lại từ trí nhớ</h3>
+<p>Vẽ lại từng hình dưới đây trên giấy trắng, rồi so với file. Nếu không
+vẽ được, nghĩa là bạn chưa làm chủ nó.</p>
+<ol type="1">
+<li>Stack bốn layer, kèm đơn vị dữ liệu, địa chỉ và thiết bị (<a href="01-fundamentals.html"><code>01-fundamentals.md</code></a>).</li>
+<li>Một frame với mọi header lồng nhau, ghi rõ ai đọc gì (<a href="07-link-layer.html"><code>07-link-layer.md</code></a>).</li>
+<li>TCP state machine, với đường đi của client, đường đi của server và
+các đường đóng connection (<a href="12-tcp.html"><code>12-tcp.md</code></a>).</li>
+<li>TCP handshake và một lần trao đổi dữ liệu với seq/ack cụ thể (<a href="12-tcp.html"><code>12-tcp.md</code></a>).</li>
+<li><code>cwnd</code> theo thời gian qua slow start, một lần mất packet,
+và giai đoạn hồi phục (<a href="13-tcp-reliability.html"><code>13-tcp-reliability.md</code></a>).</li>
+<li>Chuỗi DNS resolution từ chương trình của bạn đến authoritative
+server (<a href="14-dns.html"><code>14-dns.md</code></a>).</li>
+<li>TLS 1.3 handshake dưới dạng timeline (<a href="19-tls.html"><code>19-tls.md</code></a>).</li>
+<li>Một client, một reverse proxy và một upstream, vẽ <em>cả hai</em>
+connection cùng mọi timeout (<a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>).</li>
+</ol>
+<h3 id="dự-đoán-rồi-chạy">Dự đoán, rồi chạy</h3>
+<p>Với mỗi thí nghiệm: viết dự đoán ra trước, rồi chạy, và ghi mọi điều
+bất ngờ vào log của bạn.</p>
+<ol type="1">
+<li><code>ping -M do -s 1473 &lt;host&gt;</code>: lỗi gì, và vì
+sao?</li>
+<li><code>iptables ... -j DROP</code> so với
+<code>-j REJECT --reject-with tcp-reset</code> trên một port, rồi
+<code>curl</code> vào port đó. Mỗi cái hiện ra gì trong
+<code>curl -v</code> và <code>tcpdump</code>?</li>
+<li>Đóng một socket khi còn dữ liệu chưa đọc: peer thấy FIN hay
+RST?</li>
+<li><code>tc qdisc add dev lo root netem delay 50ms</code>, rồi
+<code>curl -w</code>: field timing nào tăng, và tăng bao nhiêu?</li>
+<li><code>dig</code> một tên không tồn tại hai lần: lần hai có nhanh hơn
+không, và vì sao?</li>
+<li>Mở 100 connection ngắn, không keep-alive: có bao nhiêu
+<code>TIME_WAIT</code>, ở phía nào?</li>
+</ol>
+<h3 id="gotcha-nhận-ra-không-phải-là-nhớ-lại">Gotcha: nhận ra không phải
+là nhớ lại</h3>
+<p>Cảm giác nguy hiểm nhất là nghĩ "à đúng rồi, tôi nhớ cái đó" ngay khi
+đọc câu trả lời. Đó chỉ là <em>recognition</em> (nhận ra), rẻ và không
+đáng tin. Nếu bạn không tự tạo ra câu trả lời trước khi nhìn đáp án, hãy
+tính là bạn đã sai.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Hôm nay, gập file này lại và viết ra mười hai sự thật của bộ khung
+từ trí nhớ. Tự chấm điểm bằng cách đối chiếu với danh sách. Lặp lại sau
+1, 3 và 7 ngày, và ghi điểm mỗi lần vào learning log của bạn.</li>
+<li>Chọn năm câu có dấu sao mà bạn đã trả lời sai, và biến mỗi câu thành
+một flashcard (mặt trước là câu hỏi, mặt sau là câu trả lời một dòng kèm
+một link).</li>
+<li>Dạy lại <a href="21-life-of-a-request.html"><code>21-life-of-a-request.md</code></a>
+thành tiếng, không ghi chú, trong lúc vẽ các hình số 1, 3 và 8 ở trên.
+Liệt kê mọi chỗ bạn ngập ngừng.</li>
+<li>Chạy ba thí nghiệm trong mục "Dự đoán, rồi chạy" với <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a> hoặc
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>.
+Ghi lại mỗi thí nghiệm dạy bạn điều gì mà việc chỉ đọc không dạy
+được.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="21-life-of-a-request.html"><code>01-network/21-life-of-a-request.md</code></a>
+· <a href="00-README.html">Mục lục</a></p>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperLogLog</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/hyperloglog.html">English</a></header>
+<main>
+<h1 id="hyperloglog">HyperLogLog</h1>
+<p><a href="count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>
+trả lời "key này đã xuất hiện bao nhiêu lần." HyperLogLog trả lời một
+câu hỏi khác trong bộ nhớ cố định cũng nhỏ tương tự: "có bao nhiêu key
+<em>riêng biệt</em> đã xuất hiện" — ước lượng cardinality, hữu ích cho
+câu hỏi "có bao nhiêu IP tấn công riêng biệt đã đánh vào chúng ta trong
+phút vừa rồi" (<a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>)
+mà không bao giờ phải lưu bản thân tập IP.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="mẹo-cốt-lõi-số-bit-0-dẫn-đầu-như-một-tín-hiệu-về-quy-mô">Mẹo cốt
+lõi: số bit-0 dẫn đầu như một tín hiệu về quy mô</h3>
+<p>Hash mỗi key đến thành một chuỗi bit ngẫu nhiên đồng đều. Vị trí của
+bit 1 đầu tiên tính từ trái (tương đương, số bit 0 dẫn đầu) trong hash
+đó, tự bản thân nó, là một tín hiệu yếu về cardinality: thấy một hash có
+10 bit 0 dẫn đầu là một event <code>1-trên-1024</code>, nên việc quan
+sát được dù chỉ một lần gợi ý rằng khoảng một nghìn hash riêng biệt đã
+được thử. Một quan sát đơn lẻ như vậy quá nhiễu để tin một mình — đóng
+góp của HyperLogLog là lấy trung bình tín hiệu này qua nhiều bucket độc
+lập để kiểm soát phương sai.</p>
+<h3 id="cấu-trúc">Cấu trúc</h3>
+<p>Chia hash thành hai phần: vài bit chọn một trong <code>m</code>
+register (bucket), phần còn lại được dùng để tính số bit 0 dẫn đầu, và
+mỗi register lưu giá trị <em>lớn nhất</em> của số bit 0 dẫn đầu từng
+thấy cho bất kỳ key nào hash vào nó:</p>
+<pre class="rust"><code>struct HyperLogLog {
+    registers: Vec&lt;u8&gt;, // m register, mỗi cái giữ số bit-0-dẫn-đầu lớn nhất
+}
+// add(key): (bucket, rest) = split(hash(key));
+//           registers[bucket] = registers[bucket].max(leading_zeros(rest))
+// estimate(): trung bình điều hòa của 2^registers[i] trên mọi bucket,
+//             nhân với một hằng số hiệu chỉnh sai lệch phụ thuộc vào m</code></pre>
+<p>Với <code>m = 16384</code> register (16 KB nếu mỗi register một byte,
+khoảng 12 KB khi đóng gói 6 bit mỗi register), sai số chuẩn khoảng
+<code>1.04 / sqrt(m) ≈ 0.8%</code>. Điều quan trọng là bound sai số đó
+đúng dù cardinality thật là một nghìn hay một tỷ, và bộ nhớ cố định bất
+kể có bao nhiêu key riêng biệt xuất hiện. Đây chính xác là tính chất bạn
+cần khi đối mặt với một attacker kiểm soát được cardinality của key.</p>
+<h3 id="có-thể-merge-giữa-các-shard">Có thể merge giữa các shard</h3>
+<p>Hai cấu trúc HyperLogLog trên hai luồng dữ liệu rời nhau có thể được
+kết hợp thành ước lượng của hợp của chúng bằng cách lấy <strong>giá trị
+lớn nhất</strong> theo từng phần tử giữa các register của chúng — không
+cần quét lại bất kỳ tập dữ liệu nào. Đây là lý do các hệ thống phân tán
+(<code>PFCOUNT</code>/<code>PFMERGE</code> của Redis,
+<code>APPROX_COUNT_DISTINCT</code> của BigQuery/Presto) dùng nó: mỗi
+shard/worker giữ cấu trúc nhỏ của riêng nó, và một số đếm riêng biệt
+toàn cục chỉ là một lần merge theo từng register rẻ tiền, không phải một
+bài toán điều phối.</p>
+<h3
+id="gotcha-nó-đếm-đã-từng-thấy-không-phải-thấy-trong-n-phút-vừa-qua">Gotcha:
+nó đếm "đã từng thấy," không phải "thấy trong N phút vừa qua"</h3>
+<p>Một register HyperLogLog chỉ có thể tăng (<code>max</code>, không bao
+giờ giảm), nên nó trả lời "số phần tử riêng biệt kể từ khi tôi bắt đầu
+đếm," không phải một sliding window. Với một tín hiệu DDoS kiểu "số IP
+tấn công riêng biệt trong phút vừa qua," kết hợp nó với cùng mẹo
+decay/rotation mà <a href="count-min-sketch.html"><code>13-algorithms/count-min-sketch.md</code></a>
+dùng: giữ một HLL cho mỗi khoảng thời gian, merge N bucket gần nhất để
+có ước lượng theo cửa sổ, và bỏ bucket cũ nhất khi thời gian trôi
+qua.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Implement HyperLogLog cơ bản và kiểm chứng nó so với một
+<code>HashSet</code> làm ground truth trên một luồng tổng hợp với số
+lượng key riêng biệt đã biết; xác nhận error nằm trong bound lý thuyết
+cho <code>m</code> bạn đã chọn.</li>
+<li>Cho cùng một key vào hai lần và xác nhận ước lượng không đổi — chỉ
+có tính riêng biệt là quan trọng, không phải tần suất.</li>
+<li>Xây hai cấu trúc HyperLogLog trên hai luồng key rời nhau, merge
+chúng bằng max theo từng phần tử, và xác nhận ước lượng đã merge gần với
+cardinality hợp thật.</li>
+<li>Thêm rotation theo khoảng thời gian (một HLL mỗi phút, merge 5 cái
+gần nhất để có số đếm theo cửa sổ) và dùng nó làm tín hiệu
+tốc-độ-IP-riêng-biệt cạnh việc phát hiện theo khối lượng của <a href="../07-security/09-ddos.html"><code>07-security/09-ddos.md</code></a>;
+test nó với một cuộc tấn công phân tán giả lập từ nhiều IP nguồn tổng
+hợp.</li>
+</ol>
+
+</main>
+</body>
+</html>

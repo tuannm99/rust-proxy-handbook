@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Layout and Representation</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/15-memory-layout.html">English</a></header>
+<main>
+<h1 id="memory-layout-and-representation">Memory Layout and
+Representation</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="reprrust-vs-reprc-compiler-có-thể-sắp-xếp-lại-field-của-bạn"><code>repr(Rust)</code>
+vs. <code>repr(C)</code>: compiler có thể sắp xếp lại field của bạn</h3>
+<p>Khi không có <code>#[repr(...)]</code> rõ ràng, compiler được tự do
+sắp xếp lại field của struct để giảm padding. Hai struct có cùng danh
+sách field vẫn có thể có layout khác nhau, và thứ tự field trong bộ nhớ
+không cần trùng thứ tự khai báo. Với code Rust thuần, điều này phần lớn
+không quan trọng, vì field được truy cập theo tên. Nó chỉ quan trọng khi
+bạn cần một layout ổn định: FFI (<a href="14-ffi-and-abi.html"><code>03-rust/14-ffi-and-abi.md</code></a>),
+hoặc khi tính toán việc nhét struct nóng vào một cache line (<a href="../17-performance/01-cpu-cache.html"><code>17-performance/01-cpu-cache.md</code></a>).</p>
+<pre class="rust"><code>struct A { a: u8, b: u64, c: u8 }              // repr(Rust): compiler may pack tighter than declared order
+#[repr(C)] struct B { a: u8, b: u64, c: u8 }   // fields stay in declared order, C-style padding rules</code></pre>
+<h3 id="size-và-alignment-size_of-align_of-và-padding">Size và
+alignment: <code>size_of</code>, <code>align_of</code>, và padding</h3>
+<p>Mọi type đều có kích thước và yêu cầu alignment. Tổng kích thước của
+một struct thường được làm tròn lên thành bội số của alignment lớn nhất
+trong các field. Vì vậy <em>thứ tự</em> field ảnh hưởng tới tổng kích
+thước, kể cả dưới <code>repr(C)</code>: gom các field cùng kích thước
+lại với nhau sẽ giảm padding lãng phí.</p>
+<pre class="rust"><code>use std::mem::size_of;
+#[repr(C)] struct Bad { a: u8, b: u64, c: u8 }  // u64&#39;s 8-byte alignment forces padding around both u8s
+#[repr(C)] struct Good { b: u64, a: u8, c: u8 } // both u8s pack together after the u64
+assert!(size_of::&lt;Good&gt;() &lt; size_of::&lt;Bad&gt;());</code></pre>
+<p>Với một struct được cấp phát cho từng connection ở quy mô lớn (một
+proxy có thể giữ hàng chục nghìn connection cùng lúc), chênh lệch
+padding kiểu này là bộ nhớ thật, không phải micro-optimization. Xem <a href="../17-performance/01-cpu-cache.html"><code>17-performance/01-cpu-cache.md</code></a>
+và <a href="../17-performance/04-memory-layout.html"><code>17-performance/04-memory-layout.md</code></a>
+cho phần bàn sâu hơn về việc xếp cache line, mà file này là điều kiện
+tiên quyết.</p>
+<h3
+id="niche-optimization-vì-sao-optiont-có-cùng-kích-thước-với-t">Niche
+optimization: vì sao <code>Option&lt;&amp;T&gt;</code> có cùng kích
+thước với <code>&amp;T</code></h3>
+<p>Compiler tận dụng các bit pattern không hợp lệ của một type (một
+reference không bao giờ null) để biểu diễn <code>None</code> bằng chính
+pattern không thể xảy ra đó. Nhờ vậy <code>Option&lt;&amp;T&gt;</code>,
+<code>Option&lt;Box&lt;T&gt;&gt;</code> và
+<code>Option&lt;NonZeroU32&gt;</code> đều không tốn thêm byte nào so với
+type không bọc Option. Đây là một tối ưu có tác dụng thật, không phải
+chuyện lặt vặt: nó là lý do cụ thể vì sao Rust idiomatic dùng
+<code>Option&lt;NonZeroU32&gt;</code> thay vì
+<code>Option&lt;u32&gt;</code> cho một id không bao giờ bằng không.</p>
+<pre class="rust"><code>assert_eq!(size_of::&lt;Option&lt;&amp;u8&gt;&gt;(), size_of::&lt;&amp;u8&gt;()); // niche-optimized: zero extra cost
+assert_eq!(size_of::&lt;Option&lt;std::num::NonZeroU32&gt;&gt;(), size_of::&lt;u32&gt;());</code></pre>
+<h3 id="layout-của-enum-tag-cũng-tốn-chỗ">Layout của enum: tag cũng tốn
+chỗ</h3>
+<p>Một enum thông thường có các variant mang dữ liệu sẽ có kích thước
+bằng variant lớn nhất cộng thêm một tag để phân biệt. Một
+<code>Result&lt;SmallOk, HugeErr&gt;</code> phải trả giá bằng kích thước
+của <code>HugeErr</code> ngay cả trên đường thành công. Nếu variant lỗi
+của một <code>Result</code> trên hot path mang thứ gì đó lớn (cả một
+struct request), box nó lại
+(<code>Result&lt;T, Box&lt;HugeErr&gt;&gt;</code>) sẽ làm type nhỏ đi
+cho trường hợp phổ biến.</p>
+<pre class="rust"><code>enum Small { A, B(u8) }              // small
+enum Mixed { A, B([u8; 256]) }       // sized for the 256-byte variant even when it&#39;s A</code></pre>
+<h3 id="vì-sao-điều-này-liên-quan-tới-buffer-pool-và-arena">Vì sao điều
+này liên quan tới buffer pool và arena</h3>
+<p>Các thiết kế arena/slab/object-pool trong <a href="../14-memory/00-README.html"><code>14-memory/</code></a> đều giả định bạn biết
+chính xác kích thước và alignment của thứ cần lưu. Bạn không thiết kế
+được một slab allocator (<a href="../14-memory/05-slab-allocator.html"><code>14-memory/05-slab-allocator.md</code></a>)
+nếu không biết mỗi slot cần lớn bao nhiêu, và đó chính là
+<code>size_of</code>/<code>align_of</code> áp lên struct
+connection-state thực tế của bạn.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Lấy một struct state theo từng connection trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+in <code>std::mem::size_of::&lt;T&gt;()</code>, sắp xếp lại field theo
+kích thước giảm dần, và đo xem nó có nhỏ đi không. Dưới
+<code>repr(Rust)</code>, compiler có thể đã tự sắp xếp lại giúp bạn, nên
+hãy thêm <code>#[repr(C)]</code> rồi so sánh, để thấy một thứ tự khai
+báo tệ sẽ tốn bao nhiêu.</li>
+<li>Tự kiểm chứng tuyên bố về niche optimization: so sánh
+<code>size_of::&lt;Option&lt;u32&gt;&gt;()</code> với
+<code>size_of::&lt;Option&lt;std::num::NonZeroU32&gt;&gt;()</code> và
+với <code>size_of::&lt;Option&lt;&amp;u32&gt;&gt;()</code>.</li>
+<li>Dựng một <code>Result&lt;T, E&gt;</code> với <code>E</code> là một
+struct lớn, đo <code>size_of::&lt;Result&lt;T, E&gt;&gt;()</code>, rồi
+box <code>E</code> lại và đo lần nữa.</li>
+<li>Đọc <a href="../14-memory/05-slab-allocator.html"><code>14-memory/05-slab-allocator.md</code></a>
+và nối cách nó tính kích thước slot với phần bàn về
+<code>size_of</code>/<code>align_of</code> trong file này, bằng lời của
+bạn.</li>
+<li>Thêm <code>#[repr(C)]</code> vào một struct hiện đang là
+<code>repr(Rust)</code>, rồi dùng <code>size_of</code> (hoặc
+<code>std::mem::offset_of!</code> nếu toolchain của bạn có) để kiểm tra
+xem layout có thật sự đổi không.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="14-ffi-and-abi.html"><code>03-rust/14-ffi-and-abi.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="16-testing-idioms.html"><code>03-rust/16-testing-idioms.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

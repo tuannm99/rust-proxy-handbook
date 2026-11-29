@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Async Trait Methods and Dyn-Compatibility</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/03-rust/18-async-traits.html">Tiếng Việt</a></header>
+<main>
+<h1 id="async-trait-methods-and-dyn-compatibility">Async Trait Methods
+and Dyn-Compatibility</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="why-trait-foo--async-fn-barself--doesnt-just-work-as-dyn-foo">Why
+<code>trait Foo { async fn bar(&amp;self); }</code> doesn't just work as
+<code>dyn Foo</code></h3>
+<p>Native <code>async fn</code> in traits (stable since Rust 1.75)
+desugars to a method returning an opaque, compiler-generated
+<code>impl Future</code> type — and that opaque type is different for
+every implementor. A trait object (<code>dyn Foo</code>) needs one fixed
+vtable layout shared by every implementor, but "a different concrete
+future type per impl" is exactly what a vtable can't erase away
+automatically. So <code>async fn</code> in a trait compiles fine for
+static dispatch (<code>impl Foo</code>, generics) but the trait is not
+usable as <code>dyn Foo</code> without extra work.</p>
+<pre class="rust"><code>trait Middleware {
+    async fn handle(&amp;self, req: Request) -&gt; Response; // fine for `impl Middleware`, not for `dyn Middleware`
+}</code></pre>
+<h3 id="the-manual-fix-return-a-boxed-future-explicitly">The manual fix:
+return a boxed future explicitly</h3>
+<p>Instead of <code>async fn</code>, write the method to return
+<code>Pin&lt;Box&lt;dyn Future&lt;Output = Response&gt; + Send + '_&gt;&gt;</code>
+directly, and implement it with an <code>async move</code> block wrapped
+in <code>Box::pin</code>. This makes the return type concrete and
+uniform across every implementor, which is exactly what a vtable
+needs.</p>
+<pre class="rust"><code>trait Middleware: Send + Sync {
+    fn handle&lt;&#39;a&gt;(&amp;&#39;a self, req: Request) -&gt; Pin&lt;Box&lt;dyn Future&lt;Output = Response&gt; + Send + &#39;a&gt;&gt;;
+}
+
+impl Middleware for LoggingMiddleware {
+    fn handle&lt;&#39;a&gt;(&amp;&#39;a self, req: Request) -&gt; Pin&lt;Box&lt;dyn Future&lt;Output = Response&gt; + Send + &#39;a&gt;&gt; {
+        Box::pin(async move {
+            tracing::info!(&quot;request in&quot;);
+            self.inner.handle(req).await
+        })
+    }
+}</code></pre>
+<p>This is exactly <a href="10-smart-pointers-and-interior-mutability.html"><code>03-rust/10-smart-pointers-and-interior-mutability.md</code></a>'s
+<code>Pin&lt;Box&lt;dyn Future&gt;&gt;</code> shape and <a href="06-pin.html"><code>03-rust/06-pin.md</code></a>'s reason for
+<code>Pin</code> existing, applied at a trait boundary instead of inside
+a hand-rolled executor.</p>
+<h3 id="the-async-trait-crate-the-same-fix-via-macro">The
+<code>async-trait</code> crate: the same fix, via macro</h3>
+<p><code>#[async_trait]</code> on a trait (and on each
+<code>impl</code>) rewrites <code>async fn</code> methods into exactly
+the boxed-future shape above, automatically. Reach for it over
+hand-writing the boxed signature when a trait has several async methods
+— the manual version's signature is verbose enough that repeating it by
+hand across five methods is worse than accepting one macro-expanded
+allocation per call. This connects to <a href="12-macros.html"><code>03-rust/12-macros.md</code></a>: knowing what
+a derive/attribute macro expands to is what makes reaching for
+<code>async-trait</code> a deliberate choice instead of "the answer
+someone pasted from Stack Overflow."</p>
+<h3 id="the-real-cost-one-allocation-per-call">The real cost: one
+allocation per call</h3>
+<p>Every call through a boxed-future trait method allocates a
+<code>Box</code> for that call's future, even when the caller only ever
+uses one concrete implementor and never needed dynamic dispatch at that
+call site. For a plugin/middleware chain (<a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>)
+called once per request, this is a real, measurable cost at high request
+rates, not a rounding error — profile it (<a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>)
+before assuming it's fine, and consider an enum of known middlewares
+dispatched via <code>match</code> (static dispatch) instead of
+<code>Vec&lt;Box&lt;dyn Middleware&gt;&gt;</code> if the plugin set is
+actually fixed at compile time.</p>
+<h3 id="when-you-dont-need-dyn-at-all">When you don't need
+<code>dyn</code> at all</h3>
+<p>If every implementor of a trait is known at compile time (a fixed set
+of load-balancing strategies chosen by config, not loaded as plugins), a
+generic function or an enum dispatching via <code>match</code> avoids
+this problem entirely — <code>async fn</code> in a trait works fine
+there, because nothing ever needs a <code>dyn</code> trait object. Reach
+for the boxed-future pattern only when you genuinely need runtime
+polymorphism (a plugin loaded from config, a <code>Vec</code> of
+heterogeneous handlers) — the same static-vs-dynamic-dispatch judgment
+call as <a href="07-traits-and-generics.html"><code>03-rust/07-traits-and-generics.md</code></a>,
+just with async added on top.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Write a trait with a native <code>async fn</code> method, implement
+it for two types, and confirm <code>dyn YourTrait</code> fails to
+compile with an object-safety error — read the error message
+closely.</li>
+<li>Rewrite the same trait by hand to return
+<code>Pin&lt;Box&lt;dyn Future&lt;Output = T&gt; + Send + '_&gt;&gt;</code>,
+implement it for the same two types, and confirm
+<code>Box&lt;dyn YourTrait&gt;</code> now compiles and works.</li>
+<li>Redo the same trait with <code>#[async_trait]</code> instead, and
+use <code>cargo expand</code> (from <a href="12-macros.html"><code>03-rust/12-macros.md</code></a>) to compare
+the macro's generated signature against what you wrote by hand.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/14-plugin"><code>labs/14-plugin</code></a>,
+design the middleware trait both ways — as
+<code>Vec&lt;Box&lt;dyn Middleware&gt;&gt;</code> with boxed futures,
+and as a fixed enum of known middlewares dispatched via
+<code>match</code> — and benchmark (<a href="16-testing-idioms.html"><code>03-rust/16-testing-idioms.md</code></a>'s
+<code>criterion</code> section) one allocation-heavy call path against
+the other.</li>
+<li>Decide, and write down, whether <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>'s
+strategy selection in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>
+actually needs <code>dyn LoadBalancer</code> (runtime-configurable) or
+would be just as correct, and faster, as a compile-time enum — justify
+your answer with what the config format actually allows.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="17-cargo-workspace.html"><code>03-rust/17-cargo-workspace.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="19-recall-and-review.html"><code>03-rust/19-recall-and-review.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

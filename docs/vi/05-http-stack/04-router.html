@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Router Design</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/05-http-stack/04-router.html">English</a></header>
+<main>
+<h1 id="router-design">Router Design</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="chiến-lược-matching">Chiến lược matching</h3>
+<p>Quét tuyến tính một <code>Vec&lt;Route&gt;</code> là O(n) mỗi request
+nhưng dễ implement và ổn với vài route. Một router dạng radix/trie (thứ
+mà hầu hết router Rust production — <code>matchit</code>, router của
+axum — dùng) chia sẻ các tiền tố path chung trong một cây nên lookup xấp
+xỉ O(độ dài path), và xử lý được path parameter
+(<code>/users/:id</code>) cùng wildcard mà không tốn chi phí
+backtracking như regex.</p>
+<p>Bản thân các cấu trúc dữ liệu này nằm ở <a href="../13-algorithms/trie.html"><code>13-algorithms/trie.md</code></a>
+(matching tiền tố theo segment) và <a href="../13-algorithms/radix-tree.html"><code>13-algorithms/radix-tree.md</code></a>
+(dạng nén mà router production thực sự ship, bao gồm cả phần khó là tách
+longest-common-prefix khi insert). Đọc hai file đó để biết cách
+implement; file này nói về những gì một <em>proxy</em> cần thêm trên nền
+chúng.</p>
+<h3
+id="normalize-path-trước-khi-match-nếu-không-bạn-có-một-bug-bảo-mật">Normalize
+path trước khi match, nếu không bạn có một bug bảo mật</h3>
+<p>Đây là điều quan trọng nhất trong file này, và nó không hiển nhiên:
+path bạn dùng để match và path mà upstream cuối cùng resolve phải là
+cùng một path, nếu không attacker sống trong sự khác biệt đó.</p>
+<p>Hãy hình dung một proxy cấu hình để block <code>/admin</code> và cho
+phép <code>/public/*</code>. Một request tới
+<code>/public/../admin</code> match <code>/public/*</code> theo cách so
+khớp segment ngây thơ — và một upstream normalize <code>..</code> trước
+khi serve sẽ trả về <code>/admin</code>. Quyết định routing của proxy và
+cách diễn giải của upstream không khớp nhau, và access control là nạn
+nhân. Đây là cùng họ parser-differential như <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>,
+áp dụng cho path thay vì framing.</p>
+<p>Các biến thể cần xử lý, tất cả đều đã từng gây ra bypass thật:</p>
+<ul>
+<li><strong>Dot segment</strong>: <code>/a/../b</code>,
+<code>/a/./b</code> — resolve chúng trước khi match.</li>
+<li><strong>Ký tự phân tách đã encode</strong>: <code>%2f</code> là
+<code>/</code> sau khi decode. Quyết định rõ ràng xem một slash đã
+encode có được coi là path separator hay không (hầu hết upstream nói có,
+hầu hết router ngây thơ nói không) và reject thay vì đoán nếu không
+chắc.</li>
+<li><strong>Double-encoding</strong>: <code>%252e%252e%252f</code> —
+decode tới một độ sâu cố định, có ghi rõ, khớp với những gì upstream của
+bạn làm (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>
+có cùng thảo luận này).</li>
+<li><strong>Slash trùng lặp</strong>: <code>//admin</code> so với
+<code>/admin</code> — gộp chúng lại.</li>
+<li><strong>Trailing slash</strong>: <code>/admin/</code> so với
+<code>/admin</code>. Chọn một dạng canonical và redirect dạng kia thay
+vì đăng ký cả hai.</li>
+<li><strong>Chữ hoa/thường</strong>: path phân biệt hoa thường trong
+HTTP và trên filesystem Linux, nhưng không phải trên macOS/Windows — một
+upstream chạy trên filesystem không phân biệt hoa thường sẽ serve
+<code>/ADMIN</code> cho một rule viết là <code>/admin</code>.</li>
+</ul>
+<p>Quy tắc: normalize một lần, sớm, thành một dạng canonical; route trên
+dạng đó; và forward <em>đúng dạng đó</em> lên upstream thay vì byte gốc,
+để không còn cách diễn giải thứ hai nào có thể bất đồng.</p>
+<h3 id="path-parameter--precedence">Path parameter &amp; precedence</h3>
+<p>Khi cả <code>/users/:id</code> lẫn <code>/users/me</code> đều có thể
+match <code>/users/me</code>, router cần một quy tắc precedence tất định
+— segment tĩnh thắng segment tham số thắng wildcard. Làm sai chỗ này
+nghĩa là kết quả match trở nên phụ thuộc vào thứ tự đăng ký, một nguồn
+bug tinh vi khi bảng route lớn dần.</p>
+<p>Gotcha: phát hiện xung đột thật sự ở <em>thời điểm đăng ký</em>,
+không phải thời điểm match. Hai route không bao giờ phân biệt được (cùng
+một pattern đăng ký hai lần, hoặc <code>/a/:x</code> và
+<code>/a/:y</code>) là một lỗi cấu hình, và fail ngay lúc khởi động —
+hoặc lúc reload config, giữ nguyên bảng cũ đang chạy (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+— tốt hơn là âm thầm chọn một cái và để lại một endpoint không bao giờ
+với tới được.</p>
+<h3 id="method-dispatch">Method dispatch</h3>
+<p>Routing là hai chiều: path <em>và</em> method. Một bug phổ biến là
+match được path và trả về 404 thay vì 405 (Method Not Allowed) khi path
+tồn tại nhưng method thì không — proxy và API được kỳ vọng phân biệt hai
+cái này.</p>
+<p>Hai trường hợp mà mô hình hai chiều thường bỏ sót:</p>
+<ul>
+<li><strong><code>HEAD</code> phải hoạt động ở bất cứ đâu
+<code>GET</code> hoạt động.</strong> RFC 9110 định nghĩa
+<code>HEAD</code> là <code>GET</code> không có body. Một router yêu cầu
+đăng ký <code>HEAD</code> rõ ràng sẽ trả 405 cho một request hoàn toàn
+hợp lệ, và các công cụ monitoring dùng <code>HEAD</code> liên tục.</li>
+<li><strong><code>OPTIONS</code></strong> là một CORS preflight, và
+browser gửi nó <em>không kèm</em> credential trước request thật. Nếu
+proxy áp auth (<a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>)
+lên preflight, mọi lời gọi cross-origin từ browser sẽ fail theo kiểu
+trông giống CORS misconfiguration nhưng thực ra là bug thứ tự auth.</li>
+</ul>
+<p>Gotcha: response 405 phải kèm một header <code>Allow</code> liệt kê
+các method thực sự match. Đây là yêu cầu của spec và là thứ khiến sự
+khác biệt có thể debug được.</p>
+<h3 id="routing-trên-nhiều-hơn-chỉ-path">Routing trên nhiều hơn chỉ
+path</h3>
+<p>Một proxy route trên toàn bộ request, không chỉ path:
+<code>Host</code> (xem <a href="12-vhost-routing.html"><code>05-http-stack/12-vhost-routing.md</code></a>),
+header tùy ý (canary routing theo <code>X-Version</code>, <a href="../09-architecture/06-canary-deploy.html"><code>09-architecture/06-canary-deploy.md</code></a>),
+đôi khi weight cho traffic splitting.</p>
+<p>Gotcha: <code>Host</code> không phải một thứ duy nhất. Trong HTTP/1.1
+nó là header <code>Host</code>; trong HTTP/2 và HTTP/3 nó là
+pseudo-header <code>:authority</code>; và dưới TLS còn có tên SNI từ
+handshake (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>),
+thứ mà client chọn <em>trước khi</em> gửi bất kỳ cái nào trong số đó.
+Chúng đều có thể bất đồng — một attacker connect với SNI
+<code>public.example.com</code> rồi gửi
+<code>Host: admin.internal</code>. Quyết định cái nào là authoritative
+cho routing, validate rằng các cái còn lại khớp với nó, và reject
+request khi chúng không khớp.</p>
+<h3
+id="middleware-như-một-phép-hợp-thành-không-phải-một-trường-hợp-đặc-biệt">Middleware
+như một phép hợp thành, không phải một trường hợp đặc biệt</h3>
+<p>Hãy nghĩ một route handler như một
+<code>tower::Service&lt;Request&gt; -&gt; Response</code>. Middleware
+(auth, rate limiting, logging) chỉ là một <code>Service</code> khác bọc
+lấy cái bên trong — đây là lý do <a href="../07-security/01-auth.html"><code>07-security/01-auth.md</code></a>
+và <a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+cắm vào cùng một abstraction router thay vì bị gắn thêm riêng lẻ.</p>
+<pre class="rust"><code>// sketch: router as a Vec of (matcher, handler), method-aware
+struct Route {
+    method: Method,
+    matcher: PathMatcher, // static segments + :param + wildcard
+    handler: Handler,
+}</code></pre>
+<p>Câu hỏi về thứ tự theo sau đó: middleware phải chạy <em>trước</em>
+routing (connection limit, IP filtering — bạn không thể route trước) so
+với middleware cần route đã tồn tại (auth policy theo từng route, rate
+limit theo từng route). Sự phân chia đó là cấu trúc thật của pipeline,
+và <a href="../09-architecture/01-components.html"><code>09-architecture/01-components.md</code></a>
+là nơi nó được thiết kế.</p>
+<h3 id="routing-trong-reverse-proxy-so-với-api-server">Routing trong
+reverse proxy so với API server</h3>
+<p>Một API server route tới một handler function; một reverse proxy (<a href="../06-proxy/00-README.html"><code>06-proxy/</code></a>) route tới một
+<em>upstream pool</em> — "handler" là "forward request này tới load
+balancer của service X". Logic matching (path prefix, host header,
+routing theo header) là cùng một bài toán, chỉ khác hành động cuối
+cùng.</p>
+<p>Một hệ quả riêng cho trường hợp proxy: bảng route thay đổi lúc
+runtime (<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>,
+<a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>)
+trong khi request đang bay. Xây bảng như một cấu trúc immutable được
+swap atomic (<code>arc_swap</code>, như trong <a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>)
+thay vì một cấu trúc bị mutate dưới lock — routing nằm trên hot path của
+mọi request, và nó không bao giờ nên chờ một lần cập nhật config.</p>
+<p>Gotcha: quyết định router làm gì với prefix đã match khi forward.
+Strip nó đi (<code>/api/v1/users</code> → <code>/users</code> phía
+upstream) là phổ biến và là một chỗ thứ hai nơi path proxy match và path
+upstream thấy khác nhau — áp cùng kỷ luật như phần normalization, và làm
+việc rewrite rõ ràng theo từng route thay vì ngầm.</p>
+<h2 id="practice">Practice</h2>
+<p>Làm theo thứ tự này.</p>
+<ol type="1">
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/03-router"><code>labs/03-router</code></a>, implement
+một route matcher tuyến tính (method + path chính xác) nối vào hyper
+handler. <strong>Done when</strong> hai path khác nhau route tới hai
+handler khác nhau.</li>
+<li>Viết các test path-confusion trước khi thêm normalization: request
+<code>/public/../admin</code>, <code>//admin</code>,
+<code>/admin/</code>, <code>/%2e%2e/admin</code>, và
+<code>/pub%2f../admin</code> nhắm vào một router cho phép
+<code>/public/*</code> và block <code>/admin</code>. <strong>Done
+when</strong> bạn xác nhận ít nhất một trong số đó chạm tới route bị
+block — bạn cần một baseline đang fail.</li>
+<li>Thêm path normalization (resolve dot-segment, gộp slash, độ sâu
+decode có ghi rõ, trailing slash canonical) áp trước khi match
+<em>và</em> dùng cho path được forward. <strong>Done when</strong> mọi
+test ở bước 2 đều bị block, và upstream nhận được path đã
+normalize.</li>
+<li>Thêm path parameter và wildcard với precedence rõ ràng, và phát hiện
+xung đột lúc đăng ký. <strong>Done when</strong> <code>/users/me</code>
+thắng <code>/users/:id</code> bất kể thứ tự đăng ký, và đăng ký một cặp
+thật sự mơ hồ fail ngay lúc khởi động.</li>
+<li>Thêm method dispatch với 404 và 405 đúng cùng header
+<code>Allow</code>, cộng với <code>HEAD</code> fallback về route
+<code>GET</code> và <code>OPTIONS</code> bỏ qua auth. <strong>Done
+when</strong> <code>HEAD</code> trên một route chỉ có <code>GET</code>
+trả về 200 không body, và một CORS preflight thành công mà không cần
+credential.</li>
+<li>Thay router tuyến tính bằng radix tree từ <a href="../13-algorithms/radix-tree.html"><code>13-algorithms/radix-tree.md</code></a>.
+<strong>Done when</strong> toàn bộ test suite pass không đổi và latency
+lookup phẳng từ 10 tới 1000 route.</li>
+<li>Refactor handler đứng sau một trait kiểu <code>Service</code> và
+thêm middleware logging. <strong>Done when</strong> cùng một middleware
+bọc được cả một handler nội bộ và (về sau) một route proxy mà không cần
+sửa đổi.</li>
+<li>Thêm validate tính nhất quán
+<code>Host</code>/<code>:authority</code>/SNI. <strong>Done
+when</strong> một request có <code>Host</code> bất đồng với SNI bị
+reject, và bạn có thể nói rõ nguồn nào router của bạn coi là
+authoritative.</li>
+<li>Khi tới <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>,
+làm cho một route đã match resolve tới một tên upstream pool, với việc
+rewrite prefix theo từng route rõ ràng, và swap bảng atomic khi reload.
+<strong>Done when</strong> một lần reload bảng route dưới tải đồng thời
+tạo ra zero request bị rớt hoặc route sai.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="03-hop-by-hop-headers.html"><code>05-http-stack/03-hop-by-hop-headers.md</code></a>
+· <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="05-keepalive.html"><code>05-http-stack/05-keepalive.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

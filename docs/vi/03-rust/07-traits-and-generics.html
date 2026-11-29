@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traits and Generics</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/03-rust/07-traits-and-generics.html">English</a></header>
+<main>
+<h1 id="traits-and-generics">Traits and Generics</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3
+id="static-dispatch-generics-vs-dynamic-dispatch-trait-object">Static
+dispatch (generics) vs dynamic dispatch (trait object)</h3>
+<p>Một hàm generic được monomorphize: compiler sinh ra một bản chuyên
+biệt cho từng type cụ thể được dùng ở mỗi call site. Cách này không tốn
+chi phí lúc chạy và inline được hoàn toàn, nhưng đổi lại là code bloat
+(binary lớn dần theo số lần instantiate). Một lời gọi
+<code>dyn Trait</code> đi qua vtable. Chỉ có một bản code được compile,
+dù có bao nhiêu concrete type implement trait đó. Nhưng lời gọi không
+inline được qua lớp gián tiếp của vtable, và trait phải object-safe.</p>
+<pre class="rust"><code>trait LoadBalancer {
+    fn pick(&amp;self, key: &amp;str) -&gt; usize;
+}
+
+fn route_generic&lt;T: LoadBalancer&gt;(lb: &amp;T, key: &amp;str) -&gt; usize { lb.pick(key) } // monomorphized per T
+fn route_dyn(lb: &amp;dyn LoadBalancer, key: &amp;str) -&gt; usize { lb.pick(key) }       // one vtable call</code></pre>
+<p>Gotcha: một plugin system (<a href="../09-architecture/02-plugin.html"><code>09-architecture/02-plugin.md</code></a>)
+hoặc một chiến lược load-balancing chọn từ config lúc khởi động gần như
+luôn cần <code>Box&lt;dyn Trait&gt;</code>. Concrete type chỉ được biết
+lúc chạy, nên generics không diễn đạt được lựa chọn đó.</p>
+<h3 id="trait-bound-và-where-clause">Trait bound và where clause</h3>
+<p><code>T: Send + Sync + 'static</code> xuất hiện liên tục quanh
+<code>tokio::spawn</code>. Future được spawn phải là <code>Send</code>
+để di chuyển giữa các worker thread, và phải là <code>'static</code> vì
+task có thể sống lâu hơn stack frame đã spawn nó. <code>where</code>
+clause chỉ tồn tại để dễ đọc khi bound trở nên dài.</p>
+<pre class="rust"><code>fn spawn_handler&lt;F&gt;(fut: F) where F: std::future::Future&lt;Output = ()&gt; + Send + &#39;static {
+    tokio::spawn(fut);
+}</code></pre>
+<p>Gotcha: nếu một async fn giữ một giá trị không phải <code>Send</code>
+(một <code>Rc</code>, hoặc một <code>MutexGuard</code> của
+<code>std::sync::Mutex</code> giữ qua <code>.await</code>) qua một điểm
+suspension, future sinh ra sẽ không phải <code>Send</code>. Lỗi chỉ hiện
+ở chỗ gọi <code>tokio::spawn</code>, thường cách xa nguyên nhân thật.
+Hãy liên hệ với phần desugaring trong <a href="05-async.html"><code>03-rust/05-async.md</code></a>: các field của
+future được sinh ra chính là những gì còn sống qua mỗi
+<code>.await</code>, nên chỉ cần một giá trị không phải
+<code>Send</code> ở bất kỳ đâu trong tập đó là cả future "nhiễm"
+theo.</p>
+<h3 id="associated-type-vs-generic-parameter">Associated type vs generic
+parameter</h3>
+<p>Dùng associated type (như <code>Iterator::Item</code>) khi mỗi
+implementor chỉ có đúng một output type hợp lý. Dùng generic parameter
+khi một type thật sự implement trait theo nhiều cách, ứng với các type
+argument khác nhau (như <code>From&lt;T&gt;</code> với nhiều
+<code>T</code>).</p>
+<pre class="rust"><code>trait UpstreamPool {
+    type Conn;
+    fn acquire(&amp;self) -&gt; Self::Conn;
+}</code></pre>
+<h3 id="blanket-impl-và-orphan-rule">Blanket impl và orphan rule</h3>
+<p>Orphan rule: bạn chỉ được <code>impl</code> một trait cho một type
+nếu bạn sở hữu trait đó hoặc type đó. Luật này ngăn hai crate viết hai
+impl xung đột nhau cho cùng một type ngoại lai. Khi cần "thêm method"
+cho một type không thuộc về mình, cách thực tế là extension trait: tự
+định nghĩa một trait, rồi blanket-impl nó cho mọi type thỏa một bound mà
+bạn <em>có thể</em> tham chiếu.</p>
+<pre class="rust"><code>trait ResponseExt {
+    fn is_upstream_error(&amp;self) -&gt; bool;
+}
+impl ResponseExt for http::Response&lt;hyper::body::Incoming&gt; {
+    fn is_upstream_error(&amp;self) -&gt; bool { self.status().is_server_error() }
+}</code></pre>
+<h3 id="object-safety">Object safety</h3>
+<p>Không phải trait nào cũng <code>dyn</code>-dispatch được. Một method
+có generic type parameter, hoặc trả về <code>Self</code> theo giá trị,
+sẽ phá object safety, vì vtable không thể được dựng nếu không biết
+concrete type tại call site. Method của <code>dyn Trait</code> bị giới
+hạn ở receiver
+<code>&amp;self</code>/<code>&amp;mut self</code>/<code>Box&lt;Self&gt;</code>
+và không có generics. Đây là kiểm tra lúc compile, không phải chuyện sở
+thích về style.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Viết cả bản generic lẫn bản <code>dyn Trait</code> cho một hàm
+load-balancer <code>pick(&amp;self, key: &amp;str) -&gt; usize</code>.
+Build cả hai ở chế độ release rồi so sánh kích thước binary
+(<code>cargo bloat</code> hoặc <code>size</code> thông thường) để thấy
+chi phí của monomorphization.</li>
+<li>Chủ động viết một async fn giữ một
+<code>Rc&lt;RefCell&lt;_&gt;&gt;</code> qua một <code>.await</code>, thử
+<code>tokio::spawn</code> nó, và đọc lỗi compiler đủ kỹ để chỉ ra chính
+xác bound nào bị fail.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/06-load-balancer"><code>labs/06-load-balancer</code></a>,
+định nghĩa một trait <code>LoadBalancer</code> và implement nó cho các
+chiến lược round-robin, least-conn và consistent-hash. Chọn chiến lược
+cụ thể lúc chạy từ một chuỗi config, qua
+<code>Box&lt;dyn LoadBalancer&gt;</code>.</li>
+<li>Viết một extension trait cho một type bạn không sở hữu (ví dụ
+<code>http::HeaderMap</code>), rồi giải thích vì sao orphan rule sẽ chặn
+việc implement trực tiếp một trait ngoại lai lên type đó.</li>
+<li>Thêm một generic method vào một trait rồi thử dùng nó như
+<code>dyn Trait</code>. Đọc lỗi object-safety và xác định chính xác nó
+vi phạm quy tắc nào.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="06-pin.html"><code>03-rust/06-pin.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="08-error-handling.html"><code>03-rust/08-error-handling.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

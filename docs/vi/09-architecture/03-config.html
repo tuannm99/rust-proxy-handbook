@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Config Reload</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/09-architecture/03-config.html">English</a></header>
+<main>
+<h1 id="config-reload">Config Reload</h1>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="vì-sao-cứ-restart-process-đi-là-chưa-đủ">Vì sao "cứ restart
+process đi" là chưa đủ</h3>
+<p>Một L7 proxy production đang phục vụ traffic thật; một thay đổi
+config (upstream mới, rate limit cập nhật) đòi hỏi restart nghĩa là rớt
+connection cho mọi request in-flight. Hot reload nghĩa là: load config
+mới, validate nó, swap nó vào nguyên tử cho các request mới, trong khi
+các request hiện có tiếp tục chạy với config chúng đã bắt đầu (hoặc với
+config mới, nếu field đó không ảnh hưởng tới request in-flight).</p>
+<h3 id="sighup-như-trigger-reload">SIGHUP như trigger reload</h3>
+<p>Quy ước Unix (nginx, hầu hết daemon) là: <code>SIGHUP</code> =
+"reload config," <code>SIGTERM</code> = "shutdown gracefully" (xem <a href="../02-linux/17-signals.html"><code>02-linux/17-signals.md</code></a>,
+<a href="04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>).
+Listen nó bằng
+<code>tokio::signal::unix::signal(SignalKind::hangup())</code> thay vì
+blocking signal handling — điều này giữ reload async và không gây gián
+đoạn I/O in-flight.</p>
+<pre class="rust"><code>use tokio::signal::unix::{signal, SignalKind};
+
+let mut hangup = signal(SignalKind::hangup())?;
+tokio::spawn(async move {
+    loop {
+        hangup.recv().await;
+        match load_and_validate_config().await {
+            Ok(new_cfg) =&gt; config_store.swap(new_cfg),
+            Err(e) =&gt; tracing::error!(error = %e, &quot;config reload rejected, keeping old config&quot;),
+        }
+    }
+});</code></pre>
+<p>Gotcha: trigger thay thế — theo dõi file với
+<code>inotify</code>/<code>notify</code> — có một race mà
+<code>SIGHUP</code> không có. Một editor hoặc deploy tool ghi file tại
+chỗ kích hoạt một event khi việc ghi <em>bắt đầu</em>, nên bạn đọc một
+config bị cắt cụt, ghi dở, và reject một thay đổi thực ra hoàn toàn ổn.
+Yêu cầu writer làm một atomic rename (ghi vào một file tạm, rồi
+<code>rename()</code> đè lên đích) sửa được nó, vì rename là nguyên tử
+và watcher chỉ thấy file hoàn chỉnh — nhưng giờ bạn phụ thuộc vào mọi
+tool đụng vào file đó cư xử đúng. <code>SIGHUP</code> đặt quyết định
+"tôi đã ghi xong" đúng chỗ nó thuộc về: người viết.</p>
+<p>Gotcha: trong một container, có thể không có ai để gửi
+<code>SIGHUP</code>. Cập nhật Kubernetes ConfigMap xuất hiện như một lần
+swap symlink trong volume được mount, nên theo dõi file (với race ghi-dở
+đã được xử lý — swap <em>là</em> nguyên tử ở đó) thường là trigger duy
+nhất có sẵn. Hỗ trợ cả hai.</p>
+<h3 id="luôn-validate-trước-khi-swap">Luôn validate trước khi swap</h3>
+<p>Không bao giờ apply một config chưa được parse và validate đầy đủ
+(địa chỉ upstream resolve được, cặp cert/key TLS khớp nhau, không có
+route trùng) — một lần reload tồi nên log một lỗi và tiếp tục phục vụ
+traffic trên config biết-là-tốt gần nhất, không crash hay phục vụ các
+route hỏng. Đây là tính chất reliability quan trọng nhất của config
+reload: <strong>reload thất bại phải là một no-op, không phải một
+outage.</strong></p>
+<p>"Đã validate" phải có nghĩa nhiều hơn "đã parse." Các kiểm tra thực
+sự bắt được sự cố thật là những cái thử các side effect:</p>
+<ul>
+<li><strong>Certificate và key thực sự load và khớp nhau</strong> (<a href="../01-network/19-tls.html"><code>01-network/19-tls.md</code></a>) —
+một lỗi gõ path hay một cặp không khớp là một outage toàn phần cho vhost
+đó.</li>
+<li><strong>Route không xung đột</strong> (<a href="../05-http-stack/04-router.html"><code>05-http-stack/04-router.md</code></a>)
+— hai rule không bao giờ phân biệt được nghĩa là một endpoint âm thầm
+biến mất.</li>
+<li><strong>Upstream pool được tham chiếu tồn tại</strong> — một route
+trỏ tới một tên pool chưa được định nghĩa nên fail validation, không
+phải 502 lúc request.</li>
+<li><strong>Listener mới thực sự bind được</strong> — nếu config đổi một
+port, phát hiện nó đã bị dùng <em>sau khi</em> bạn đã đóng listener cũ
+là một outage bạn tự gây ra.</li>
+</ul>
+<p>Cái cuối cùng là lý do một cài đặt thật có hai giai đoạn:
+<em>prepare</em> mọi thứ có thể fail (parse, load cert, bind socket mới)
+vào một object dàn dựng, và chỉ sau đó <em>commit</em> bằng cách swap
+con trỏ. Bất cứ thứ gì fail trong lúc prepare để lại config đang chạy
+hoàn toàn không bị đụng tới.</p>
+<p>Gotcha: validation chạm vào mạng (resolve DNS upstream, connection để
+kiểm tra liveness) khiến reload fail khi một <em>dependency</em> down,
+đó là vấn đề fail-static từ <a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>
+mặc bộ đồ khác. Validate cú pháp và tính nhất quán nội bộ một cách
+nghiêm ngặt; coi một upstream không resolve được là vấn đề của health
+check, không phải lý do để reject một config nếu không thì hợp lệ.</p>
+<h3 id="không-phải-mọi-thứ-đều-hot-reload-được">Không phải mọi thứ đều
+hot-reload được</h3>
+<p>Hãy rõ ràng, ngay trong tài liệu của chính config, về field nào có
+hiệu lực khi reload và field nào cần restart. Cách chia thường gặp:</p>
+<ul>
+<li><strong>Reload được</strong>: danh sách upstream, route, rate limit,
+rule WAF, log level, timeout cho request mới.</li>
+<li><strong>Cần một listener mới (hoặc restart)</strong>: bind
+address/port, phiên bản protocol TLS và cấu hình cipher, số worker
+thread.</li>
+</ul>
+<p>Gotcha: âm thầm bỏ qua một field không-reload-được đã thay đổi còn tệ
+hơn reject nó. Một operator sửa listen port, gửi <code>SIGHUP</code>,
+thấy "reload thành công," và phát hiện port cũ vẫn đang phục vụ đã bị
+đánh lừa một cách chủ động. Hoặc apply nó (rebind, thứ <a href="05-rolling-restart.html"><code>09-architecture/05-rolling-restart.md</code></a>
+xử lý đúng cách), hoặc fail reload với một thông báo nêu tên field.</p>
+<h3 id="biểu-diễn-config-hiện-tại-cho-các-reader-đồng-thời">Biểu diễn
+"config hiện tại" cho các reader đồng thời</h3>
+<p>Các request đang được xử lý đồng thời trong khi một reload có thể xảy
+ra; dùng <code>arc_swap::ArcSwap&lt;Config&gt;</code> (hoặc
+<code>tokio::sync::watch</code>) để reader nhận một snapshot nhất quán
+mà không lock ở mỗi request, và bản thân việc swap là một cập nhật con
+trỏ nguyên tử duy nhất.</p>
+<pre class="rust"><code>use arc_swap::ArcSwap;
+use std::sync::Arc;
+
+static CONFIG: once_cell::sync::Lazy&lt;ArcSwap&lt;Config&gt;&gt; =
+    once_cell::sync::Lazy::new(|| ArcSwap::from_pointee(Config::default()));
+
+// reader (hot path): CONFIG.load() -&gt; Arc&lt;Config&gt;, cheap, lock-free
+// writer (reload):   CONFIG.store(Arc::new(new_config))</code></pre>
+<p>Gotcha: <code>ArcSwap</code> đảm bảo mỗi <code>load()</code> trả về
+một snapshot nhất quán — nó <strong>không</strong> đảm bảo hai lệnh gọi
+<code>load()</code> trả về <em>cùng</em> một snapshot. Một request load
+config để chọn một upstream pool và load lại nó để đọc timeout của pool
+đó có thể vắt ngang qua một lần reload và trộn các field từ hai config
+khác nhau. Load <strong>một lần</strong> ở đầu request, giữ
+<code>Arc</code> cho suốt thời gian sống của nó, và truyền nó xuống
+pipeline (các extension của <a href="01-components.html"><code>09-architecture/01-components.md</code></a>).
+Bug này hiếm, hoàn toàn không tất định, và về cơ bản không debug được
+sau khi xảy ra.</p>
+<p>Gotcha: giữ <code>Arc</code> đó cho suốt thời gian sống của request
+cũng là thứ giữ config cũ sống trong khi các request in-flight dùng nó —
+bộ nhớ được giải phóng khi request cuối cùng giữ nó hoàn thành, đó chính
+xác là drain do refcount quyết định từ <a href="../06-proxy/07-service-discovery.html"><code>06-proxy/07-service-discovery.md</code></a>.
+Một request streaming sống lâu pin một phiên bản config; điều đó đúng,
+và đáng biết khi bạn thắc mắc vì sao một config cũ chưa bị drop.</p>
+<h3 id="bí-mật-không-thuộc-về-file-config">Bí mật không thuộc về file
+config</h3>
+<p>Config được đọc từ đĩa, được log lúc reload, dump ra ở debug output,
+và thường bị commit vào một repository do vô ý. Giữ credential (auth
+upstream, key ký JWT) trong biến môi trường hoặc một secrets store được
+tham chiếu <em>theo tên</em> từ config, và bọc chúng trong một newtype
+tự redact (<a href="../08-observability/01-logging.html"><code>08-observability/01-logging.md</code></a>)
+để <code>{:?}</code> trên config không thể làm lộ chúng.</p>
+<p>Gotcha: log config lúc reload thực sự hữu ích để audit những gì đã
+thay đổi. Log một <strong>hash hoặc version</strong>, cộng với một diff
+có cấu trúc của các field không phải bí mật — không bao giờ log cả
+struct.</p>
+<h3 id="config-có-version-cho-rollback">Config có version cho
+rollback</h3>
+<p>Giữ N config hợp lệ gần nhất (hoặc ít nhất là cái gần nhất) để một
+operator có thể rollback ngay lập tức nếu một config hợp cú pháp nhưng
+sai về logic gây ra tỷ lệ lỗi tăng cao — gắn quyết định rollback với các
+metric tỷ lệ lỗi từ <a href="06-canary-deploy.html"><code>09-architecture/06-canary-deploy.md</code></a>/<a href="../08-observability/02-metrics.html"><code>08-observability/02-metrics.md</code></a>.</p>
+<p>Gotcha: một lần reload <em>thành công</em> rồi mới làm suy giảm
+traffic là trường hợp nguy hiểm, vì không gì cảnh báo cả — validation đã
+pass. Hãy phát ra một version/hash config dưới dạng metric label hoặc
+gauge, để dashboard có thể đối chiếu "tỷ lệ lỗi tăng" với "config đổi
+lúc này". Hãy alert trên các lần reload <em>thất bại</em> như một ticket
+(<a href="../08-observability/06-alerting.html"><code>08-observability/06-alerting.md</code></a>).
+Một proxy cứ chạy vui vẻ trên config cũ trong khi mọi lần reload đều
+fail là một sự lệch pha thầm lặng và ngày càng lớn so với những gì
+operator tin là đang được deploy.</p>
+<h2 id="practice">Practice</h2>
+<p>Xây theo thứ tự.</p>
+<ol type="1">
+<li>Làm bước 1-5 trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/13-hot-reload"><code>labs/13-hot-reload</code></a>, rồi
+lặp lại trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>. Định nghĩa
+một struct <code>Config</code> với <code>serde</code> +
+<code>toml</code> (upstream, route, rate limit, path TLS). <strong>Done
+when</strong> nó load lúc khởi động đứng sau một <code>ArcSwap</code> và
+các handler đọc qua <code>.load()</code>.</li>
+<li>Load config đúng một lần mỗi request và truyền <code>Arc</code>
+xuống pipeline. <strong>Done when</strong> một test reload liên tục dưới
+load đồng thời không thể tạo ra một request thấy hai phiên bản config
+khác nhau — đưa version vào span của request để chứng minh điều đó.</li>
+<li>Thêm một handler <code>SIGHUP</code> với prepare/commit hai giai
+đoạn: parse, validate xung đột route, load và khớp cert/key, bind mọi
+listener mới — tất cả trước khi swap. <strong>Done when</strong> mỗi
+failure mode để lại config cũ đang phục vụ.</li>
+<li>Viết các test âm tính. <strong>Done when</strong> một route trùng,
+một cặp cert/key không khớp, một route tham chiếu một upstream pool chưa
+định nghĩa, và một port đã bị dùng đều tạo ra một rejection được log và
+zero thay đổi hành vi.</li>
+<li>Thêm theo dõi file như một trigger thứ hai, xử lý race ghi-dở.
+<strong>Done when</strong> một <code>cp</code> ghi tại chỗ không kích
+hoạt một rejection giả, và một atomic rename có kích hoạt một
+reload.</li>
+<li>Phân loại mọi field là reload-được hay không, và reject thay đổi với
+các field không-reload-được kèm một thông báo nêu tên field.
+<strong>Done when</strong> sửa listen port tạo ra một failure rõ ràng
+thay vì một thành công gây hiểu lầm.</li>
+<li>Chuyển bí mật ra khỏi file và bọc chúng trong một newtype tự redact.
+<strong>Done when</strong> <code>{:?}</code> trên config đã load không
+in ra bí mật nào và dòng log reload chứa một hash config cộng một diff
+không-bí-mật.</li>
+<li>Phát ra version config như một metric và alert trên reload thất bại.
+<strong>Done when</strong> một dashboard có thể tương quan một thay đổi
+tỷ lệ lỗi với đúng lần reload gây ra nó, và các lần reload thất bại thầm
+lặng lặp lại tạo ra một ticket.</li>
+<li>Giữ N config hợp lệ gần nhất với một đường rollback. <strong>Done
+when</strong> một lệnh operator revert về phiên bản trước mà không cần
+restart và không rớt request in-flight.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Trước: <a href="02-plugin.html"><code>09-architecture/02-plugin.md</code></a> · <a href="00-README.html">Mục lục</a> · Tiếp theo: <a href="04-graceful-shutdown.html"><code>09-architecture/04-graceful-shutdown.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

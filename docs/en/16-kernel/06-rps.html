@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RPS (Receive Packet Steering)</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/16-kernel/06-rps.html">Tiếng Việt</a></header>
+<main>
+<h1 id="rps-receive-packet-steering">RPS (Receive Packet Steering)</h1>
+<p><a href="05-rss.html"><code>16-kernel/05-rss.md</code></a> covers
+spreading packet processing across cores in hardware. RPS is the
+kernel's software equivalent, for NICs that don't give you enough
+hardware queues to do it there — common on cloud VMs with single-queue
+virtio-net interfaces.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-same-goal-moved-into-software">The same goal, moved into
+software</h3>
+<p>Once a packet arrives on whatever queue/core the NIC (or its single
+queue) delivered it to, RPS computes a hash over the packet headers —
+conceptually the same 5-tuple hash RSS uses — and, if it selects a
+<em>different</em> core than the one currently processing the packet,
+sends an inter-processor interrupt (IPI) to steer the rest of that
+packet's processing there. It solves the same "spread load across cores"
+problem as RSS, but after the fact and in software, which costs an IPI
+that hardware RSS avoids entirely.</p>
+<h3 id="rfs-steering-toward-the-consuming-application-thread">RFS:
+steering toward the consuming application thread</h3>
+<p>RPS's hash-based steering doesn't know or care which core the
+<em>application</em> thread reading the socket is actually running on —
+it can steer packet processing to a core, and then have the application
+thread (on a different core) pick up the data anyway, losing the
+cache-locality benefit steering was meant to provide. <strong>Receive
+Flow Steering (RFS)</strong> refines this by tracking, per flow, which
+CPU last called <code>recvmsg</code> for it, and steering that flow's
+future packets there instead of by hash alone — better alignment with
+where the data will actually be consumed, at the cost of maintaining a
+flow table.</p>
+<h3 id="configuring-it">Configuring it</h3>
+<pre><code># per receive-queue bitmap of CPUs eligible for RPS steering
+echo f &gt; /sys/class/net/eth0/queues/rx-0/rps_cpus   # CPUs 0-3
+
+# RFS: size of the global and per-queue flow tables
+echo 32768 &gt; /proc/sys/net/core/rps_sock_flow_entries
+echo 2048 &gt; /sys/class/net/eth0/queues/rx-0/rps_flow_cnt</code></pre>
+<h3 id="when-it-actually-matters-for-a-proxy">When it actually matters
+for a proxy</h3>
+<p>Check <code>ethtool -l</code> first (per <a href="05-rss.html"><code>16-kernel/05-rss.md</code></a>'s exercise): if
+the NIC already exposes multiple hardware queues with RSS properly
+spread across cores, RPS adds IPI overhead for no benefit — it's a
+fallback for when hardware steering isn't available or isn't sufficient
+(a single-queue virtio-net NIC is the common real case in cloud
+environments), not a strict upgrade over RSS.</p>
+<h3 id="gotcha-the-ipi-cost-can-become-its-own-bottleneck">Gotcha: the
+IPI cost can become its own bottleneck</h3>
+<p>At very high packet rates on a many-core machine, the inter-processor
+interrupts RPS issues to steer packets are themselves not free — enough
+of them can consume a meaningful fraction of a core, especially if
+steering targets are spread thinly across many cores each handling a
+small amount of traffic. Measure whether enabling RPS actually improves
+throughput/latency for your traffic pattern rather than assuming "spread
+across more cores" is unconditionally better; sometimes it just moves
+the bottleneck from "one core doing everything" to "every core spending
+cycles on IPIs."</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Confirm via <code>ethtool -l</code> that your test system's NIC
+exposes only one (or few) hardware queues — the scenario RPS is actually
+for.</li>
+<li>Enable RPS by setting <code>rps_cpus</code> for the receive queue,
+and RFS via the flow-table sysctls above.</li>
+<li>Drive sustained load at <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>
+and compare per-core CPU distribution and throughput/latency with RPS on
+versus off.</li>
+<li>If you have access to a multi-queue NIC from <a href="05-rss.html"><code>16-kernel/05-rss.md</code></a>'s exercise,
+compare RPS's achieved core distribution and overhead against RSS's
+hardware-based result on the same workload.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="05-rss.html"><code>16-kernel/05-rss.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="07-scheduler.html"><code>16-kernel/07-scheduler.md</code></a> →</p>
+
+</main>
+</body>
+</html>

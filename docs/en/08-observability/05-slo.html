@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLIs, SLOs, and Error Budgets</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/08-observability/05-slo.html">Tiếng Việt</a></header>
+<main>
+<h1 id="slis-slos-and-error-budgets">SLIs, SLOs, and Error Budgets</h1>
+<p>Defining what "working" means, numerically, before deciding what
+should wake someone up. <a href="06-alerting.html"><code>08-observability/06-alerting.md</code></a>
+builds on this — an alert without an SLO behind it is a threshold
+somebody guessed.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-three-terms">The three terms</h3>
+<p>An <strong>SLI</strong> (service level indicator) is a measured
+ratio, e.g. <code>successful_requests / total_requests</code> or the
+fraction of requests under 300ms. An <strong>SLO</strong> is a target
+for that SLI over a window, e.g. "99.9% of requests succeed over 30
+days." The <strong>error budget</strong> is <code>1 - SLO</code>: over
+30 days at 99.9%, you're allowed ~43 minutes of full downtime (or an
+equivalent smear of partial failures) before you've spent the whole
+budget.</p>
+<p>The budget reframes reliability as a resource to spend deliberately
+rather than an abstract goal — burn it responding to a real incident,
+not by over-alerting on noise. It also makes the tradeoff explicit: a
+team with budget remaining can ship faster; one that has spent it should
+be fixing reliability instead.</p>
+<h3 id="write-it-as-good-events-over-valid-events">Write it as good
+events over valid events</h3>
+<p>Defining the SLI precisely is most of the work, and the definition
+has to survive an argument during an incident. Pin down both halves:</p>
+<ul>
+<li><strong>Are 4xx errors yours?</strong> Usually not — a client
+sending malformed requests shouldn't burn your budget. But a 429 or 503
+you emitted because you were overloaded (<a href="../07-security/11-load-shedding.html"><code>07-security/11-load-shedding.md</code></a>)
+<em>is</em> your failure wearing a client-error status code, and belongs
+in the numerator.</li>
+<li><strong>Is a slow success a success?</strong> For a latency SLO, no
+— define "good" as "succeeded <em>and</em> under threshold", with the
+threshold matching a histogram bucket edge (<a href="02-metrics.html"><code>08-observability/02-metrics.md</code></a>) so
+it's an exact count rather than an interpolation.</li>
+<li><strong>Which requests are valid?</strong> Health checks, synthetic
+probes, and scrapes of <code>/metrics</code> should be excluded, or a
+quiet night of nothing but health checks reports 100% availability.</li>
+</ul>
+<p>Gotcha: write the definition down as a recording rule, not as prose
+in a document. The query <em>is</em> the definition; anything else
+drifts from it.</p>
+<h3 id="a-proxy-needs-at-least-two-slis">A proxy needs at least two
+SLIs</h3>
+<p>"The proxy did its job" (it routed, it didn't 5xx on its own account)
+and "the end-to-end request succeeded" (which includes the upstream's
+failures) are different numbers with different owners. Conflating them
+makes the error budget useless: the proxy team burns budget for an
+upstream's bad deploy and has nothing to fix.</p>
+<p>Measure both. Page the proxy team on the first (<a href="06-alerting.html"><code>08-observability/06-alerting.md</code></a>
+covers routing by who can act). The second is still worth tracking —
+it's what users actually experience — but its owner is the service
+behind you.</p>
+<p>Gotcha: attributing a failure to the right side is not always
+obvious. A 504 because the upstream exceeded the proxy's timeout could
+be an upstream problem or a timeout you set too aggressively (<a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>).
+Decide the attribution rule in advance and encode it in the recording
+rule, or every incident starts with the same argument.</p>
+<h3 id="choosing-the-target">Choosing the target</h3>
+<p>A target is a business decision constrained by physics, and both
+halves matter:</p>
+<ul>
+<li><strong>Higher isn't automatically better.</strong> Each additional
+nine costs roughly an order of magnitude more effort, and past a point
+the dominant failure is something you don't control — the client's
+network, DNS, the internet.</li>
+<li><strong>You cannot exceed your dependencies.</strong> A proxy
+fronting a 99.9% upstream cannot offer 99.99% end-to-end, unless it can
+serve without that upstream (<a href="../05-http-stack/08-cache.html"><code>05-http-stack/08-cache.md</code></a>'s
+<code>stale-if-error</code> is exactly this kind of decoupling).</li>
+<li><strong>The window matters as much as the number.</strong> 99.9%
+over 30 days is 43 minutes; over 7 days it's 10 minutes, and a single
+bad deploy can spend the shorter budget entirely.</li>
+</ul>
+<p>Gotcha: set the <em>internal</em> SLO tighter than any externally
+promised SLA, so you start reacting before you owe anyone anything.</p>
+<h3 id="the-budget-is-the-thing-that-drives-action">The budget is the
+thing that drives action</h3>
+<p>Two derived signals do the actual work:</p>
+<ul>
+<li><strong>Budget remaining.</strong> A gauge anyone can look at. When
+it's healthy, ship; when it's exhausted, the team's priority shifts to
+reliability until it recovers. That policy has to be agreed in advance
+to mean anything.</li>
+<li><strong>Burn rate</strong> — how fast you're consuming budget
+relative to the sustainable rate. This is what alerts fire on, because
+it catches both "an outage right now" and "a slow leak that will spend
+the month" with one mechanism (<a href="06-alerting.html"><code>08-observability/06-alerting.md</code></a>).</li>
+</ul>
+<p>Gotcha: keep the SLO target in <em>one</em> recording rule that
+everything else references. Hard-coding <code>0.001</code> in five alert
+rules means changing the SLO silently leaves four of them enforcing the
+old one.</p>
+<h2 id="practice">Practice</h2>
+<p>Build these in order.</p>
+<ol type="1">
+<li>Define two SLIs for <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> —
+proxy-caused failures and end-to-end failures — as recording rules over
+the counters from <a href="02-metrics.html"><code>08-observability/02-metrics.md</code></a>.
+<strong>Done when</strong> each has explicit handling for 4xx, for
+429/503-under-load, and for excluded health-check traffic, and you can
+name the team each one belongs to.</li>
+<li>Write the attribution rule for 504s. <strong>Done when</strong> a
+timeout is attributed to one side deliberately and the reasoning is in a
+comment next to the rule.</li>
+<li>Add a latency SLI whose threshold matches a histogram bucket edge.
+<strong>Done when</strong> "fraction under threshold" is an exact bucket
+ratio rather than a <code>histogram_quantile</code> interpolation —
+adjust your buckets if they don't line up.</li>
+<li>Pick targets and windows, and compute the budgets. <strong>Done
+when</strong> you can state, in minutes, how much downtime each SLO
+allows per window, and have sanity-checked it against your upstream's
+own reliability.</li>
+<li>Publish budget-remaining as a gauge. <strong>Done when</strong> a
+dashboard shows how much is left in the current window without anyone
+running a query by hand.</li>
+<li>Put the target in exactly one recording rule. <strong>Done
+when</strong> changing it in that one place moves every derived signal —
+verify by changing it and watching them all move.</li>
+<li>Validate against reality. <strong>Done when</strong> you replay a
+past incident (or inject one with <a href="../12-testing/03-chaos.html"><code>12-testing/03-chaos.md</code></a>)
+and confirm the budget consumed matches the incident's actual duration
+and severity.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="04-profiling.html"><code>08-observability/04-profiling.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="06-alerting.html"><code>08-observability/06-alerting.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

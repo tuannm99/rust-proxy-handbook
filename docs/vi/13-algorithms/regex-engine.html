@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regex Engine</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../en/13-algorithms/regex-engine.html">English</a></header>
+<main>
+<h1 id="regex-engine">Regex Engine</h1>
+<p>Một regex engine thực sự được xây như thế nào, và câu trả lời quyết
+định WAF của bạn (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+là một lớp phòng thủ hay một vector denial-of-service.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="hai-họ-engine-và-cái-quan-trọng-ở-đây">Hai họ engine, và cái
+quan trọng ở đây</h3>
+<p><strong>Backtracking engine</strong> (PCRE, Python <code>re</code>,
+JavaScript, Java) thử một alternative, nếu fail thì rewind và thử cái
+tiếp theo. Đổi lại bạn có backreference và lookaround, nhưng phải trả
+giá bằng thời gian <em>exponential</em> ở worst case.</p>
+<p><strong>Automata engine</strong> (RE2, <code>regex</code> của Rust,
+<code>regexp</code> của Go) compile pattern thành một NFA rồi mô phỏng
+nó, theo dõi <em>tập</em> các state đang active thay vì đi từng đường
+một. Đảm bảo O(n × m) — tuyến tính theo độ dài input — đổi lại là phải
+bỏ backreference và lookaround tùy ý, chính là những tính năng khiến
+matching thời gian tuyến tính trở nên bất khả thi.</p>
+<p>Với bất cứ thứ gì match input do attacker kiểm soát, đây không phải
+là sở thích. Đây là ranh giới giữa một chi phí bounded và một vụ crash
+từ xa.</p>
+<h3 id="redos-kiểu-thất-bại">ReDoS: kiểu thất bại</h3>
+<p>Một backtracking engine chạy <code>(a+)+b</code> trên
+<code>"aaaaaaaaaaaaaaaaaaaaaaaaX"</code> sẽ duyệt qua mọi cách chia các
+ký tự <code>a</code> giữa <code>+</code> bên trong và <code>+</code> bên
+ngoài. Đó là exponential theo độ dài input: ~25 ký tự đã mất vài giây,
+~35 ký tự mất vài phút. Một request, một CPU core bị treo vô thời
+hạn.</p>
+<p>Đây là một nhóm outage có thật và lặp lại — outage toàn cầu năm 2019
+của Cloudflare là do một rule WAF bị catastrophic backtracking, và
+outage năm 2016 của Stack Overflow là do một regex trim đơn giản. Kiểu
+bug luôn giống nhau: một rule trông vô hại, được deploy để kiểm tra
+input người dùng, gặp phải một chuỗi mà tác giả của nó chưa từng
+thử.</p>
+<p>Gotcha: crate <code>regex</code> bảo vệ bạn <em>bằng cấu trúc</em>,
+và rất dễ đánh mất sự bảo vệ đó nếu bạn dùng một crate backtracking để
+có backreference (<code>fancy-regex</code>), hoặc shell ra một engine
+dựa trên PCRE. Nếu một rule WAF cần backreference, hãy coi đó là tín
+hiệu rule sai vị trí trong stack, chứ không phải lý do để đổi
+engine.</p>
+<h3 id="thompson-construction-và-mô-phỏng-nfa">Thompson construction và
+mô phỏng NFA</h3>
+<p>Compile đi theo hướng regex → NFA qua Thompson construction: mỗi toán
+tử ánh xạ thành một fragment NFA nhỏ (concatenation nối chúng lại,
+alternation rẽ nhánh bằng epsilon transition, <code>*</code> thêm một
+vòng lặp), ghép lại đệ quy.</p>
+<p>Mô phỏng sau đó tiến một <em>tập</em> state active từng byte input
+một. Vì tập state không bao giờ vượt quá tổng số state <code>m</code>,
+và mỗi byte chỉ xử lý một lần, bound là O(n × m) mà không cần
+backtracking — và input được đọc nghiêm ngặt về phía trước, đó là điều
+cho phép streaming.</p>
+<h3 id="xây-dfa-và-đánh-đổi-bộ-nhớ">Xây DFA và đánh đổi bộ nhớ</h3>
+<p>Một DFA chuyển mỗi <em>tập</em> state NFA riêng biệt thành một state
+duy nhất, biến matching thành một lần tra bảng mỗi byte — lựa chọn nhanh
+nhất. Vấn đề là số lượng tập con là exponential ở worst case, nên một
+DFA đầy đủ xây ngây thơ có thể làm nổ bộ nhớ với một pattern độc
+hại.</p>
+<p>RE2 và crate <code>regex</code> giải quyết bằng <strong>lazy
+DFA</strong>: xây state theo nhu cầu khi input được tiêu thụ, cache lại,
+và evict cache khi chạm giới hạn kích thước, fallback về mô phỏng NFA.
+Bạn có tốc độ DFA với pattern thực tế và bộ nhớ bounded với pattern bệnh
+hoạn. Chính vì fallback đó mà <code>regex</code> expose
+<code>size_limit</code> và <code>dfa_size_limit</code> — hãy set chúng
+rõ ràng khi bộ pattern được load từ config thay vì do chính bạn
+viết.</p>
+<h3 id="literal-prefilter">Literal prefilter</h3>
+<p>Cú tăng tốc lớn nhất trên thực tế không nằm ở engine: trích các
+substring literal bắt buộc từ pattern, quét tìm chúng trước bằng một
+multi-pattern matcher nhanh (<a href="aho-corasick.html"><code>13-algorithms/aho-corasick.md</code></a>
+hoặc memchr), và chỉ chạy engine đầy đủ ở chỗ có literal khớp. Một
+pattern như <code>\d+-admin-\w+</code> không thể match nếu thiếu
+<code>-admin-</code>, nên đa số input bị loại ở tốc độ memchr. Crate
+<code>regex</code> tự làm điều này bên trong, và đây cũng chính là thiết
+kế bạn nên áp dụng cho toàn bộ rule set của một WAF.</p>
+<h3 id="regexset-nhiều-pattern-một-lượt-quét">RegexSet: nhiều pattern,
+một lượt quét</h3>
+<p>Match P pattern bằng cách loop qua P engine là O(P × n).
+<code>RegexSet</code> compile alternation của tất cả pattern thành một
+automaton và báo cáo pattern nào khớp trong một lượt duy nhất:</p>
+<pre class="rust"><code>use regex::RegexSet;
+
+// build một lần khi load config, share qua Arc
+let set = RegexSet::new(&amp;[r&quot;(?i)&lt;script&quot;, r&quot;(?i)union\s+select&quot;, r&quot;\.\./&quot;])?;
+let hits: Vec&lt;usize&gt; = set.matches(input).into_iter().collect();</code></pre>
+<p>Gotcha: <code>RegexSet</code> cho bạn biết pattern nào khớp, chứ
+không cho biết <em>ở đâu</em>. Với anomaly scoring (<a href="../07-security/06-waf.html"><code>07-security/06-waf.md</code></a>)
+như vậy là đủ và nhanh hơn nhiều. Chỉ chạy lại từng pattern riêng để lấy
+vị trí match khi bạn thực sự cần log đoạn nội dung vi phạm.</p>
+<h3 id="compile-pattern-không-tin-cậy">Compile pattern không tin
+cậy</h3>
+<p>Nếu rule WAF đến từ config mà người khác ngoài bạn có thể sửa,
+pattern đó là input không tin cậy đối với compiler. Áp giới hạn kích
+thước sau khi compile, giới hạn độ dài pattern, và reject lỗi compile
+ngay tại thời điểm <em>load</em> trong khi để rule set cũ tiếp tục chạy
+(<a href="../09-architecture/03-config.html"><code>09-architecture/03-config.md</code></a>)
+— đừng bao giờ để một rule sai có hiệu lực hoặc làm sập proxy khi
+reload.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Chứng minh ReDoS: match <code>(a+)+b</code> với
+<code>"a"*n + "X"</code> bằng một backtracking engine
+(<code>fancy-regex</code>) cho n = 20, 25, 30 và vẽ đồ thị thời gian.
+Lặp lại với crate <code>regex</code> và xác nhận nó vẫn tuyến tính.</li>
+<li>Xây một NFA bằng Thompson construction cho <code>a(b|c)*d</code>
+trên giấy, rồi trace tập state active từng byte một trên
+<code>"abccd"</code>.</li>
+<li>Trong <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/12-waf"><code>labs/12-waf</code></a>, thay
+các vòng lặp <code>Regex</code> theo từng rule bằng một
+<code>RegexSet</code> duy nhất; benchmark ở 10, 100, và 1000 rule trên
+một body 100 KB.</li>
+<li>Thêm một literal prefilter bằng Aho-Corasick trước
+<code>RegexSet</code> và đo tỷ lệ request lành tính không bao giờ chạm
+tới engine.</li>
+<li>Set <code>size_limit</code>/<code>dfa_size_limit</code> rõ ràng, rồi
+đưa vào một pattern được thiết kế để vượt giới hạn đó; xác nhận bạn nhận
+được lỗi sạch tại thời điểm load thay vì bộ nhớ tăng không kiểm
+soát.</li>
+<li>Load một rule cố tình sai qua config reload và xác nhận rule set
+trước đó vẫn còn active.</li>
+</ol>
+
+</main>
+</body>
+</html>

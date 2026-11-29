@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROXY Protocol</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/20-proxy-protocol.html">Tiếng Việt</a></header>
+<main>
+<h1 id="proxy-protocol">PROXY Protocol</h1>
+<p>How an L7 proxy learns the real client address when it's not the
+first hop.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-problem-it-solves">The problem it solves</h3>
+<p>When your proxy sits behind another load balancer or proxy (a cloud
+LB, a CDN edge, another reverse proxy), the TCP connection your proxy
+sees comes <em>from</em> that intermediary, not the original client —
+<code>peer_addr()</code> on the accepted socket gives you the LB's IP,
+not the client's. The PROXY protocol solves this at the TCP layer,
+before any HTTP parsing happens, by having the upstream hop prepend a
+small header carrying the original client's address.</p>
+<h3 id="proxy-protocol-v1-text">PROXY protocol v1 (text)</h3>
+<p>A human-readable line sent as the very first bytes of the
+connection:</p>
+<pre><code>PROXY TCP4 192.0.2.1 198.51.100.1 56324 443\r\n</code></pre>
+<p><code>PROXY &lt;family&gt; &lt;src-ip&gt; &lt;dst-ip&gt; &lt;src-port&gt; &lt;dst-port&gt;\r\n</code>.
+Simple to parse and debug, but verbose and limited to
+TCP4/TCP6/UNKNOWN.</p>
+<h3 id="proxy-protocol-v2-binary">PROXY protocol v2 (binary)</h3>
+<p>A fixed 12-byte signature followed by a binary header
+(version/command, address family/protocol, length, then the address
+block, optionally followed by TLVs for extra metadata like the original
+TLS SNI/ALPN). Used in production because it's cheaper to parse and
+unambiguous — no delimiter-scanning, just fixed offsets and a
+length-prefixed body.</p>
+<h3 id="detecting-and-parsing-it-before-the-http-layer">Detecting and
+parsing it before the HTTP layer</h3>
+<p>The proxy must peek the first bytes of a newly accepted connection
+<em>before</em> handing it to the HTTP parser: check for the v2 binary
+signature first (unambiguous fixed bytes), fall back to checking for the
+literal <code>PROXY </code> prefix for v1, and otherwise assume no PROXY
+protocol header is present. Getting this wrong — e.g. treating the
+header as part of the HTTP request body — corrupts every request behind
+it.</p>
+<pre class="rust"><code>const V2_SIG: [u8; 12] = [
+    0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A,
+];
+
+async fn peek_is_proxy_v2(stream: &amp;tokio::net::TcpStream) -&gt; std::io::Result&lt;bool&gt; {
+    let mut buf = [0u8; 12];
+    let n = stream.peek(&amp;mut buf).await?;
+    Ok(n == 12 &amp;&amp; buf == V2_SIG)
+}</code></pre>
+<h3 id="trust-boundary">Trust boundary</h3>
+<p>Only accept a PROXY protocol header from connections you actually
+trust (i.e. your known upstream LB's IP range) — anyone who can reach
+your listener directly can otherwise <em>forge</em> the client address
+the same way an unvalidated <code>X-Forwarded-For</code> can be forged
+at the HTTP layer (see <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>).
+Decide per-listener whether PROXY protocol is expected at all; don't
+accept it unconditionally on a public listener.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Send a raw PROXY v1 line by hand with <code>nc</code> in front of a
+test server and confirm the server can parse the original client address
+out of it.</li>
+<li>Implement v1 detection/parsing in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a>'s connection-accept path,
+exposing the real client IP to the rest of the request pipeline
+(logging, rate limiting, WAF).</li>
+<li>Add v2 (binary) support and test both formats against the same
+listener.</li>
+<li>Add a trusted-source check: only honor a PROXY header if the
+connecting peer's IP is in an allowed list (tie to <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>).</li>
+<li>Explain why a client should never be able to send a PROXY protocol
+header directly and have it trusted.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="19-tls.html"><code>01-network/19-tls.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="21-life-of-a-request.html"><code>01-network/21-life-of-a-request.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

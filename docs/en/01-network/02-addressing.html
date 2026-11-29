@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Addressing: IP, Ports, CIDR, NAT</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/02-addressing.html">Tiếng Việt</a></header>
+<main>
+<h1 id="addressing-ip-ports-cidr-nat">Addressing: IP, Ports, CIDR,
+NAT</h1>
+<p>Part of the from-scratch fundamentals series — see <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+for the full index. This file covers how a specific process on a
+specific machine gets identified well enough that a packet can find
+it.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="ip-addresses-identify-a-host">IP addresses identify a host</h3>
+<p>An <strong>IP address</strong> identifies a host — a specific machine
+(more precisely, a specific network interface) on the network. It
+answers "which computer." Routers along the path use it to decide which
+direction to forward a packet, hop by hop, without needing to know
+anything about what the packet contains.</p>
+<h3 id="ports-identify-a-process-on-that-host">Ports identify a process
+on that host</h3>
+<p>A <strong>port</strong> is a 16-bit number (0-65535) that identifies
+a specific listening program <em>on</em> that host. It answers "which
+program on that computer." One machine can run a web server on port 443
+and an SSH daemon on port 22 at the same time — the IP address gets a
+packet to the right <em>machine</em>, the port gets it to the right
+<em>program</em>.</p>
+<p>Ports below 1024 are "well-known" (80, 443, 22, 53 — HTTP, HTTPS,
+SSH, DNS) and conventionally require elevated privilege to bind on Unix,
+which is why a proxy often either runs as root briefly to bind port 443
+and then drops privileges, or binds a high port and relies on something
+else (a load balancer, <code>iptables</code>, a capability grant) to get
+traffic to it.</p>
+<p>Ports above roughly 32768 (the exact range is configurable, see
+<code>/proc/sys/net/ipv4/ip_local_port_range</code>) are
+<strong>ephemeral</strong>: the OS assigns one automatically to the
+<em>client</em> side of an outgoing connection, picking from that pool
+and releasing it when the connection closes. Gotcha, and a real
+production one: a proxy that opens many short-lived outbound connections
+to the same upstream can exhaust its own ephemeral port pool (roughly
+28,000 available by default) faster than <code>TIME_WAIT</code> releases
+them — this is the practical reason <a href="../06-proxy/01-upstream.html"><code>06-proxy/01-upstream.md</code></a>
+and <a href="12-tcp.html"><code>01-network/12-tcp.md</code></a> push so
+hard toward connection reuse rather than dial-per-request.</p>
+<h3 id="a-socket-precisely">A socket, precisely</h3>
+<p>A <strong>socket</strong> is the combination: an IP address plus a
+port, representing one endpoint of a connection. A single TCP connection
+is actually identified by <em>four</em> values together (the "4-tuple"):
+source IP, source port, destination IP, destination port. That's why one
+server process listening on one port can serve thousands of simultaneous
+clients — each client's 4-tuple is different even though the server's IP
+and port are fixed. <a href="11-socket.html"><code>01-network/11-socket.md</code></a> covers the
+actual API that creates one.</p>
+<h3 id="cidr-notation-describing-a-block-of-addresses">CIDR notation:
+describing a block of addresses</h3>
+<p>An IPv4 address is 32 bits, written as four decimal octets
+(<code>192.0.2.1</code>). <strong>CIDR notation</strong>
+(<code>10.0.0.0/8</code>) describes a <em>block</em>: the number after
+the slash is how many leading bits are fixed (the "network" part),
+leaving the rest free (the "host" part).</p>
+<pre><code>10.0.0.0/8   -&gt; first 8 bits fixed  -&gt; 2^24 addresses (all of 10.x.x.x)
+10.0.0.0/24  -&gt; first 24 bits fixed -&gt; 2^8 addresses  (10.0.0.0-10.0.0.255)
+10.0.0.5/32  -&gt; all 32 bits fixed   -&gt; exactly one address</code></pre>
+<p>IPv6 addresses are 128 bits, written as eight groups of hex digits
+(<code>2001:db8::1</code>, with <code>::</code> collapsing one run of
+zero groups), and use the same slash notation
+(<code>2001:db8::/64</code>). You'll need this fluently for <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+(allow/deny lists) and <a href="../07-security/07-ratelimit.html"><code>07-security/07-ratelimit.md</code></a>
+(why keying a rate limiter on a full IPv6 address hands an attacker 2^64
+free identities inside their own <code>/64</code> — covered in depth
+there).</p>
+<h3
+id="nat-the-address-you-see-isnt-always-the-address-that-was-sent">NAT:
+the address you see isn't always the address that was sent</h3>
+<p><strong>Network Address Translation (NAT)</strong> rewrites the
+source and/or destination address of a packet as it passes through a
+device, so that many real addresses can share one, or a private address
+can reach the public internet. Two shapes matter here:</p>
+<ul>
+<li><strong>SNAT (source NAT)</strong>, the common home-router/CGNAT
+case: a device rewrites many internal clients' source addresses to one
+public IP as their traffic leaves, and rewrites the reply back on the
+way in, tracking which internal client owns which outbound connection.
+From a server's point of view, thousands of different home users behind
+one ISP's CGNAT can all arrive looking like the <em>same</em> source
+IP.</li>
+<li><strong>DNAT (destination NAT)</strong>, what a load balancer or a
+Kubernetes Service does: an incoming packet addressed to one
+public/virtual IP gets its destination rewritten to whichever real
+backend should handle it, before your proxy ever sees it.</li>
+</ul>
+<p>Why this matters for a proxy specifically: by the time a connection
+reaches your listening socket, <code>peer_addr()</code> may already be
+several NAT hops removed from the actual client — this is
+<em>exactly</em> the problem <a href="20-proxy-protocol.html"><code>01-network/20-proxy-protocol.md</code></a>
+and the <code>X-Forwarded-For</code> discussion in <a href="../07-security/08-ip-filtering.html"><code>07-security/08-ip-filtering.md</code></a>
+exist to solve, and it's why "just trust the socket's peer address" is
+naive the moment there's any load balancer, NAT gateway, or CDN in front
+of you.</p>
+<h3 id="routing-briefly">Routing, briefly</h3>
+<p>A packet whose destination isn't on the local network gets sent to a
+<strong>gateway</strong> (the "default route") — a router that knows (or
+knows who to ask) how to get the packet one hop closer to its
+destination. Your machine doesn't need a full map of the internet; it
+only needs to know its default gateway, and every router along the path
+makes the same local, one-hop decision. <code>ip route</code> (Linux) or
+<code>route -n</code> shows your machine's routing table;
+<code>traceroute</code>/<code>mtr</code> shows the hop-by-hop path a
+packet actually takes to reach somewhere. This is background for
+understanding <em>why</em> latency accumulates hop by hop (<a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>)
+rather than something you'll implement — routing is exclusively the
+kernel/router's job, never an application's.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Run <code>ip addr</code> (or <code>ifconfig</code>) and identify
+your machine's own IP address(es); run <code>ip route</code> and
+identify your default gateway.</li>
+<li>Run <code>traceroute example.com</code> (or <code>mtr</code> for a
+live view) and count the hops; compare that hop count against the RTT
+you measured in <a href="04-latency-throughput.html"><code>04-latency-throughput.md</code></a>'s
+exercises.</li>
+<li>Compute, by hand, how many addresses <code>10.0.0.0/8</code> and
+<code>2001:db8::/64</code> each cover, then verify with a CIDR
+calculator.</li>
+<li>If you're behind NAT (almost everyone is, at home), visit a "what's
+my IP" site and compare the address it reports against your machine's
+own address from step 1 — they'll differ; that gap is your router's SNAT
+in action.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/00-tcp-server"><code>labs/00-tcp-server</code></a>,
+connect two different clients simultaneously and log each connection's
+full 4-tuple (<code>local_addr()</code> + <code>peer_addr()</code>) —
+confirm they differ only in source port if both clients are on the same
+machine.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="01-fundamentals.html"><code>01-network/01-fundamentals.md</code></a>
+· <a href="00-README.html">Index</a> · Next: <a href="03-byte-streams.html"><code>01-network/03-byte-streams.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>

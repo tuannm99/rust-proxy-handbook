@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP/1.1 Wire Format</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/01-network/16-http1-wire-format.html">Tiếng Việt</a></header>
+<main>
+<h1 id="http11-wire-format">HTTP/1.1 Wire Format</h1>
+<p>The exact byte grammar of an HTTP/1.1 message (RFC 9112, with
+character classes from RFC 9110): what is legal, what must be rejected,
+and where the spec leaves you a choice. <a href="15-http.html"><code>01-network/15-http.md</code></a> covers what a
+message <em>means</em>; this file covers what it <em>looks like on the
+wire</em>, and it is the spec <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>
+implements. You should not need to open the RFC to finish that lab.
+Section numbers are given so you can check any rule at the source.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-shape-of-a-message">The shape of a message</h3>
+<p>Every HTTP/1.1 message is the same four parts (RFC 9112 §2.1):</p>
+<pre class="text"><code>HTTP-message = start-line CRLF
+               *( field-line CRLF )
+               CRLF
+               [ message-body ]</code></pre>
+<p>A start line, zero or more header lines, one empty line, then an
+optional body whose length is decided by the headers (see "Message body
+length" below), never by looking for a terminator. Here is a real
+request byte by byte (<code>\r\n</code> is CRLF, the two bytes
+<code>0x0D 0x0A</code>):</p>
+<pre class="text"><code>POST /upload?id=7 HTTP/1.1\r\n        &lt;- request-line
+Host: example.com\r\n                  &lt;- field-line
+Content-Length: 5\r\n                  &lt;- field-line
+\r\n                                   &lt;- empty line: header section ends
+hello                                  &lt;- body: exactly 5 bytes, no CRLF after</code></pre>
+<p>The empty line is the only way to know the header section has ended.
+In the byte buffer that is the sequence <code>\r\n\r\n</code>: the CRLF
+closing the last field line immediately followed by the CRLF of the
+empty line. The body has no terminator of its own. After its 5 bytes,
+the <em>next</em> byte on a keep-alive connection is the first byte of
+the next request.</p>
+<h3 id="character-classes-the-alphabet-of-the-grammar">Character
+classes: the alphabet of the grammar</h3>
+<p>The grammar is written in ABNF using a handful of byte classes. Every
+validity check in your parser comes down to one of these:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Name</th>
+<th>Bytes</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>CRLF</code></td>
+<td><code>0x0D 0x0A</code></td>
+<td>line terminator</td>
+</tr>
+<tr class="even">
+<td><code>SP</code> / <code>HTAB</code></td>
+<td><code>0x20</code> / <code>0x09</code></td>
+<td>separators</td>
+</tr>
+<tr class="odd">
+<td><code>OWS</code> (optional whitespace)</td>
+<td>zero or more <code>SP</code>/<code>HTAB</code></td>
+<td>around header values</td>
+</tr>
+<tr class="even">
+<td><code>BWS</code> ("bad" whitespace)</td>
+<td>same as <code>OWS</code></td>
+<td>allowed only for leniency, around <code>;</code> and <code>=</code>
+in chunk extensions</td>
+</tr>
+<tr class="odd">
+<td><code>DIGIT</code></td>
+<td><code>0</code>-<code>9</code></td>
+<td><code>Content-Length</code>, version</td>
+</tr>
+<tr class="even">
+<td><code>HEXDIG</code></td>
+<td><code>0</code>-<code>9</code>, <code>A</code>-<code>F</code>,
+<code>a</code>-<code>f</code></td>
+<td>chunk sizes</td>
+</tr>
+<tr class="odd">
+<td><code>VCHAR</code></td>
+<td><code>0x21</code>-<code>0x7E</code> (visible ASCII)</td>
+<td>header values</td>
+</tr>
+<tr class="even">
+<td><code>obs-text</code></td>
+<td><code>0x80</code>-<code>0xFF</code></td>
+<td>header values (legal, but not UTF-8 guaranteed)</td>
+</tr>
+<tr class="odd">
+<td><code>tchar</code></td>
+<td>ALPHA, DIGIT, and
+<code>! # $ % &amp; ' * + - . ^ _ ` | ~</code></td>
+<td>tokens</td>
+</tr>
+<tr class="even">
+<td><code>token</code></td>
+<td>one or more <code>tchar</code></td>
+<td>methods, header names, coding names</td>
+</tr>
+</tbody>
+</table>
+<p>A <code>token</code> contains no whitespace, no <code>:</code>, no
+<code>"</code>, no <code>(),/;&lt;=&gt;?@[\]{}</code>, and no control
+bytes. So "is this a valid header name?" is exactly "is it one or more
+<code>tchar</code>?" (RFC 9110 §5.6.2). That check alone rejects
+<code>Content-Length </code> (trailing space),
+<code>Content Length</code>, and a name with a NUL in it.</p>
+<p>Gotcha: <code>tchar</code> is ASCII only. A parser that checks "not
+whitespace and not <code>:</code>" instead of "is <code>tchar</code>"
+accepts bytes that other parsers reject, and a disagreement between two
+parsers about what counts as a header is the raw material of <a href="../07-security/05-request-smuggling.html"><code>07-security/05-request-smuggling.md</code></a>.</p>
+<h3 id="request-line">Request line</h3>
+<pre class="text"><code>request-line = method SP request-target SP HTTP-version
+method       = token
+HTTP-version = &quot;HTTP&quot; &quot;/&quot; DIGIT &quot;.&quot; DIGIT</code></pre>
+<ul>
+<li><strong>Method</strong> is a <code>token</code> and is
+<strong>case-sensitive</strong> (RFC 9110 §9.1): <code>get</code> is not
+<code>GET</code>, it is an unknown method. A server that doesn't
+implement a method answers <code>501 Not Implemented</code>.</li>
+<li><strong>Separators</strong> are exactly one <code>SP</code> each.
+RFC 9112 §3 lets a recipient <em>optionally</em> split on any run of
+whitespace (SP, HTAB, VT, FF, bare CR) instead, and in the same
+paragraph warns that this leniency causes smuggling. Being strict here
+costs you nothing with real clients.</li>
+<li><strong>Version</strong> is literally <code>HTTP/</code> then one
+digit, <code>.</code>, one digit, and <code>HTTP</code> is
+case-sensitive. <code>HTTP/1.1</code> and <code>HTTP/1.0</code> are what
+you will see. An unsupported major version gets
+<code>505 HTTP Version Not Supported</code>.</li>
+<li><strong>Length</strong>: the RFC recommends supporting request lines
+of at least 8000 bytes. Longer than your limit →
+<code>414 URI Too Long</code>.</li>
+<li>Any other malformed request line →
+<code>400 Bad Request</code>.</li>
+</ul>
+<h3 id="request-target-four-forms">Request target: four forms</h3>
+<p>The request target is never whitespace-containing, and comes in four
+forms (RFC 9112 §3.2). Which one is legal depends on the method:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Form</th>
+<th>Example</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>origin-form</td>
+<td><code>/where?q=now</code></td>
+<td>normal requests to an origin server. Must start with
+<code>/</code></td>
+</tr>
+<tr class="even">
+<td>absolute-form</td>
+<td><code>http://example.com/where?q=now</code></td>
+<td>requests sent <em>to a proxy</em>. A server must accept it too</td>
+</tr>
+<tr class="odd">
+<td>authority-form</td>
+<td><code>example.com:443</code></td>
+<td><code>CONNECT</code> only</td>
+</tr>
+<tr class="even">
+<td>asterisk-form</td>
+<td><code>*</code></td>
+<td><code>OPTIONS *</code> only (the whole server, not a resource)</td>
+</tr>
+</tbody>
+</table>
+<p>The target is bytes, not a decoded path. Percent-decoding
+(<code>%2F</code> → <code>/</code>) and dot-segment removal
+(<code>/a/../b</code>) are a separate, later step with its own security
+rules (<a href="../07-security/04-normalization.html"><code>07-security/04-normalization.md</code></a>).
+A parser should hand the raw target to the next layer, not "clean it
+up".</p>
+<h3 id="the-host-header-is-part-of-framing">The <code>Host</code> header
+is part of framing</h3>
+<p>An HTTP/1.1 request must carry exactly one <code>Host</code> field
+(RFC 9112 §3.2). A server must answer <code>400</code> to an HTTP/1.1
+request that has no <code>Host</code>, has more than one
+<code>Host</code> line, or has an invalid <code>Host</code> value. When
+the target is in absolute-form, the authority inside the target wins and
+the <code>Host</code> header is ignored. This matters to a proxy because
+<code>Host</code> picks the virtual host (<a href="../05-http-stack/12-vhost-routing.html"><code>05-http-stack/12-vhost-routing.md</code></a>).
+Two <code>Host</code> values that two layers resolve differently is a
+routing-confusion bug.</p>
+<h3 id="field-lines-headers">Field lines (headers)</h3>
+<pre class="text"><code>field-line  = field-name &quot;:&quot; OWS field-value OWS
+field-name  = token
+field-value = *field-content      ; VCHAR, obs-text, and SP/HTAB between them</code></pre>
+<p>Rules, all from RFC 9112 §5 and RFC 9110 §5:</p>
+<ul>
+<li><strong>Nothing between the name and the colon.</strong>
+<code>Host : x</code> must be rejected with <code>400</code> (§5.1).
+This is a MUST, not a choice. It exists because some parsers once
+treated <code>Transfer-Encoding : chunked</code> as a header and others
+didn't.</li>
+<li><strong>Whitespace around the value is not part of the
+value.</strong> Strip leading and trailing
+<code>SP</code>/<code>HTAB</code>. Whitespace <em>inside</em> the value
+is kept.</li>
+<li><strong>An empty value is legal.</strong> <code>X-Empty:</code>
+followed by CRLF is a valid field with value <code>""</code>.</li>
+<li><strong>CR, LF, or NUL inside a value</strong> makes the message
+invalid. The recipient must reject it or replace each with
+<code>SP</code> (RFC 9110 §5.5). Rejecting is the safe choice: a stray
+CR is how response splitting and header injection get in.</li>
+<li><strong>A bare CR</strong> anywhere outside the body (CR not
+followed by LF) is invalid, with the same reject-or-replace rule
+(§2.2).</li>
+<li><strong>Names are case-insensitive, and ASCII only.</strong>
+<code>content-length</code>, <code>Content-Length</code> and
+<code>CONTENT-LENGTH</code> are the same field.</li>
+<li><strong>Values are bytes.</strong> <code>obs-text</code>
+(<code>0x80</code>-<code>0xFF</code>) is legal, so a value is not
+guaranteed to be UTF-8. Don't make your header type a
+<code>String</code>.</li>
+</ul>
+<h3 id="duplicate-fields">Duplicate fields</h3>
+<p>A sender may only repeat a field name if that field's value is a
+comma-separated list (RFC 9110 §5.3), for example <code>Accept</code>,
+<code>Via</code>, <code>Transfer-Encoding</code>,
+<code>Cache-Control</code>. For those, these two forms mean the same
+thing, and order must be preserved:</p>
+<pre class="text"><code>Cache-Control: no-cache\r\n            Cache-Control: no-cache, no-store\r\n
+Cache-Control: no-store\r\n</code></pre>
+<p>Fields that are <em>not</em> lists must appear once, and the ones
+that decide framing or routing are exactly the ones you must be strict
+about: <code>Host</code> (reject duplicates, see above) and
+<code>Content-Length</code> (see below). <code>Set-Cookie</code> is the
+famous exception: it repeats, but can't be joined with commas, because
+cookie dates contain commas. That one only appears in responses.</p>
+<h3 id="obsolete-line-folding-and-bare-lf-your-two-decisions">Obsolete
+line folding and bare LF: your two decisions</h3>
+<p>Two old forms are still in the grammar for compatibility, and the lab
+asks you to decide on each and write down why:</p>
+<ul>
+<li><strong>obs-fold</strong> (§5.2): a header line that starts with SP
+or HTAB is a continuation of the previous header's value
+(<code>X-Long: a\r\n  b\r\n</code>). It was deprecated because parsers
+disagreed on it. A server receiving one in a request must either reject
+with <code>400</code> or replace the fold (CRLF plus the leading
+whitespace) with SP before interpreting the value.</li>
+<li><strong>Bare LF</strong> (§2.2): a recipient <em>may</em> accept a
+lone <code>\n</code> as a line terminator. Two parsers where one accepts
+<code>\n</code> and the other only <code>\r\n</code> see different
+header boundaries in the same bytes.</li>
+</ul>
+<p>A related MUST from §2.2: a line of whitespace between the request
+line and the first header must be rejected or the whole whitespace-led
+line ignored. And for robustness, a server <em>should</em> skip at least
+one empty line (a stray CRLF left over from a previous request)
+<em>before</em> the request line.</p>
+<h3 id="message-body-length-the-ordered-rules">Message body length: the
+ordered rules</h3>
+<p>This is the part that decides correctness and security. RFC 9112 §6.3
+gives rules that are applied <strong>in order</strong>, first match
+wins. For a server reading a request:</p>
+<ol type="1">
+<li><strong>Both <code>Transfer-Encoding</code> and
+<code>Content-Length</code> present.</strong> TE overrides CL, and the
+message "ought to be handled as an error" because this is the classic
+smuggling setup. A server <em>may</em> reject it, or process it by TE
+alone, but either way <em>must</em> close the connection after
+responding (§6.1). A proxy that forwards it must drop the
+<code>Content-Length</code> first. Rejecting it is a stricter policy
+than the RFC requires, and a defensible one.</li>
+<li><strong><code>Transfer-Encoding</code> present.</strong> If
+<code>chunked</code> is the <strong>last</strong> coding in the list,
+the body is chunked (see below). If it isn't, a request's length can't
+be determined: answer <code>400</code> and close.</li>
+<li><strong><code>Content-Length</code> present but invalid.</strong>
+Invalid means: not <code>1*DIGIT</code>, or several values that
+disagree. Answer <code>400</code> and close. This is unrecoverable,
+because you don't know where the next request starts.</li>
+<li><strong>Valid <code>Content-Length</code>.</strong> The body is
+exactly that many bytes. If the connection closes first, the message is
+incomplete, which is an error, not a short body.</li>
+<li><strong>Neither present.</strong> A request has <strong>no
+body</strong> (length 0).</li>
+</ol>
+<p>Details that the rules depend on:</p>
+<ul>
+<li><code>Content-Length = 1*DIGIT</code>: decimal digits only. No sign
+(so no <code>-1</code> and no <code>+5</code>), no hex, no spaces
+inside, no empty value. Watch for overflow:
+<code>99999999999999999999999</code> is all digits and still invalid for
+you. The RFC tells you to expect huge numerals.</li>
+<li>Repeated identical values (<code>Content-Length: 5, 5</code>, or two
+lines both <code>5</code>) <em>may</em> be accepted as a single
+<code>5</code>, or rejected (RFC 9110 §8.6). Differing values are always
+invalid.</li>
+<li><code>Transfer-Encoding</code> is a comma-separated list of coding
+names, case-insensitive (<code>Chunked</code> is <code>chunked</code>).
+Multiple TE lines join into one list. <code>chunked</code> must be last
+and must not appear twice. An unknown coding in a request →
+<code>501</code>.</li>
+<li><code>Transfer-Encoding</code> in an <strong>HTTP/1.0</strong>
+message means the framing is faulty even if a
+<code>Content-Length</code> is also there. Process it and close (§6.1).
+TE did not exist in 1.0.</li>
+</ul>
+<p>The response side (what <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/05-reverse-proxy"><code>labs/05-reverse-proxy</code></a>
+needs when it reads upstream replies) adds three things that come
+<em>before</em> the rules above: a response to <code>HEAD</code>, or
+with status <code>1xx</code>, <code>204</code> or <code>304</code>,
+never has a body whatever its headers say. A <code>2xx</code> to
+<code>CONNECT</code> turns the connection into a tunnel. And a response
+with neither TE nor CL runs until the connection closes. That last rule
+is response-only, which is why "read until close" never applies to a
+request.</p>
+<h3 id="chunked-transfer-coding">Chunked transfer coding</h3>
+<p>When the sender doesn't know the length up front, the body is a
+series of chunks (RFC 9112 §7.1):</p>
+<pre class="text"><code>chunked-body    = *chunk last-chunk trailer-section CRLF
+chunk           = chunk-size [ chunk-ext ] CRLF chunk-data CRLF
+chunk-size      = 1*HEXDIG
+last-chunk      = 1*(&quot;0&quot;) [ chunk-ext ] CRLF
+chunk-ext       = *( BWS &quot;;&quot; BWS ext-name [ BWS &quot;=&quot; BWS ext-val ] )
+ext-name        = token
+ext-val         = token / quoted-string
+trailer-section = *( field-line CRLF )</code></pre>
+<p>The same body, <code>hello world</code>, byte by byte:</p>
+<pre class="text"><code>5\r\n                  &lt;- chunk-size (hex 5 = 5 bytes)
+hello\r\n              &lt;- 5 bytes of data, then a mandatory CRLF
+6;note=x\r\n           &lt;- size 6 with a chunk extension
+ world\r\n             &lt;- 6 bytes: &quot; world&quot;, then CRLF
+0\r\n                  &lt;- last-chunk: size zero
+Checksum: abc\r\n      &lt;- trailer-section: zero or more field lines
+\r\n                   &lt;- empty line: the chunked body ends here</code></pre>
+<p>What each piece requires:</p>
+<ul>
+<li><strong>chunk-size</strong> is hexadecimal, case-insensitive, and
+may have leading zeros (<code>000a</code> is 10). There is no
+<code>0x</code> prefix, no sign, and no whitespace before it. It can be
+arbitrarily long in the grammar, so cap the digit count before
+converting, or <code>ffffffffffffffffff</code> overflows.</li>
+<li><strong>The CRLF after chunk-data is mandatory</strong>, and it must
+be exactly CRLF. A parser that counts out <code>size</code> bytes and
+then skips "whatever line ending is there" disagrees with a strict one
+about where the next chunk-size starts. That is a documented smuggling
+variant.</li>
+<li><strong>Chunk extensions</strong> (<code>;name=value</code> after
+the size) carry no meaning you need: a recipient must ignore ones it
+doesn't recognize. You still have to <em>parse</em> them, so you can
+find the CRLF, and cap their total length, since they are otherwise an
+unbounded buffer an attacker controls (§7.1.1). <code>ext-val</code> can
+be a <code>quoted-string</code>: <code>"</code> ... <code>"</code>,
+where <code>\</code> escapes the next byte, and the content may include
+<code>;</code> and <code>=</code>.</li>
+<li><strong>The last chunk</strong> is one or more <code>0</code> digits
+(optionally with extensions) and CRLF. It carries no data and no
+data-CRLF of its own.</li>
+<li><strong>The trailer section</strong> is zero or more field lines
+with the same grammar and rules as headers, ended by an empty line. With
+no trailers, the body ends <code>0\r\n\r\n</code>. Trailers must not be
+merged into the header section unless a field's definition allows it
+(§7.1.2). Keep them separate: a <code>Content-Length</code> or
+<code>Host</code> arriving as a trailer must never change framing or
+routing.</li>
+<li><strong>Decoded length</strong> is the sum of the chunk sizes. That
+sum is what your maximum body size applies to, not any one chunk.</li>
+</ul>
+<p>Read it as a small state machine: read size line → read that many
+data bytes → expect CRLF → repeat, until a zero size switches you to
+reading trailer lines until an empty line. Each state can run out of
+input mid-way, which is why <a href="../05-http-stack/01-parser.html"><code>05-http-stack/01-parser.md</code></a>'s
+incremental-parsing section applies to the body too.</p>
+<h3 id="what-to-answer-when-you-reject">What to answer when you
+reject</h3>
+<p>The status code is part of getting a rejection right:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Situation</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>malformed request line, header syntax, <code>Host</code> rule, CL/TE
+framing</td>
+<td><code>400 Bad Request</code></td>
+</tr>
+<tr class="even">
+<td>request line/target longer than your limit</td>
+<td><code>414 URI Too Long</code></td>
+</tr>
+<tr class="odd">
+<td>header section too big or too many fields</td>
+<td><code>431 Request Header Fields Too Large</code></td>
+</tr>
+<tr class="even">
+<td>body larger than your limit</td>
+<td><code>413 Content Too Large</code></td>
+</tr>
+<tr class="odd">
+<td>unknown method, or unknown transfer coding</td>
+<td><code>501 Not Implemented</code></td>
+</tr>
+<tr class="even">
+<td>unsupported HTTP major version</td>
+<td><code>505 HTTP Version Not Supported</code></td>
+</tr>
+</tbody>
+</table>
+<p>After any framing error (<code>400</code> for framing, and every
+CL/TE conflict), close the connection. You no longer know where the next
+message starts, so reusing the connection means parsing an attacker's
+bytes as a request.</p>
+<h3 id="response-line-for-later">Response line (for later)</h3>
+<p>Responses start with
+<code>status-line = HTTP-version SP status-code SP [ reason-phrase ]</code>,
+where status-code is exactly three digits and the reason phrase
+(<code>OK</code>, <code>Not Found</code>) is free text a client should
+ignore. Everything after the start line (fields, empty line, body
+length) uses the rules above.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Send
+<code>printf 'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n' | nc localhost 80</code>
+(or against any local server) and view both the request and the reply
+with <code>| xxd</code>. Point at every CRLF and at the
+<code>\r\n\r\n</code> that ends each header section.</li>
+<li>For each of these requests, write down from this file alone whether
+it is valid and, if not, which rule it breaks and what status it earns:
+<code>get / HTTP/1.1</code>, <code>GET  / HTTP/1.1</code> (two spaces),
+<code>GET / HTTP/1.1</code> with <code>Host : a</code>, no
+<code>Host</code> at all, two <code>Host</code> lines,
+<code>Content-Length: +5</code>, <code>Content-Length: 5, 6</code>,
+<code>Transfer-Encoding: gzip</code>,
+<code>Transfer-Encoding: chunked, gzip</code>.</li>
+<li>Hand-decode
+<code>4\r\nWiki\r\n5;x="a;b"\r\npedia\r\n0\r\nX-T: 1\r\n\r\n</code>:
+list each chunk's size, extension, data, and the trailer. Then find the
+error in <code>4\r\nWikiXX\r\n0\r\n\r\n</code>.</li>
+<li>Send the malformed requests from exercise 2 to two different real
+servers (for example nginx and a hyper-based one) with
+<code>printf ... | nc</code>, and record where their answers differ.
+Every difference is a place a proxy in front of one of them could be
+smuggled past.</li>
+<li>In <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>,
+turn exercises 2 and 3 into a test table: input bytes → expected parse
+result or expected status code. Write the table <em>before</em> the
+parser.</li>
+<li>Write down your decisions for obs-fold and bare LF in <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/labs/01-http-parser"><code>labs/01-http-parser</code></a>'s
+README, each with the rule from this file and the smuggling risk it
+avoids or accepts.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="15-http.html"><code>01-network/15-http.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="17-http2.html"><code>01-network/17-http2.md</code></a> →</p>
+
+</main>
+</body>
+</html>

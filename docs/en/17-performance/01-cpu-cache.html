@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU Cache</title>
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><a href="../../index.html">Home</a> · <a href="../../vi/17-performance/01-cpu-cache.html">Tiếng Việt</a></header>
+<main>
+<h1 id="cpu-cache">CPU Cache</h1>
+<p>Why data layout, not instruction count, usually decides hot-path
+latency. Read this <strong>after</strong> <a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>
+has pointed a flamegraph at a specific hot path — not before.</p>
+<h2 id="what-to-learn">What to learn</h2>
+<h3 id="the-numbers-that-make-the-case">The numbers that make the
+case</h3>
+<p>A load from L1 is ~1 ns; from main memory it is ~100 ns. The CPU does
+not fetch bytes, it fetches 64-byte cache lines. So the question that
+decides hot-path speed is rarely "how many instructions" but "how many
+cache misses" — one miss costs as much as ~100 arithmetic operations.
+Code that looks efficient (few instructions) can be slow because it
+chases pointers that each miss cache, and code that looks wasteful
+(touching more bytes) can be fast because it streams sequentially and
+every line is prefetched.</p>
+<h3 id="locality-the-two-kinds">Locality: the two kinds</h3>
+<ul>
+<li><strong>Spatial</strong> — data used together should sit together,
+so one line fetch brings several useful values. Iterating a
+<code>Vec&lt;Struct&gt;</code> has it; chasing a linked list of
+<code>Box</code>ed nodes does not, which is a core reason <a href="../13-algorithms/lru.html"><code>13-algorithms/lru.md</code></a> and
+<a href="../15-parser/03-ast.html"><code>15-parser/03-ast.md</code></a>
+push arenas (<code>Vec</code> + indices) over <code>Box</code>ed pointer
+structures.</li>
+<li><strong>Temporal</strong> — data used now will be used again soon,
+so keep it hot.</li>
+</ul>
+<pre class="rust"><code>// Struct-of-Arrays: iterating just `weight` touches only weight&#39;s lines
+struct Backends { weights: Vec&lt;u32&gt;, conns: Vec&lt;u32&gt;, addrs: Vec&lt;SocketAddr&gt; }
+// vs Array-of-Structs: iterating `weight` drags addr+conns through cache too
+struct Backend { weight: u32, conns: u32, addr: SocketAddr }</code></pre>
+<p>For a load balancer scanning weights across thousands of backends (<a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>),
+the struct-of-arrays layout can be several times faster purely from not
+fetching the fields it does not read.</p>
+<h3 id="prefetching-rewards-predictable-access">Prefetching rewards
+predictable access</h3>
+<p>The hardware prefetcher watches your access pattern and pulls the
+next lines <em>before</em> you ask, but only when the pattern is
+predictable — sequential or fixed-stride. Sequential array traversal
+runs near memory bandwidth; random pointer chasing defeats the
+prefetcher entirely and pays the full miss on every hop. This is the
+concrete, measurable reason "flat array beats linked structure" keeps
+coming up.</p>
+<h3 id="pointer-chasing-is-the-proxys-recurring-tax">Pointer chasing is
+the proxy's recurring tax</h3>
+<p>A request often walks: connection → session map entry → route →
+upstream → backend. If each hop is a separate heap object, each is a
+likely cache miss, and the chain runs on every single request. You
+cannot remove the logical indirection, but you can make the <em>hot</em>
+fields (the ones touched every request) contiguous and leave cold fields
+elsewhere — a "hot/cold split" of the struct.</p>
+<h3 id="measure-because-intuition-is-wrong-here">Measure, because
+intuition is wrong here</h3>
+<p>Cache behavior is invisible in source. Use <code>perf stat</code> to
+read <code>cache-misses</code> and <code>L1-dcache-load-misses</code>,
+and <code>perf record</code> / <code>cachegrind</code> to attribute them
+to lines of code. The whole discipline is counterintuitive enough that
+changing layout without measuring both before and after is guessing —
+and the guess is often backwards.</p>
+<p>Gotcha: never do this work speculatively. A layout change that shaves
+cache misses off code that runs 0.1% of the time is invisible in
+production and adds complexity forever. The trigger is a flamegraph (<a href="../08-observability/04-profiling.html"><code>08-observability/04-profiling.md</code></a>)
+showing a specific hot loop, under real load (<a href="../12-testing/01-load-testing.html"><code>12-testing/01-load-testing.md</code></a>)
+— see also <a href="02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>
+for the concurrent version of this problem.</p>
+<h2 id="practice">Practice</h2>
+<ol type="1">
+<li>Benchmark array-of-structs vs struct-of-arrays for scanning one
+field across 100k backends (the <a href="../06-proxy/02-load-balancer.html"><code>06-proxy/02-load-balancer.md</code></a>
+weight scan); record <code>perf stat cache-misses</code> for both, not
+just wall time.</li>
+<li>Build a linked list of <code>Box</code>ed nodes and an arena
+(<code>Vec</code> + index) of the same data, traverse both, and compare
+cache-miss counts to see the prefetcher effect.</li>
+<li>Take a hot struct from your <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> request path and split it
+hot/cold; measure whether the request-path benchmark moves at all — and
+be honest if it does not.</li>
+<li>Use <code>perf record</code> to attribute cache misses to specific
+lines in a <a href="https://github.com/tuannm99/rust-proxy-handbook/blob/master/proxy"><code>proxy</code></a> hot path under
+load, rather than guessing which access is costly.</li>
+<li>Read <code>L1-dcache-load-misses</code> before and after one layout
+change and write down whether the change was worth its complexity —
+practice rejecting changes that do not move the number.</li>
+</ol>
+<hr />
+<!-- nav -->
+
+<p>← Previous: <a href="00-README.html"><code>17-performance/00-README.md</code></a> · <a href="00-README.html">Index</a> · Next: <a href="02-false-sharing.html"><code>17-performance/02-false-sharing.md</code></a>
+→</p>
+
+</main>
+</body>
+</html>
