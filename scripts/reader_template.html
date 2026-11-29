@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Rust Proxy Handbook</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: fixed sidebar of directories on the left, reading column on the right;
+   on phones the sidebar becomes a slide-down menu. */
+:root {
+  --bg: #fbfbf9; --panel: #f2f2ee; --fg: #1d2129; --muted: #626a77;
+  --line: #dcdcd4; --code: #eeeee9; --link: #0b5cad; --sel: #dfe9f5;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14171c; --panel: #1b1f26; --fg: #e3e6eb; --muted: #98a1ae;
+    --line: #2d333d; --code: #1f242c; --link: #6cb0f5; --sel: #26354a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14171c; --panel: #1b1f26; --fg: #e3e6eb; --muted: #98a1ae;
+  --line: #2d333d; --code: #1f242c; --link: #6cb0f5; --sel: #26354a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 var(--font); }
+.shell { display: grid; grid-template-columns: 18rem minmax(0, 1fr); min-height: 100vh; }
+nav.side {
+  background: var(--panel); border-right: 1px solid var(--line);
+  padding-block: 1rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 12px;
+  position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; font-size: .875rem;
+}
+.brand { font-weight: 600; font-size: 1rem; margin: 0 0 .75rem; }
+.lang { display: flex; gap: .25rem; margin-bottom: 1rem; }
+.lang button {
+  flex: 1; font: inherit; padding: .35rem .5rem; cursor: pointer; color: var(--fg);
+  background: transparent; border: 1px solid var(--line); border-radius: 6px;
+}
+.lang button[aria-pressed="true"] { background: var(--sel); border-color: var(--link); color: var(--link); }
+.grp { margin: .25rem 0; }
+.grp > summary { cursor: pointer; padding: .3rem .25rem; font-weight: 500; list-style: none; }
+.grp > summary::-webkit-details-marker { display: none; }
+.grp > summary::before { content: "▸"; display: inline-block; width: 1rem; color: var(--muted); }
+.grp[open] > summary::before { content: "▾"; }
+.grp a {
+  display: block; padding: .2rem .5rem .2rem 1.25rem; color: var(--fg); text-decoration: none;
+  border-radius: 5px; line-height: 1.4;
+}
+.grp a:hover { background: var(--sel); }
+.grp a[aria-current="page"] { background: var(--sel); color: var(--link); font-weight: 500; }
+.menu-btn { display: none; }
+main.doc {
+  min-width: 0; width: 100%; max-width: 52rem; margin: 0 auto;
+  padding-block: 2rem 5rem; padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.doc h1, .doc h2, .doc h3 { line-height: 1.25; text-wrap: balance; }
+.doc h1 { font-size: 2rem; margin-top: 0; }
+.doc h2 { font-size: 1.4rem; margin-top: 2.2rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+.doc h3 { font-size: 1.12rem; margin-top: 1.6rem; }
+.doc a { color: var(--link); overflow-wrap: anywhere; }
+.doc code { font: .875em var(--mono); background: var(--code); padding: .1em .35em; border-radius: 4px; overflow-wrap: anywhere; }
+.doc pre { background: var(--code); padding: .85rem 1rem; border-radius: 6px; overflow-x: auto; }
+.doc pre code { background: none; padding: 0; overflow-wrap: normal; font-size: .84rem; line-height: 1.55; }
+.doc table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }
+.doc th, .doc td { border: 1px solid var(--line); padding: .35rem .7rem; text-align: left; }
+.doc hr { border: 0; border-top: 1px solid var(--line); margin: 2.5rem 0 1rem; }
+.doc p, .doc li { max-width: 68ch; }
+.status { color: var(--muted); padding: 3rem 0; }
+.chunk + .chunk { margin-top: 3rem; padding-top: 2rem; border-top: 3px double var(--line); }
+.pn { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 0 0 1.5rem; font-size: .875rem; }
+.pn a { color: var(--link); text-decoration: none; }
+#sentinel { height: 1px; }
+@media (max-width: 52rem) {
+  .shell { display: block; }
+  nav.side { position: static; height: auto; max-height: 0; overflow: hidden; padding-block: 0; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav.side.open { max-height: 70vh; overflow-y: auto; padding-block: 1rem; }
+  .menu-btn {
+    display: block; width: 100%; text-align: left; font: 500 .95rem var(--font); color: var(--fg);
+    background: var(--panel); border: 0; border-bottom: 1px solid var(--line); cursor: pointer;
+    padding-block: .8rem; padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); background: var(--panel); z-index: 10; }
+}
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+</style>
+
+</head>
+<body>
+<button class="menu-btn" id="menu" aria-expanded="false">☰ Mục lục / Contents</button>
+<div class="shell">
+  <nav class="side" id="side" aria-label="Handbook">
+    <p class="brand">Rust Proxy Handbook</p>
+    <div class="lang" role="group" aria-label="Language">
+      <button id="l-en" aria-pressed="true">English</button>
+      <button id="l-vi" aria-pressed="false">Tiếng Việt</button>
+    </div>
+    <div id="tree"></div>
+  </nav>
+  <main class="doc" id="doc"><p class="status">Đang tải… / Loading…</p></main>
+</div>
+
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  var data, lang = "en", current = "";
+  var $ = function (id) { return document.getElementById(id); };
+  var tree = $("tree"), doc = $("doc"), side = $("side");
+
+  function pref() { try { return localStorage.getItem("rph-lang"); } catch (e) { return null; } }
+  function savePref(v) { try { localStorage.setItem("rph-lang", v); } catch (e) {} }
+
+  function groupKey(p) { var i = p.indexOf("/"); return i < 0 ? "" : p.slice(0, i); }
+
+  function buildTree() {
+    tree.textContent = "";
+    var groups = {}, names = [];
+    data.order[lang].forEach(function (s) {
+      var pg = data.pages[s], g = groupKey(pg.path);
+      if (!groups[g]) { groups[g] = []; names.push(g); }
+      groups[g].push(s);
+    });
+    names.forEach(function (g) {
+      var d = document.createElement("details"); d.className = "grp";
+      var sm = document.createElement("summary"); sm.textContent = g || "—"; d.appendChild(sm);
+      groups[g].forEach(function (s) {
+        var a = document.createElement("a"); a.href = "#" + s; a.dataset.slug = s;
+        var pg = data.pages[s];
+        var base = pg.path.split("/").pop().replace(/\.html$/, "");
+        a.textContent = base === "00-README" ? "00 · " + pg.title : pg.title;
+        a.title = pg.path;
+        d.appendChild(a);
+      });
+      d.dataset.g = g;
+      tree.appendChild(d);
+    });
+  }
+
+  function mark() {
+    var links = tree.querySelectorAll("a");
+    links.forEach(function (a) {
+      if (a.dataset.slug === current) {
+        a.setAttribute("aria-current", "page");
+        a.parentNode.open = true;
+        if (a.scrollIntoView && window.innerWidth > 832) a.scrollIntoView({ block: "nearest" });
+      } else a.removeAttribute("aria-current");
+    });
+  }
+
+  function show() {
+    var h = location.hash.slice(1);
+    if (!h || !data.pages[h]) {
+      var want = pref() === "vi" ? "vi" : "en";
+      h = data.order[want][0];
+      if (!location.hash) { history.replaceState(null, "", "#" + h); }
+    }
+    var pg = data.pages[h];
+    if (pg.lang !== lang) { setLang(pg.lang, true); }
+    current = h;
+    doc.textContent = "";
+    var ord = data.order[lang], i = ord.indexOf(h);
+    if (i > 0) {
+      var pv = document.createElement("p"); pv.className = "pn";
+      pv.innerHTML = '<a href="#' + ord[i - 1] + '">← ' + data.pages[ord[i - 1]].title.replace(/</g, "&lt;") + '</a>';
+      doc.appendChild(pv);
+    }
+    nextIdx = i;
+    appendChunk(h);
+    var sen = document.createElement("div"); sen.id = "sentinel"; doc.appendChild(sen);
+    watch(sen);
+    document.title = pg.title + " · Rust Proxy Handbook";
+    window.scrollTo(0, 0);
+    mark();
+    side.classList.remove("open"); $("menu").setAttribute("aria-expanded", "false");
+  }
+
+  var nextIdx = 0, io = null, vis = null;
+
+  function appendChunk(slug) {
+    var s = document.createElement("section");
+    s.className = "chunk"; s.dataset.slug = slug;
+    s.innerHTML = data.pages[slug].body;
+    var sen = $("sentinel");
+    if (sen) doc.insertBefore(s, sen); else doc.appendChild(s);
+    if (vis) vis.observe(s);
+  }
+
+  function watch(sen) {
+    if (io) io.disconnect();
+    if (vis) vis.disconnect();
+    io = new IntersectionObserver(function (es) {
+      if (!es[0].isIntersecting) return;
+      var ord = data.order[lang];
+      if (nextIdx + 1 < ord.length) { nextIdx++; appendChunk(ord[nextIdx]); }
+    }, { rootMargin: "1200px 0px" });
+    io.observe(sen);
+    vis = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (e.isIntersecting && e.boundingClientRect.top <= window.innerHeight * 0.4) {
+          var sl = e.target.dataset.slug;
+          if (sl !== current) {
+            current = sl; mark();
+            document.title = data.pages[sl].title + " · Rust Proxy Handbook";
+            history.replaceState(null, "", "#" + sl);
+          }
+        }
+      });
+    }, { rootMargin: "0px 0px -60% 0px" });
+    doc.querySelectorAll(".chunk").forEach(function (c) { vis.observe(c); });
+  }
+
+  function setLang(l, silent) {
+    lang = l; savePref(l);
+    $("l-en").setAttribute("aria-pressed", String(l === "en"));
+    $("l-vi").setAttribute("aria-pressed", String(l === "vi"));
+    document.documentElement.lang = l;
+    buildTree();
+    if (!silent) {
+      var twin = data.pages[current] && l + "-" + current.split("-").slice(1).join("-");
+      location.hash = twin && data.pages[twin] ? twin : data.order[l][0];
+    }
+  }
+
+  $("l-en").onclick = function () { if (lang !== "en") setLang("en"); };
+  $("l-vi").onclick = function () { if (lang !== "vi") setLang("vi"); };
+  $("menu").onclick = function () {
+    var o = side.classList.toggle("open"); this.setAttribute("aria-expanded", String(o));
+  };
+  window.addEventListener("hashchange", show);
+
+  try { data = JSON.parse($("data").textContent); } catch (e) {
+    doc.innerHTML = '<p class="status">Could not load the handbook content.</p>'; return;
+  }
+  lang = pref() === "vi" ? "vi" : "en";
+  var h0 = location.hash.slice(1);
+  if (h0 && data.pages[h0]) lang = data.pages[h0].lang;
+  $("l-en").setAttribute("aria-pressed", String(lang === "en"));
+  $("l-vi").setAttribute("aria-pressed", String(lang === "vi"));
+  document.documentElement.lang = lang;
+  buildTree(); show();
+})();
+</script>
+
+</body>
+</html>
