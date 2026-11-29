@@ -59,6 +59,20 @@ enum Small { A, B(u8) }              // small
 enum Mixed { A, B([u8; 256]) }       // sized for the 256-byte variant even when it's A
 ```
 
+### Zero-sized type và `PhantomData`
+Một type không có dữ liệu, như `()` hay `struct Idle;`, có kích thước 0 và không tốn gì lúc chạy. Nhờ vậy nó là cách miễn phí để đặt thông tin vào *type* thay vì vào giá trị: typestate pattern trong [`13-algorithms/fsm.md`](../13-algorithms/fsm.md) là `Conn<Idle>` so với `Conn<Closed>` với cùng một layout.
+
+`PhantomData<T>` là một marker kích thước 0, nói với compiler "hãy coi struct này như đang giữ một `T`" mà không lưu `T` nào. Bạn cần nó khi một tham số generic không được field nào dùng:
+
+```rust
+struct Id<T> { index: u32, _kind: PhantomData<fn() -> T> } // một Id<Upstream> không phải một Id<Route>
+
+struct Conn<State> { fd: i32, _state: PhantomData<State> }
+```
+Cả hai dạng có kích thước bằng các field thật của chúng, và `size_of::<PhantomData<T>>()` là 0. Marker này còn quyết định struct nhận auto trait nào ([`03-rust/19-send-and-sync.md`](19-send-and-sync.md)): `PhantomData<T>` làm struct hành xử như thể nó sở hữu một `T` (chỉ `Send` nếu `T` là `Send`), còn `PhantomData<fn() -> T>` nhắc tới `T` mà không ảnh hưởng `Send`/`Sync`, thường là thứ một handle kiểu index cần. Một wrapper quanh raw pointer hay dùng `PhantomData<T>` để nói rằng nó sở hữu giá trị được trỏ tới.
+
+Gotcha: một tham số generic mà không field nào và không `PhantomData` nào nhắc tới là lỗi compile ("parameter `T` is never used"), và chính lỗi đó thường là lý do bạn tìm đến nó.
+
 ### Vì sao điều này liên quan tới buffer pool và arena
 Các thiết kế arena/slab/object-pool trong [`14-memory/`](../14-memory) đều giả định bạn biết
 chính xác kích thước và alignment của thứ cần lưu. Bạn không thiết kế được một slab
@@ -82,6 +96,7 @@ connection-state thực tế của bạn.
 5. Thêm `#[repr(C)]` vào một struct hiện đang là `repr(Rust)`, rồi dùng `size_of` (hoặc
    `std::mem::offset_of!` nếu toolchain của bạn có) để kiểm tra xem layout có thật sự đổi
    không.
+6. Tạo `Id<T>` như trên và assert `size_of::<Id<u8>>() == size_of::<u32>()`. Sau đó viết một hàm nhận `Id<Upstream>` và xác nhận một `Id<Route>` bị từ chối lúc compile. Dùng nó cho các slab handle trong [`13-algorithms/slab.md`](../13-algorithms/slab.md).
 
 ---
 

@@ -78,6 +78,31 @@ REQUEST_ID.scope(request_id, async move {
 }).await;
 ```
 
+### `CancellationToken` và `TaskTracker`: shutdown có hợp tác
+`JoinSet` hủy bằng cách drop, việc này dừng task ở `.await` kế tiếp. Đôi khi bạn muốn task tự nhận ra yêu cầu rồi dọn dẹp. Crate `tokio-util` có hai công cụ nhỏ cho việc đó:
+
+```rust
+let token = tokio_util::sync::CancellationToken::new();
+let tracker = tokio_util::task::TaskTracker::new();
+
+for conn in listeners {
+    let t = token.child_token();                 // hủy `token` sẽ hủy mọi token con
+    tracker.spawn(async move {
+        tokio::select! {
+            _ = t.cancelled() => { /* ngừng đọc, hoàn tất response đang gửi dở */ }
+            _ = serve(conn) => {}
+        }
+    });
+}
+
+token.cancel();          // yêu cầu mọi task dừng (idempotent)
+tracker.close();         // sẽ không có task nào được thêm nữa
+tracker.wait().await;    // trả về khi mọi task được theo dõi đã xong
+```
+`token.cancelled()` là cancel-safe, nên là một nhánh tốt của `select!`. So với một `watch` channel mang một boolean, token là idempotent, clone được, và có cây cha/con, nên hủy một listener có thể chỉ hủy các connection của riêng nó. `TaskTracker` trả lời "mọi task đã xong chưa?", điều `JoinSet` cũng trả lời được, nhưng không cho bạn gọi `spawn` từ nhiều chỗ.
+
+Gotcha: việc hủy ở đây là có hợp tác. Một task không bao giờ await `cancelled()` thì không bao giờ được báo, và một task đang bị chặn ở một `.await` dài trên thứ khác chỉ nhận ra khi `.await` đó trả về. Hãy kết hợp token với một deadline (`tokio::time::timeout(grace, tracker.wait())`) và dự phòng bằng cách drop hoặc abort những task còn sót lại.
+
 ### Graceful shutdown như một dạng structured concurrency
 Bài toán cốt lõi của [`09-architecture/04-graceful-shutdown.md`](../09-architecture/04-graceful-shutdown.md) — ngừng
 nhận connection mới, để các connection đang xử lý dở hoàn tất, rồi thoát — về
@@ -106,6 +131,7 @@ thành.
    [`labs/05-reverse-proxy`](../../labs/05-reverse-proxy), và xác nhận mọi dòng log ở bất cứ đâu trong
    call graph của request đó có thể đọc nó mà không cần truyền như một
    tham số.
+6. Trong [`proxy`](../../proxy) (hoặc một crate nháp), cho mỗi task connection `select` trên một `CancellationToken` con, và shutdown bằng `token.cancel()`, `tracker.close()` và `tracker.wait()` dưới timeout 5 s. **Done when** một connection idle bị đóng ngay, một connection đang giữa chừng response thì hoàn tất, và một task phớt lờ token được báo cáo sau khi hết timeout.
 
 ---
 

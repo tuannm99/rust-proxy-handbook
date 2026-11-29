@@ -49,4 +49,4 @@ If every implementor of a trait is known at compile time (a fixed set of load-ba
 ---
 
 <!-- nav -->
-← Previous: [`03-rust/17-cargo-workspace.md`](17-cargo-workspace.md) · [Index](00-README.md) · Next: [`03-rust/19-recall-and-review.md`](19-recall-and-review.md) →
+← Previous: [`03-rust/17-cargo-workspace.md`](17-cargo-workspace.md) · [Index](00-README.md) · Next: [`03-rust/19-send-and-sync.md`](19-send-and-sync.md) →

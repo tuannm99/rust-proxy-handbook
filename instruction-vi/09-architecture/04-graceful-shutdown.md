@@ -131,6 +131,8 @@ bạn nhận được đúng cái shutdown-không-graceful mà bạn viết tấ
 này để tránh. Ghi phép tính đó xuống cạnh cả hai thiết lập; đó là hai con
 số ở hai repository khác nhau và chúng *sẽ* lệch nhau.
 
+Các khối xây dựng của tokio cho cả chuỗi này là một `CancellationToken` báo cho mọi task connection dừng, một `TaskTracker` chờ chúng xong, và `tokio::time::timeout` quanh việc chờ đó. [`04-runtime/04-structured-concurrency.md`](../04-runtime/04-structured-concurrency.md) cho thấy cả ba cùng nhau, gồm cả việc làm gì với những task phớt lờ token.
+
 ### Còn gì khác phải flush trước khi thoát
 Shutdown không chỉ là connection. Bất cứ thứ gì được buffer nhân danh hiệu
 năng là dữ liệu chưa flush lúc thoát:

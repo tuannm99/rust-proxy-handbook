@@ -11,6 +11,7 @@ hyper-util = { version = "0.1", features = ["tokio", "server-auto"] }
 http-body-util = "0.1"
 bytes = "1"
 futures-util = "0.3"
+tower = { version = "0.5", features = ["util", "timeout", "limit"] }
 
 [dev-dependencies]
 criterion = "0.8"

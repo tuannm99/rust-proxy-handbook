@@ -37,6 +37,20 @@ enum Small { A, B(u8) }              // small
 enum Mixed { A, B([u8; 256]) }       // sized for the 256-byte variant even when it's A
 ```
 
+### Zero-sized types and `PhantomData`
+A type with no data, such as `()` or `struct Idle;`, has size 0 and costs nothing at runtime. That makes it a free way to put information in the *type* instead of in the value: the typestate pattern in [`13-algorithms/fsm.md`](../13-algorithms/fsm.md) is `Conn<Idle>` versus `Conn<Closed>` with the same layout.
+
+`PhantomData<T>` is a zero-sized marker that tells the compiler "pretend this struct holds a `T`" without storing one. You need it when a generic parameter is not used by any field:
+
+```rust
+struct Id<T> { index: u32, _kind: PhantomData<fn() -> T> } // an Id<Upstream> is not an Id<Route>
+
+struct Conn<State> { fd: i32, _state: PhantomData<State> }
+```
+Both forms have the size of their real fields, and `size_of::<PhantomData<T>>()` is 0. The marker also decides which auto traits the struct gets ([`03-rust/19-send-and-sync.md`](19-send-and-sync.md)): `PhantomData<T>` makes the struct behave as if it owns a `T` (it is `Send` only if `T` is), while `PhantomData<fn() -> T>` mentions `T` without affecting `Send`/`Sync`, which is usually what an index-like handle wants. A raw-pointer wrapper often uses `PhantomData<T>` to say it owns the pointee.
+
+Gotcha: a generic parameter that no field and no `PhantomData` mentions is a compile error ("parameter `T` is never used"), and that error is the usual reason you reach for it.
+
 ### Why this connects to buffer pools and arenas
 [`14-memory/`](../14-memory)'s arena/slab/object-pool designs all assume you know the exact size and alignment of what you're storing — a slab allocator ([`14-memory/05-slab-allocator.md`](../14-memory/05-slab-allocator.md)) can't be designed without knowing precisely how big each slot needs to be, which is `size_of`/`align_of` applied to your actual connection-state struct.
 
@@ -46,6 +60,7 @@ enum Mixed { A, B([u8; 256]) }       // sized for the 256-byte variant even when
 3. Build a `Result<T, E>` where `E` is a large struct, measure `size_of::<Result<T, E>>()`, then box `E` and measure again.
 4. Read [`14-memory/05-slab-allocator.md`](../14-memory/05-slab-allocator.md) and connect its slot-sizing logic back to this file's `size_of`/`align_of` discussion, in your own words.
 5. Add `#[repr(C)]` to a struct that's currently `repr(Rust)` and use `size_of` (or `std::mem::offset_of!` if your toolchain has it) to check whether the layout actually changed.
+6. Make `Id<T>` as above and assert `size_of::<Id<u8>>() == size_of::<u32>()`. Then write a function that takes `Id<Upstream>` and confirm an `Id<Route>` is rejected at compile time. Use it for the slab handles in [`13-algorithms/slab.md`](../13-algorithms/slab.md).
 
 ---
 

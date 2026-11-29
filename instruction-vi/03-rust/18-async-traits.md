@@ -91,4 +91,4 @@ quyết định static-vs-dynamic dispatch như trong
 ---
 
 <!-- nav -->
-← Trước: [`03-rust/17-cargo-workspace.md`](17-cargo-workspace.md) · [Mục lục](00-README.md) · Tiếp theo: [`03-rust/19-recall-and-review.md`](19-recall-and-review.md) →
+← Trước: [`03-rust/17-cargo-workspace.md`](17-cargo-workspace.md) · [Mục lục](00-README.md) · Tiếp theo: [`03-rust/19-send-and-sync.md`](19-send-and-sync.md) →

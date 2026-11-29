@@ -34,4 +34,4 @@ For most HTTP/1.1 or HTTP/2 proxy workloads bottlenecked on TLS handshakes, head
 ---
 
 <!-- nav -->
-← Previous: [`04-runtime/04-structured-concurrency.md`](04-structured-concurrency.md) · [Index](00-README.md)
+← Previous: [`04-runtime/04-structured-concurrency.md`](04-structured-concurrency.md) · [Index](00-README.md) · Next: [`04-runtime/06-async-io.md`](06-async-io.md) →

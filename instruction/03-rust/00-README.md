@@ -17,14 +17,14 @@ primer. What it teaches from scratch is the parts that decide whether
 *proxy-grade* Rust is correct. Two ways to use it from there:
 
 - **New to async/unsafe/systems Rust:** read every file below in order,
-  [`01-ownership.md`](01-ownership.md) through [`18-async-traits.md`](18-async-traits.md), doing each file's
-  `## Practice` before moving to the next, then use [`19-recall-and-review.md`](19-recall-and-review.md) to make it stick. Treat it as one continuous
+  [`01-ownership.md`](01-ownership.md) through [`20-conversion-traits.md`](20-conversion-traits.md), doing each file's
+  `## Practice` before moving to the next, then use [`21-recall-and-review.md`](21-recall-and-review.md) to make it stick. Treat it as one continuous
   tutorial — each group explicitly builds on the one before it (the
   groups below say so), and [`04-runtime/`](../04-runtime) assumes all of it.
 - **Already comfortable with `Arc<Mutex<_>>`, `async`/`.await`, and basic
   `unsafe`:** skip straight to the third group, "Systems/backend
   engineering skills" ([`11-concurrency-patterns.md`](11-concurrency-patterns.md) through
-  [`18-async-traits.md`](18-async-traits.md)) — that's the material a working Rust developer
+  [`18-async-traits.md`](18-async-traits.md), plus [`19-send-and-sync.md`](19-send-and-sync.md) and [`20-conversion-traits.md`](20-conversion-traits.md) if "cannot be sent between threads" or a `From`/`AsRef` bound has ever stopped you) — that's the material a working Rust developer
   is least likely to already know, since it's specific to building
   production systems rather than general Rust fluency. Dip into the first
   two groups only for the specific file you're missing (e.g.
@@ -44,22 +44,26 @@ everything else in this directory and in [`04-runtime/`](../04-runtime) assumes 
 
 **Type system and idioms** (the day-to-day vocabulary of writing and reading proxy-grade Rust):
 - [`07-traits-and-generics.md`](07-traits-and-generics.md) — static vs dynamic dispatch, monomorphization, associated types, object safety
-- [`08-error-handling.md`](08-error-handling.md) — `Result`/`?`, `thiserror` vs `anyhow`, panics vs errors, mutex poisoning
+- [`08-error-handling.md`](08-error-handling.md) — `Result`/`?`, the `Error` trait and source chains, `thiserror` vs `anyhow`, panics vs errors, mutex poisoning
 - [`09-iterators-and-closures.md`](09-iterators-and-closures.md) — laziness, `Fn`/`FnMut`/`FnOnce`, `impl Trait` vs `Box<dyn Fn>`
-- [`10-smart-pointers-and-interior-mutability.md`](10-smart-pointers-and-interior-mutability.md) — `Box`/`Rc`/`Arc`/`Cell`/`RefCell`/`Cow`, one spectrum
+- [`10-smart-pointers-and-interior-mutability.md`](10-smart-pointers-and-interior-mutability.md) — `Box`/`Rc`/`Arc`/`Weak`/`Cell`/`RefCell`/`Cow`, one spectrum
 
 **Systems/backend engineering skills** (what separates "knows Rust syntax" from "builds production systems in it"):
 - [`11-concurrency-patterns.md`](11-concurrency-patterns.md) — channels (`mpsc`/`oneshot`/`broadcast`/`watch`), the actor pattern vs shared state
 - [`12-macros.md`](12-macros.md) — `macro_rules!`, hygiene, where derive/attribute proc-macros already run your code
 - [`13-api-design-and-modules.md`](13-api-design-and-modules.md) — visibility as contract, newtype, builder, sealed traits, semver
 - [`14-ffi-and-abi.md`](14-ffi-and-abi.md) — `repr(C)`, `extern "C"`, ownership across the FFI boundary, why plugins are `dyn Trait` not `dylib`
-- [`15-memory-layout.md`](15-memory-layout.md) — `repr(Rust)` vs `repr(C)`, size/align/padding, niche optimization, enum layout
+- [`15-memory-layout.md`](15-memory-layout.md) — `repr(Rust)` vs `repr(C)`, size/align/padding, niche optimization, enum layout, zero-sized types and `PhantomData`
 - [`16-testing-idioms.md`](16-testing-idioms.md) — unit/integration/doctest structure, mocking via traits, table-driven tests, `proptest`, `criterion`
 - [`17-cargo-workspace.md`](17-cargo-workspace.md) — workspace `Cargo.toml`, `[workspace.dependencies]`, feature-flag unification, `build.rs` codegen
 - [`18-async-traits.md`](18-async-traits.md) — why `async fn` in a trait isn't `dyn`-compatible for free, the boxed-future fix, `async-trait`, the per-call allocation cost
 
+**Type-system supplements** (numbered after the rest so existing links stay stable; pair each with the file named below):
+- [`19-send-and-sync.md`](19-send-and-sync.md) — `Send`/`Sync` and auto traits, why `tokio::spawn` needs them, the guard-across-`.await` error, `unsafe impl Send` (pairs with [`05-async.md`](05-async.md))
+- [`20-conversion-traits.md`](20-conversion-traits.md) — `From`/`TryFrom`/`FromStr`, `AsRef` vs `Borrow`, `Deref` and why a newtype should not implement it (pairs with [`08-error-handling.md`](08-error-handling.md) and [`13-api-design-and-modules.md`](13-api-design-and-modules.md))
+
 **Review kit** (use it on a 1/3/7/21-day schedule, not once):
-- [`19-recall-and-review.md`](19-recall-and-review.md) — the twelve-fact skeleton, per-file questions, drawings to redo from memory, predict-then-compile experiments
+- [`21-recall-and-review.md`](21-recall-and-review.md) — the twelve-fact skeleton, per-file questions, drawings to redo from memory, predict-then-compile experiments
 
 ## Where it goes next
 

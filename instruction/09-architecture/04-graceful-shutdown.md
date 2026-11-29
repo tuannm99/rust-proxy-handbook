@@ -111,6 +111,8 @@ arrives mid-drain and you get the ungraceful shutdown you wrote all this
 code to avoid. Write the arithmetic down next to both settings; they are
 two numbers in two different repositories and they *will* drift.
 
+The tokio building blocks for the whole sequence are a `CancellationToken` that tells every connection task to stop, a `TaskTracker` that waits for them to finish, and `tokio::time::timeout` around that wait. [`04-runtime/04-structured-concurrency.md`](../04-runtime/04-structured-concurrency.md) shows the three together, including what to do with tasks that ignore the token.
+
 ### What else has to flush before exit
 Shutdown isn't just connections. Anything buffered in the name of
 performance is unflushed data at exit:
