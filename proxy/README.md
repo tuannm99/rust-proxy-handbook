@@ -27,6 +27,8 @@ failed in-flight requests (only refused new ones).
 - [`instruction/07-security/05-request-smuggling.md`](../instruction/07-security/05-request-smuggling.md), [`instruction/07-security/08-ip-filtering.md`](../instruction/07-security/08-ip-filtering.md) — parser ambiguity attacks, allow/deny lists
 - [`instruction/08-observability/01-logging.md`](../instruction/08-observability/01-logging.md), [`instruction/08-observability/02-metrics.md`](../instruction/08-observability/02-metrics.md), [`instruction/08-observability/03-tracing.md`](../instruction/08-observability/03-tracing.md), [`instruction/08-observability/04-profiling.md`](../instruction/08-observability/04-profiling.md) — structured logs, Prometheus metrics, distributed traces, flamegraphs
 - [`instruction/09-architecture/01-components.md`](../instruction/09-architecture/01-components.md), [`instruction/09-architecture/03-config.md`](../instruction/09-architecture/03-config.md), [`instruction/09-architecture/02-plugin.md`](../instruction/09-architecture/02-plugin.md), [`instruction/09-architecture/04-graceful-shutdown.md`](../instruction/09-architecture/04-graceful-shutdown.md), [`instruction/09-architecture/06-canary-deploy.md`](../instruction/09-architecture/06-canary-deploy.md) — how the pieces wire together, hot reload, drain-on-shutdown, staged rollout
+- [`instruction/09-architecture/07-build-and-deploy.md`](../instruction/09-architecture/07-build-and-deploy.md) — release profile, container image, systemd unit
+- [`instruction/01-network/19-tls.md`](../instruction/01-network/19-tls.md) — "Redirecting to HTTPS and HSTS" for the public-facing listener
 - [`instruction/12-testing/`](../instruction/12-testing) — load, fuzz, and chaos testing the finished proxy
 
 ## Practice

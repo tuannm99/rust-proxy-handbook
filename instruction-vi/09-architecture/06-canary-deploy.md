@@ -154,4 +154,4 @@ Xây theo thứ tự.
 ---
 
 <!-- nav -->
-← Trước: [`09-architecture/05-rolling-restart.md`](05-rolling-restart.md) · [Mục lục](00-README.md)
+← Trước: [`09-architecture/05-rolling-restart.md`](05-rolling-restart.md) · [Mục lục](00-README.md) · Tiếp theo: [`09-architecture/07-build-and-deploy.md`](07-build-and-deploy.md) →

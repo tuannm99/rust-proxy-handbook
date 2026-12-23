@@ -52,6 +52,21 @@ Một proxy production cần certificate được phát hành, gia hạn (thư�
 rớt các connection đang có hay phải restart. Vì vậy [`proxy`](../../proxy) coi việc reload cert là một phần của
 config-reload, xem [`09-architecture/03-config.md`](../09-architecture/03-config.md).
 
+### Redirect sang HTTPS và HSTS
+Một proxy terminate TLS thường cũng listen ở port 80, chỉ để đẩy client sang HTTPS. Hãy trả `308 Permanent Redirect`, mã này giữ nguyên method và body (`301` cho phép client đổi `POST` thành `GET`), kèm `Location` dựng từ host và path của request.
+
+Gotcha: host trong `Location` đó đến từ client. Chỉ redirect tới những hostname bạn được cấu hình để phục vụ ([`05-http-stack/12-vhost-routing.md`](../05-http-stack/12-vhost-routing.md)), còn lại trả lỗi. Chép lại một header `Host` bất kỳ là tự tạo ra open redirect.
+
+Riêng redirect vẫn để hở một khe: request plain-text đầu tiên, kể cả cookie không có cờ `Secure`, đã đi qua mạng rồi. **HSTS** bịt khe đó cho những lần sau. Trên các response HTTPS, gửi
+
+```text
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+```
+
+thì browser sẽ dùng HTTPS cho host đó trong `max-age` giây mà không thử HTTP, và không cho người dùng bấm bỏ qua lỗi certificate nữa. Browser bỏ qua header này nếu nó đến qua HTTP thường.
+
+Gotcha: HSTS được client ghi nhớ, nên bạn không rút lại được bằng cách đổi server cho tới khi hết `max-age`. Hãy bắt đầu với `max-age` vài phút, và chỉ thêm `includeSubDomains` khi mọi subdomain thật sự phục vụ HTTPS. `preload`, thứ đưa domain của bạn vào sẵn trong browser, còn khó gỡ hơn nhiều. Đặt header ở đúng một chỗ trên đường trả response, và thay giá trị upstream gửi thay vì thêm một cái thứ hai.
+
 ### Một CA local để test
 `curl --cacert` cần một certificate có chuỗi tin cậy dẫn tới một CA mà bạn tin. Vì vậy hãy tạo hai thứ: một CA, và một
 server certificate ("leaf") do nó ký.
@@ -136,6 +151,7 @@ từ chối.
 5. Mô phỏng một lần xoay cert (đổi file cert, kích hoạt reload theo
    [`09-architecture/03-config.md`](../09-architecture/03-config.md)) và xác nhận các connection hiện có không bị rớt giữa
    chừng một request.
+6. Trong [`proxy`](../../proxy), thêm một listener port 80 trả `308` sang HTTPS, chỉ cho các hostname đã cấu hình, và gửi HSTS trên response HTTPS với `max-age` ngắn. Dùng `curl -v` kiểm tra rằng `POST` giữ nguyên method khi theo `-L`, `Host` lạ không được redirect, và header xuất hiện đúng một lần kể cả khi upstream cũng gửi nó.
 
 ---
 
