@@ -119,14 +119,16 @@ slices of the input buffer, not own copies of every field.
 `hyper`'s HTTP/1 codec (`h1`) has absorbed years of interop and security fixes for exactly the ambiguities above. Hand-rolling a parser is valuable for learning what those ambiguities *are*, but shipping one in [`labs/02-http-server`](../../labs/02-http-server) or later would mean re-discovering every smuggling CVE hyper already fixed.
 
 ## Practice
-1. In [`labs/01-http-parser`](../../labs/01-http-parser), parse the request line and headers from a raw `&[u8]` buffer into a struct that *borrows* from it; reject malformed input rather than best-effort recovering.
-2. Make the entry point return `ParseStatus` (complete + consumed count, or partial). Test it by feeding a request one byte at a time and asserting it returns `Partial` until the final byte.
-3. Add body framing: support `Content-Length`, then `Transfer-Encoding: chunked`, and explicitly reject a request that specifies both.
-4. Write the buffer loop around it: handle leftover bytes after a complete message, and prove pipelining works by parsing two requests out of one buffer in a single read. Then assert EOF mid-request is an error while EOF at a message boundary is not.
-5. Enforce the limits from above (header count, sizes, chunk size) and write one rejection test per limit, asserting the correct status code rather than just "an error".
-6. Feed your parser adversarial inputs (duplicate `Content-Length` with different values, folded headers, a bare `\n`, a chunk size of `0x` followed by garbage, a header name with a trailing space) and confirm it rejects each one rather than parsing "something."
-7. Fuzz [`labs/01-http-parser`](../../labs/01-http-parser) (see [`12-testing/02-fuzzing.md`](../12-testing/02-fuzzing.md)) against a corpus of real HTTP/1.1 traffic captures and fix any panics.
-8. Once you've done this by hand, read `httparse`'s API and `hyper`'s `h1` codec for the same cases, and note what they do differently from your implementation.
+Build these in order.
+
+1. In [`labs/01-http-parser`](../../labs/01-http-parser), parse the request line and headers from a raw `&[u8]` buffer into a struct that *borrows* from it; reject malformed input rather than best-effort recovering. **Done when** a table-driven test shows each valid request parsing into the expected fields and each malformed one returning an error.
+2. Make the entry point return `ParseStatus` (complete + consumed count, or partial). **Done when** feeding a request one byte at a time returns `Partial` until the final byte, then `Complete` with the right consumed count.
+3. Add body framing: support `Content-Length`, then `Transfer-Encoding: chunked`, and explicitly reject a request that specifies both. **Done when** both framings yield the expected body and the request carrying both is rejected with its own error.
+4. Write the buffer loop around it and handle leftover bytes after a complete message. **Done when** two requests read in a single `read` are both parsed, EOF in the middle of a request is an error, and EOF at a message boundary is not.
+5. Enforce the limits from above (header count, sizes, chunk size). **Done when** there is one rejection test per limit and each asserts the correct status code, not just "an error".
+6. Feed your parser adversarial inputs (duplicate `Content-Length` with different values, folded headers, a bare `\n`, a chunk size of `0x` followed by garbage, a header name with a trailing space). **Done when** every one is rejected and none is parsed into "something".
+7. Fuzz [`labs/01-http-parser`](../../labs/01-http-parser) (see [`12-testing/02-fuzzing.md`](../12-testing/02-fuzzing.md)) against a corpus of real HTTP/1.1 traffic captures. **Done when** a 30-minute run finishes with no panic and every crash found earlier has a regression test.
+8. Once you've done this by hand, read `httparse`'s API and `hyper`'s `h1` codec for the same cases. **Done when** you have written down each case where they behave differently from your implementation and which behavior you keep.
 
 ---
 

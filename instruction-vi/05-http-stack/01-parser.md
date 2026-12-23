@@ -119,14 +119,16 @@ của từng field.
 Codec HTTP/1 (`h1`) của `hyper` đã hấp thụ nhiều năm sửa lỗi tương thích và bảo mật cho chính xác những ambiguity ở trên. Tự viết một parser có giá trị để học những ambiguity đó *là gì*, nhưng ship một cái tự viết trong [`labs/02-http-server`](../../labs/02-http-server) hay sau này đồng nghĩa với việc tự khám phá lại từng CVE smuggling mà hyper đã fix.
 
 ## Practice
-1. Trong [`labs/01-http-parser`](../../labs/01-http-parser), parse request line và header từ một buffer `&[u8]` thô vào một struct *borrow* từ nó; reject input hỏng thay vì cố phục hồi best-effort.
-2. Làm cho entry point trả về `ParseStatus` (complete + số byte đã tiêu thụ, hoặc partial). Test bằng cách feed một request từng byte một và assert nó trả về `Partial` cho tới byte cuối cùng.
-3. Thêm body framing: hỗ trợ `Content-Length`, rồi `Transfer-Encoding: chunked`, và reject rõ ràng một request khai cả hai.
-4. Viết vòng lặp buffer xung quanh nó: xử lý byte dư sau một message hoàn chỉnh, và chứng minh pipelining hoạt động bằng cách parse hai request từ một buffer trong một lần đọc. Sau đó assert EOF giữa request là lỗi còn EOF ở ranh giới message thì không.
-5. Áp các giới hạn ở trên (số header, kích thước, chunk size) và viết một test reject cho mỗi giới hạn, assert đúng status code chứ không chỉ "có lỗi".
-6. Feed parser của bạn các input do kẻ tấn công tạo ra (`Content-Length` trùng với giá trị khác nhau, header bị fold, một bare LF (`\n` đứng riêng), chunk size `0x` theo sau bởi rác, tên header có khoảng trắng thừa cuối) và xác nhận nó reject từng cái thay vì parse "ra được gì đó".
-7. Fuzz [`labs/01-http-parser`](../../labs/01-http-parser) (xem [`12-testing/02-fuzzing.md`](../12-testing/02-fuzzing.md)) với một corpus các bản capture traffic HTTP/1.1 thật và fix mọi panic.
-8. Sau khi tự tay làm xong, đọc API của `httparse` và codec `h1` của `hyper` cho cùng các trường hợp, và ghi lại chúng làm khác implementation của bạn ở điểm nào.
+Làm theo thứ tự này.
+
+1. Trong [`labs/01-http-parser`](../../labs/01-http-parser), parse request line và header từ một buffer `&[u8]` thô vào một struct *borrow* từ nó; reject input hỏng thay vì cố phục hồi best-effort. **Done when** một table-driven test cho thấy mỗi request hợp lệ được parse ra đúng các field, còn mỗi request hỏng trả về lỗi.
+2. Làm cho entry point trả về `ParseStatus` (complete + số byte đã tiêu thụ, hoặc partial). **Done when** feed một request từng byte một thì nhận `Partial` cho tới byte cuối, rồi `Complete` với số byte tiêu thụ đúng.
+3. Thêm body framing: hỗ trợ `Content-Length`, rồi `Transfer-Encoding: chunked`, và reject rõ ràng một request khai cả hai. **Done when** cả hai kiểu framing cho ra đúng body, còn request khai cả hai bị từ chối bằng một lỗi riêng.
+4. Viết vòng lặp buffer xung quanh nó và xử lý byte dư sau một message hoàn chỉnh. **Done when** hai request đến trong một lần `read` đều được parse, EOF giữa request là lỗi, còn EOF ở ranh giới message thì không.
+5. Áp các giới hạn ở trên (số header, kích thước, chunk size). **Done when** mỗi giới hạn có một test reject, và mỗi test assert đúng status code chứ không chỉ "có lỗi".
+6. Feed parser của bạn các input do kẻ tấn công tạo ra (`Content-Length` trùng với giá trị khác nhau, header bị fold, một bare `\n`, chunk size `0x` theo sau bởi rác, tên header có khoảng trắng thừa ở cuối). **Done when** mọi input đều bị reject và không cái nào được parse "ra được gì đó".
+7. Fuzz [`labs/01-http-parser`](../../labs/01-http-parser) (xem [`12-testing/02-fuzzing.md`](../12-testing/02-fuzzing.md)) với một corpus các bản capture traffic HTTP/1.1 thật. **Done when** một lần chạy 30 phút kết thúc không panic, và mỗi crash tìm thấy trước đó đều có regression test.
+8. Sau khi tự tay làm xong, đọc API của `httparse` và codec `h1` của `hyper` cho cùng các trường hợp. **Done when** bạn đã ghi ra từng trường hợp chúng hành xử khác implementation của bạn và bạn giữ hành vi nào.
 
 ---
 

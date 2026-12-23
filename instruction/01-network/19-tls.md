@@ -59,6 +59,21 @@ Encrypt), and reloaded *without* dropping existing connections or requiring
 a restart — this is why [`proxy`](../../proxy) treats cert reload
 as a config-reload concern, see [`09-architecture/03-config.md`](../09-architecture/03-config.md).
 
+### Redirecting to HTTPS and HSTS
+A proxy that terminates TLS usually also listens on port 80, only to send clients to HTTPS. Answer with `308 Permanent Redirect`, which keeps the method and body (`301` lets clients turn a `POST` into a `GET`), and a `Location` built from the request's host and path.
+
+Gotcha: the host in that `Location` comes from the client. Redirect only to hostnames you are configured to serve ([`05-http-stack/12-vhost-routing.md`](../05-http-stack/12-vhost-routing.md)) and answer anything else with an error. Echoing an arbitrary `Host` header gives you an open redirect.
+
+The redirect alone leaves a gap: the first plain-text request, including any cookie without the `Secure` flag, has already crossed the network. **HSTS** closes it for later visits. On HTTPS responses, send
+
+```text
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+```
+
+and the browser uses HTTPS for that host for `max-age` seconds without trying HTTP, and no longer lets the user click through a certificate error. Browsers ignore the header when it arrives over plain HTTP.
+
+Gotcha: HSTS is remembered by the client, so you cannot take it back by changing the server until `max-age` runs out. Start with a `max-age` of a few minutes, and add `includeSubDomains` only when every subdomain really serves HTTPS. `preload`, which ships your domain inside the browser, is much harder still to undo. Set the header in one place in the response path, and replace any value the upstream sent instead of appending a second one.
+
 ### A local CA for testing
 `curl --cacert` needs a certificate that chains to a CA you trust, so make
 two things: a CA, and a server ("leaf") certificate signed by it. Serving
@@ -160,6 +175,7 @@ TLS 1.1. Then a failure proves the server said no.
 5. Simulate a cert rotation (swap the cert file, trigger reload per
    [`09-architecture/03-config.md`](../09-architecture/03-config.md)) and confirm existing connections aren't
    dropped mid-request.
+6. In [`proxy`](../../proxy), add a port-80 listener that answers `308` to HTTPS for configured hostnames only, and send HSTS on HTTPS responses with a short `max-age`. Check with `curl -v` that a `POST` keeps its method with `-L`, that an unknown `Host` is not redirected, and that the header appears exactly once even when the upstream also sends one.
 
 ---
 

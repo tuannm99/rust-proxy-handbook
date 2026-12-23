@@ -82,7 +82,7 @@ instruction/05-http-stack/      parser, hyper 1.x architecture, hop-by-hop heade
 instruction/06-proxy/           upstream pool, load balancer, health check, outlier detection, retry, circuit breaker, service discovery
 instruction/07-security/        auth, JWT, mTLS, input normalization, rate limiting, WAF, request smuggling, IP filtering, DDoS, slowloris, load shedding
 instruction/08-observability/   logging, metrics, profiling, distributed tracing, SLOs, alerting
-instruction/09-architecture/    components, config reload, plugin system, graceful shutdown, canary/blue-green, rolling restart
+instruction/09-architecture/    components, config reload, plugin system, graceful shutdown, canary/blue-green, rolling restart, build and deploy
 instruction/12-testing/         load testing, fuzzing, chaos engineering, CI/static tooling, debugging toolkit, lab environment (tool setup)
 instruction/13-algorithms/      data structures/algorithms underpinning routing, WAF, rate limiting, cache, load balancing, DDoS mitigation
 instruction/14-memory/          allocator, arena, slab allocator, object/buffer pools, fragmentation

@@ -59,6 +59,14 @@ build với `RUSTFLAGS="--cfg tokio_unstable"` — cùng dữ liệu mà
 [`08-observability/02-metrics.md`](../08-observability/02-metrics.md) muốn export dưới dạng Prometheus gauge
 cho một proxy đang chạy.
 
+Để gắn console cần đủ ba thứ, thiếu một trong ba thì console trống trơn hoặc chương trình panic lúc khởi động:
+
+1. Dependency: `console-subscriber`, và feature `tracing` của `tokio`.
+2. Một lời gọi ở đầu `main`, trước khi spawn bất kỳ task nào: `console_subscriber::init();`. Nó cài global `tracing` subscriber, nên đừng gọi thêm `tracing_subscriber::fmt().init()`: mỗi process chỉ đặt được một cái.
+3. Cờ build, ở mọi lần build và chạy: `RUSTFLAGS="--cfg tokio_unstable" cargo run -p <crate>`.
+
+Sau đó mở `tokio-console` ở terminal thứ hai; mặc định nó connect tới `127.0.0.1:6669`. Một task vẫn nằm trong danh sách với thời gian idle tăng dần sau khi connection của nó đã mất là một task bị leak.
+
 ### Chọn `worker_threads` một cách có chủ đích
 Ít worker hơn số core sẽ không tận dụng hết phần cứng; nhiều worker hơn
 số core thêm overhead scheduling mà không có chỗ nào cho các thread thừa
